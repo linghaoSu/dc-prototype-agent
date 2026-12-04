@@ -69,10 +69,13 @@ async function fixture(enabled = true, keyExpiresAt?: string) {
   await store.issueApiKey({ userId: 'alice', kind: 'runtime', secret: RUNTIME });
   await store.issueApiKey({ userId: 'bob', kind: 'control', secret: BOB });
 
+  const cipher = createTokenCipher(Buffer.alloc(32, 9));
   const linkAlice = () => store.feishuLinks.putFeishuLink({
     userId: 'alice', method: 'oauth', tenantBrand: 'feishu', appId: APP_ID, openId: 'ou_alice', tenantKey: TENANT,
     appSecretEnc: null, unionId: null, name: null, avatarUrl: null, email: null, scope: '',
-    accessTokenEnc: null, refreshTokenEnc: null, keyId: 'fixture-key', accessExpiresAt: null, refreshExpiresAt: null,
+    accessTokenEnc: cipher.encrypt('fixture-user-access', Buffer.from('feishu-link\0alice\0access')),
+    refreshTokenEnc: null, keyId: cipher.keyId,
+    accessExpiresAt: new Date(clock.time + 3600_000).toISOString(), refreshExpiresAt: null,
   }, now());
   await linkAlice();
   const config = parseHubConfig({
@@ -80,7 +83,7 @@ async function fixture(enabled = true, keyExpiresAt?: string) {
     ...(enabled ? { FEISHU_EVENT_ENCRYPT_KEY: ENCRYPT_KEY, FEISHU_EVENT_VERIFICATION_TOKEN: VERIFICATION_TOKEN } : {}),
   });
   const hub = createHubServer({
-    store, config, cipher: createTokenCipher(Buffer.alloc(32, 9)), now,
+    store, config, cipher, now,
     feishuHttp: async (url) => {
       const path = new URL(url).pathname;
       if (path === '/open-apis/auth/v3/tenant_access_token/internal') {
