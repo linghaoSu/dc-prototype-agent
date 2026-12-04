@@ -79,7 +79,7 @@ describe('evaluateMultiUserPreflight', () => {
   describe('OD_MULTI_USER_ALLOW_INSECURE_HUB_URL=1', () => {
     const optIn = { ...GOOD_ENV, OD_MULTI_USER_ALLOW_INSECURE_HUB_URL: '1' };
 
-    it.each(['http://od-hub:18790', 'http://192.0.2.120:18790', 'http://10.0.0.5', 'http://192.168.1.10:18790'])(
+    it.each(['http://od-hub:18790', 'http://172.19.80.100:18790', 'http://10.0.0.5', 'http://192.168.1.10:18790'])(
       'accepts %s with a loud warning',
       (hubUrl) => {
         const result = evaluateMultiUserPreflight({ ...optIn, OD_HUB_URL: hubUrl }, { hubHealthz: HEALTHY, allowedOrigins: ALLOWED });
