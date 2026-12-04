@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
+import type { Page, TestInfo } from '@playwright/test';
 import {
   AUTH_LOGIN_PATH, projectFeishuTargetPath, projectRequirementFeishuCommentsPath, USER_FEISHU_PATH, USER_FEISHU_SPACES_PATH, userFeishuSpaceNodesPath,
   WORKSPACE_DESIGN_SYSTEM_DEFAULT_PATH,
@@ -24,7 +25,7 @@ import { T } from '@/timeouts';
 
 test.use({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', colorScheme: 'light' });
 
-clusterTest('persists Workbench design system and agent credentials through the native Hub', async ({ browser }, testInfo) => {
+clusterTest('persists Workbench settings and previews an imported project through the native Hub', async ({ browser }, testInfo) => {
   clusterTest.setTimeout(T.xlong * 3);
   const providerRoot = testInfo.outputPath('settings-gitlab');
   await mkdir(providerRoot, { recursive: true });
@@ -72,13 +73,14 @@ clusterTest('persists Workbench design system and agent credentials through the 
       const { items } = await directoryResponse.json() as WorkspaceDirectoryResponse;
       const workspace = items.find(({ workspaceType }) => workspaceType === 'personal');
       if (!workspace) throw new Error('The signed-in test user has no personal workspace');
+      const workspaceHeaders = {
+        origin: runtime.webUrl,
+        'x-od-workspace-id': workspace.workspaceId,
+        'x-od-workspace-member-id': workspace.workspaceMemberId,
+      };
       const title = '工作台验收设计体系';
       const system = await page.request.post('/api/design-systems', {
-        headers: {
-          origin: runtime.webUrl,
-          'x-od-workspace-id': workspace.workspaceId,
-          'x-od-workspace-member-id': workspace.workspaceMemberId,
-        },
+        headers: workspaceHeaders,
         data: { title, status: 'published' },
       });
       expect(system.status(), await system.text()).toBe(201);
@@ -135,6 +137,9 @@ clusterTest('persists Workbench design system and agent credentials through the 
       await expect(credentials.getByText(credentialName, { exact: true })).toBeVisible({ timeout: T.long });
       await page.goto('/settings?section=agents');
       await expect(credentials.getByText(credentialName, { exact: true })).toBeVisible({ timeout: T.long });
+      await clusterTest.step('open workspace-scoped imported files', () => {
+        return verifyImportedPrototypeWorkspace(page, testInfo, workspaceHeaders, systemId);
+      });
       expect(browserErrors).toEqual([]);
     } finally {
       await runtime.close();
@@ -148,19 +153,29 @@ test('opens an imported HTML prototype from its project before a requirement exi
   test.setTimeout(T.xlong);
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  await verifyImportedPrototypeWorkspace(page, testInfo);
+  expect(errors).toEqual([]);
+});
+
+async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, headers: Record<string, string> = {}, expectedDesignSystemId?: string) {
   const projectId = randomUUID();
   const projectPage = `/projects/${projectId}`;
   const projectApi = `/api${projectPage}`;
   const project = await page.request.post('/api/projects', {
-    data: { id: projectId, name: '导入的原型项目', skillId: null, designSystemId: null },
+    headers,
+    data: { id: projectId, name: '导入的原型项目', skillId: null },
   });
   expect(project.ok(), await project.text()).toBeTruthy();
+  if (expectedDesignSystemId) {
+    expect(await project.json()).toMatchObject({ project: { designSystemId: expectedDesignSystemId } });
+  }
   const files = [
     ['details.html', '服务详情 · 导入验收'],
     ['index.html', '模型服务 · 导入验收'],
   ] as const;
   for (const [name, heading] of files) {
     const saved = await page.request.post(`${projectApi}/files`, {
+      headers,
       data: { name, content: `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><main><h1>${heading}</h1></main></html>` },
     });
     expect(saved.ok(), await saved.text()).toBeTruthy();
@@ -183,6 +198,7 @@ test('opens an imported HTML prototype from its project before a requirement exi
   const detail = page.frameLocator('iframe[title="details.html"]');
   await expect(detail.getByRole('heading', { name: files[0][1] })).toBeVisible({ timeout: T.long });
   const updated = await page.request.post(`${projectApi}/files`, {
+    headers,
     data: { name: 'details.html', content: '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><h1>服务详情已更新</h1></html>' },
   });
   expect(updated.ok(), await updated.text()).toBeTruthy();
@@ -192,8 +208,7 @@ test('opens an imported HTML prototype from its project before a requirement exi
     animations: 'disabled',
     style: 'nextjs-portal { visibility: hidden; }',
   });
-  expect(errors).toEqual([]);
-});
+}
 
 test('reads a saved PRD and prototype, saves workbench changes, and manages a share link', async ({ page }, testInfo) => {
   test.setTimeout(T.xlong);

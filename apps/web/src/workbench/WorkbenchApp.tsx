@@ -10,9 +10,12 @@ import {
   type RequirementsStatusResponse,
   type Routine,
   type WorkbenchPinDto,
+  type WorkspaceCollabContext,
 } from '@open-design/contracts';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FeishuLinkStatus } from '@open-design/contracts';
+import { currentWorkspaceAccountGeneration, useWorkspaceContext } from '../collab/useWorkspaceContext';
+import { workspaceIdentityCacheKey } from '../collab/workspace-identity';
 import { I18nProvider } from '../i18n';
 import './workbench.css';
 import {
@@ -387,11 +390,27 @@ export interface WorkbenchAppProps {
   disablePersistence?: boolean;
 }
 
-export function WorkbenchApp({
+export function WorkbenchApp(props: WorkbenchAppProps = {}) {
+  return props.skipRemoteHydration ? <WorkbenchSurface {...props} /> : <ConnectedWorkbench {...props} />;
+}
+
+function ConnectedWorkbench(props: WorkbenchAppProps) {
+  const workspace = useWorkspaceContext();
+  const context = workspace.identityChangePending ? null : workspace.context;
+  const generation = workspace.accountGeneration ?? currentWorkspaceAccountGeneration();
+  // Cached project files, draft details and pins belong to this exact account and workspace.
+  const identity = workspace.identityChangePending ? 'pending' : workspaceIdentityCacheKey(context);
+  return <WorkbenchSurface key={`${generation}:${identity}`} {...props} workspaceContext={context}
+    waitingForWorkspace={workspace.loading || workspace.identityChangePending === true} />;
+}
+
+function WorkbenchSurface({
   initialRoute,
   skipRemoteHydration = false,
   disablePersistence = false,
-}: WorkbenchAppProps = {}) {
+  workspaceContext = null,
+  waitingForWorkspace = false,
+}: WorkbenchAppProps & { workspaceContext?: WorkspaceCollabContext | null; waitingForWorkspace?: boolean }) {
   const prefs = useMemo(() => loadPersistedWorkbenchPrefs(), []);
   const persisted = useMemo(
     () => (disablePersistence || !skipRemoteHydration ? null : loadPersistedWorkbenchState()),
@@ -537,6 +556,7 @@ export function WorkbenchApp({
   const [backendMode, setBackendMode] = useState<'connecting' | 'live' | 'offline'>(
     skipRemoteHydration ? 'offline' : 'connecting',
   );
+  const [requiresWorkspace, setRequiresWorkspace] = useState(false);
   const [daemonProjectIds, setDaemonProjectIds] = useState<string[]>([]);
   const [isSending, setIsSending] = useState(false);
   const [requirementDetail, setRequirementDetail] = useState<{
@@ -669,11 +689,19 @@ export function WorkbenchApp({
     let cancelled = false;
     void (async () => {
       try {
+        const authRequest = fetchAuthMe();
         const [authRes, gateRes, linkRes, projectsRes, agentsRes] = await Promise.allSettled([
-          fetchAuthMe(),
+          authRequest,
           fetchFeishuGate('write'),
           fetchFeishuLinkStatus(),
-          listProjects({ throwOnError: true }),
+          authRequest.catch(() => null).then((me) => {
+            if (me?.mode === 'multi-user') {
+              return workspaceContext
+                ? listProjects({ workspaceContext, workspaceView: 'all', throwOnError: true })
+                : null;
+            }
+            return listProjects({ throwOnError: true });
+          }),
           fetchAgents({ throwOnError: true }),
         ]);
         if (cancelled) return;
@@ -684,8 +712,10 @@ export function WorkbenchApp({
         const remoteProjects = projectsRes.status === 'fulfilled' ? projectsRes.value : null;
         const remoteAgents = agentsRes.status === 'fulfilled' ? agentsRes.value : null;
 
-        const isLive = Boolean(authMe !== null || remoteProjects !== null || remoteAgents !== null);
-        setBackendMode(isLive ? 'live' : 'offline');
+        const multiUser = authMe?.mode === 'multi-user';
+        const isLive = authMe !== null || remoteProjects !== null || remoteAgents !== null;
+        setRequiresWorkspace(multiUser);
+        setBackendMode(multiUser && !workspaceContext && waitingForWorkspace ? 'connecting' : isLive ? 'live' : 'offline');
 
         if (linkVal) {
           setFeishuGate(linkStatusToGateSummary(linkVal));
@@ -726,7 +756,7 @@ export function WorkbenchApp({
     return () => {
       cancelled = true;
     };
-  }, [skipRemoteHydration]);
+  }, [skipRemoteHydration, waitingForWorkspace, workspaceContext]);
 
   useEffect(() => {
     return () => {
@@ -2488,10 +2518,14 @@ export function WorkbenchApp({
             ) {
               void (async () => {
                 try {
+                  if (requiresWorkspace && !workspaceContext) {
+                    pushNotice('warning', isZh ? '请先连接工作区再新建项目。' : 'Connect to a workspace before creating a project.');
+                    return;
+                  }
                   const created = await createProject({
                     name: prompt.trim().slice(0, 32) || (isZh ? '新建需求项目' : 'New Project'),
                     skillId: null,
-                    designSystemId: 'dce6',
+                    ...(requiresWorkspace ? { workspaceContext } : {}),
                     pendingPrompt: prompt,
                   });
                   const mapped = mapDaemonProjectsToWorkbench([created.project], projects)[0]!;
