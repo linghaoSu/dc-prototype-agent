@@ -1617,21 +1617,23 @@ export function sanitizePath(raw, opts?: FlowInternalAccessOptions) {
   return normalized.split('/').map(sanitizeName).join('/');
 }
 
+export class InvalidProjectPathError extends Error {}
+
 export function validateProjectPath(raw, opts?: FlowInternalAccessOptions) {
   if (typeof raw !== 'string' || !raw.trim()) {
-    throw new Error('invalid file name');
+    throw new InvalidProjectPathError('invalid file name');
   }
   const normalized = raw.replace(/\\/g, '/');
   if (raw.includes('\0') || /^[A-Za-z]:/.test(normalized) || normalized.startsWith('/')) {
-    throw new Error('invalid file name');
+    throw new InvalidProjectPathError('invalid file name');
   }
   const parts = normalized.split('/').filter(Boolean);
   if (parts.length === 0 || parts.some((p) => FORBIDDEN_SEGMENT.test(p))) {
-    throw new Error('invalid file name');
+    throw new InvalidProjectPathError('invalid file name');
   }
   const internalFlowFile = opts?.[FLOW_INTERNAL_ACCESS] === true && isFlowInternalFilePath(normalized);
   if (parts.some((part) => RESERVED_PROJECT_FILE_SEGMENTS.has(part) && !(part === 'od-flow' && internalFlowFile))) {
-    throw new Error('reserved project path');
+    throw new InvalidProjectPathError('reserved project path');
   }
   return parts.join('/');
 }

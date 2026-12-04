@@ -364,7 +364,8 @@ describe('[F11] R2 PrototypeStage HTML/iframe preview & generation', () => {
         method: 'POST',
         body: { name: '../../outside.html', content: '<p>bad</p>' },
       });
-      expect([400, 403]).toContain(res.status);
+      expect(res.status, res.text).toBe(400);
+      expect(res.json).toMatchObject({ error: { code: 'BAD_REQUEST' } });
     });
   });
 
