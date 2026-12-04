@@ -113,8 +113,11 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   const { shareLink } = await publicShare.json() as ShareLinkResponse;
   const publicPage = await page.goto(`/share/${shareLink.token}`);
   expect(publicPage?.status()).toBe(200);
-  await expect(page.getByText(draftText, { exact: true })).toBeVisible({ timeout: T.long });
+  await expect(page.getByRole('heading', { name: '订单验证项目' })).toBeVisible({ timeout: T.long });
+  await expect(page.getByRole('region', { name: '需求文档' }).getByRole('heading', { name: '订单查询' })).toBeVisible();
+  await expect(page.locator('iframe[title="分享的原型"]')).toHaveAttribute('sandbox', 'allow-scripts');
   await expect(page.frameLocator('iframe[title="分享的原型"]').getByRole('heading', { name: previewText })).toBeVisible({ timeout: T.long });
+  await expect(page.getByText(draftText, { exact: true })).toHaveCount(0);
 
   await page.goto('/settings?section=design-system');
   await expect(page.getByRole('link', { name: /管理与导入|Manage and import/ }))
