@@ -7,6 +7,7 @@ import type {
   ContextPanelTab,
   DraftCheckpoint,
   FeishuCommentItem,
+  FeishuCommentsStatus,
   LayerPinAnnotation,
   LocalizedText,
   PrototypeUiState,
@@ -47,6 +48,8 @@ export interface ContextPanelProps {
 
   /* Unified Annotations & Comments */
   comments: FeishuCommentItem[];
+  feishuCommentsStatus?: FeishuCommentsStatus;
+  onRefreshFeishuComments?: () => void;
   pins: LayerPinAnnotation[];
   scopeFilter: AnnotationScopeFilter;
   onScopeFilterChange: (scope: AnnotationScopeFilter) => void;
@@ -116,6 +119,8 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
   liveDraft = false,
   onTriageAnnotations,
   comments,
+  feishuCommentsStatus = 'ready',
+  onRefreshFeishuComments,
   pins,
   scopeFilter,
   onScopeFilterChange,
@@ -160,6 +165,8 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
     [pins],
   );
   const unresolvedTotal = openCommentsCount + openPinsCount;
+  const commentsLoading = scopeFilter !== 'prototype' && feishuCommentsStatus === 'loading';
+  const commentsUnavailable = scopeFilter !== 'prototype' && feishuCommentsStatus === 'unavailable';
 
   const visibleComments = useMemo(() => {
     if (scopeFilter === 'prototype') return [];
@@ -639,7 +646,24 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
           )}
 
           <div className="wb-annotations-feed">
-            {visiblePins.length === 0 && visibleComments.length === 0 ? (
+            {commentsLoading && (
+              <p role="status" className="wb-review-card-muted">
+                {locale === 'en' ? 'Reading Feishu comments…' : '正在读取飞书评论…'}
+              </p>
+            )}
+            {commentsUnavailable && (
+              <div className="wb-review-comments-body">
+                <p role="status" className="wb-review-card-muted">
+                  {locale === 'en' ? 'Feishu comments could not be read.' : '暂时无法读取飞书评论。'}
+                </p>
+                {onRefreshFeishuComments && (
+                  <button type="button" className="wb-review-jump-btn" onClick={onRefreshFeishuComments}>
+                    {locale === 'en' ? 'Reload Feishu comments' : '重新读取飞书评论'}
+                  </button>
+                )}
+              </div>
+            )}
+            {visiblePins.length === 0 && visibleComments.length === 0 ? !commentsLoading && !commentsUnavailable && (
               <div className="wb-empty-state wb-empty-state--compact">
                 <p className="wb-empty-title">
                   {locale === 'en' ? 'No matching comments or pins' : '暂无匹配的评论或原型标点'}

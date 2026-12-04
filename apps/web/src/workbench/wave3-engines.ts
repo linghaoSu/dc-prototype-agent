@@ -103,6 +103,7 @@ export function runRequirementVerification(
   boundPrototypeData: Record<string, unknown>,
   comments: readonly FeishuCommentItem[],
   pins: readonly LayerPinAnnotation[],
+  commentsChecked = true,
 ): VerificationReport {
   const items: VerificationCheckItem[] = [];
 
@@ -166,19 +167,22 @@ export function runRequirementVerification(
 
   const openComments = comments.filter((c) => c.reqId === requirement.id && !c.resolved);
   const openPins = pins.filter((p) => p.reqId === requirement.id && !p.resolved);
-  const annotationsPassed = openComments.length === 0 && openPins.length === 0;
+  const annotationsPassed = commentsChecked && openComments.length === 0 && openPins.length === 0;
+  const annotationCounts: LocalizedText = annotationsPassed ? {
+    zh: '当前无未解决批注与原位图钉。',
+    en: 'Zero open doc comments or layer pins.',
+  } : {
+    zh: `仍有 ${openComments.length} 条未决文档评论、${openPins.length} 个未解决画布图钉。`,
+    en: `${openComments.length} open comments and ${openPins.length} open pins remain.`,
+  };
   items.push({
     id: 'chk-annotations',
     category: 'annotations',
     passed: annotationsPassed,
     title: { zh: '评审批注与原位图钉收敛', en: 'Review Comments & Pins Resolved' },
-    detail: {
-      zh: annotationsPassed
-        ? '当前无未解决批注与原位图钉。'
-        : `仍有 ${openComments.length} 条未决文档评论、${openPins.length} 个未解决画布图钉。`,
-      en: annotationsPassed
-        ? 'Zero open doc comments or layer pins.'
-        : `${openComments.length} open comments and ${openPins.length} open pins remain.`,
+    detail: commentsChecked ? annotationCounts : {
+      zh: `飞书评论核验尚未完成，当前有 ${openPins.length} 个未解决画布图钉。`,
+      en: `Feishu comments are still unchecked. ${openPins.length} open pins remain.`,
     },
     screenId: openPins[0]?.screenId,
     sectionId: openComments[0]?.sectionId,

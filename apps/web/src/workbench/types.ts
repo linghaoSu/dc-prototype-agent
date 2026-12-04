@@ -163,6 +163,8 @@ export interface LayerPinAnnotation {
   replies?: Array<{ id: string; author: string; body: string; createdAt: string }>;
 }
 
+export type FeishuCommentsStatus = 'unbound' | 'loading' | 'unavailable' | 'ready';
+
 export interface FeishuCommentItem {
   id: string;
   reqId: string;

@@ -7,6 +7,7 @@ import type {
   DevTicketProvider,
   DevTicketStatus,
   FeishuCommentItem,
+  FeishuCommentsStatus,
   FeishuGateSummary,
   LocalizedText,
   PrdCompletenessResult,
@@ -55,6 +56,8 @@ export interface ReviewStageProps {
   completeness: PrdCompletenessResult;
   linkedScreens: readonly PrototypeScreen[];
   comments: readonly FeishuCommentItem[];
+  feishuCommentsStatus?: FeishuCommentsStatus;
+  onRefreshFeishuComments?: () => void;
   feishuGate?: FeishuGateSummary | null;
   feishuWarning?: FeishuWarningInfo | string | null;
   feishuDrift?: ReactNode;
@@ -82,6 +85,12 @@ export interface ReviewStageProps {
   onJumpToVerificationItem?: (item: VerificationCheckItem) => void;
   className?: string;
 }
+
+const FEISHU_COMMENTS_STATUS_TEXT: Record<Exclude<FeishuCommentsStatus, 'ready'>, LocalizedText> = {
+  unbound: { zh: '当前需求未关联飞书文档。', en: 'This requirement has no linked Feishu document.' },
+  loading: { zh: '正在读取飞书评论…', en: 'Reading Feishu comments…' },
+  unavailable: { zh: '暂时无法读取飞书评论。', en: 'Feishu comments could not be read.' },
+};
 
 function pickText(text: LocalizedText, locale: WorkbenchLocale): string {
   return locale === 'en' ? text.en : text.zh;
@@ -251,6 +260,8 @@ export function ReviewStage({
   completeness,
   linkedScreens,
   comments,
+  feishuCommentsStatus = 'ready',
+  onRefreshFeishuComments,
   feishuGate = null,
   feishuWarning = null,
   feishuDrift,
@@ -461,23 +472,36 @@ export function ReviewStage({
                 <h3 className="wb-review-card-title">
                   {locale === 'en' ? 'Feishu Comment Status' : '飞书评论状态'}
                 </h3>
-                <span
-                  className={[
-                    'wb-status-pill',
-                    unresolvedComments.length > 0 ? 'is-warning' : 'is-aligned',
-                  ].join(' ')}
-                >
-                  {unresolvedComments.length > 0
-                    ? locale === 'en'
-                      ? `${unresolvedComments.length} unresolved (non-blocking)`
-                      : `${unresolvedComments.length} 条未解决（非阻塞）`
-                    : locale === 'en'
-                      ? 'All resolved'
-                      : '全部已解决'}
-                </span>
+                {feishuCommentsStatus === 'ready' && (
+                  <span
+                    className={[
+                      'wb-status-pill',
+                      unresolvedComments.length > 0 ? 'is-warning' : 'is-aligned',
+                    ].join(' ')}
+                  >
+                    {unresolvedComments.length > 0
+                      ? locale === 'en'
+                        ? `${unresolvedComments.length} unresolved (non-blocking)`
+                        : `${unresolvedComments.length} 条未解决（非阻塞）`
+                      : locale === 'en'
+                        ? 'All resolved'
+                        : '全部已解决'}
+                  </span>
+                )}
               </div>
 
-              {unresolvedComments.length > 0 ? (
+              {feishuCommentsStatus !== 'ready' ? (
+                <div className="wb-review-comments-body">
+                  <p className="wb-review-card-muted" role="status">
+                    {pickText(FEISHU_COMMENTS_STATUS_TEXT[feishuCommentsStatus], locale)}
+                  </p>
+                  {feishuCommentsStatus === 'unavailable' && onRefreshFeishuComments && (
+                    <button type="button" className="wb-review-jump-btn" onClick={onRefreshFeishuComments}>
+                      {locale === 'en' ? 'Reload Feishu comments' : '重新读取飞书评论'}
+                    </button>
+                  )}
+                </div>
+              ) : unresolvedComments.length > 0 ? (
                 <div className="wb-review-comments-body">
                   <p className="wb-review-warning-note">
                     {locale === 'en'

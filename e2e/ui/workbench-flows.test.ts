@@ -214,6 +214,14 @@ test('shows current Feishu changes and only the affected prototype from the daem
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...await response.json(), feishu: binding } });
   });
+  let commentsAvailable = false;
+  await page.route(`**${requirementPath}/feishu/comments?*`, async (route) => {
+    if (!commentsAvailable) {
+      await route.fulfill({ status: 503, json: { error: { code: 'FEISHU_UNAVAILABLE' } } });
+      return;
+    }
+    await route.fulfill({ json: { reqId: 'orders', docToken: binding.docToken, solved: 'all', items: [] } });
+  });
   let documentState: 'baseline-missing' | 'changed' | 'unavailable' = 'baseline-missing';
   await page.route(`**${docPath}`, async (route) => {
     if (documentState === 'unavailable') {
@@ -244,6 +252,12 @@ test('shows current Feishu changes and only the affected prototype from the daem
   await page.goto(`/projects/${projectId}/req/orders?mode=review`);
   const panel = page.getByRole('region', { name: '飞书文档变更' });
   await expect(panel.getByText('当前确认版本没有可比对的飞书基线。')).toBeVisible({ timeout: T.long });
+  await expect(page.getByText('暂时无法读取飞书评论。')).toBeVisible();
+  await expect(page.getByText('全部已解决', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('飞书评论核验尚未完成，当前有 0 个未解决画布图钉。')).toBeVisible();
+  commentsAvailable = true;
+  await page.getByRole('button', { name: '重新读取飞书评论' }).click();
+  await expect(page.getByText('全部已解决', { exact: true })).toBeVisible();
   const refresh = panel.getByRole('button', { name: '重新核验飞书' });
   documentState = 'changed';
   const [impact] = await Promise.all([
