@@ -22,6 +22,7 @@ import type {
   WorkbenchPinUpdateRequest,
   WorkbenchRequirementSectionDto,
 } from '@open-design/contracts';
+import type { PublicWorkbenchSnapshot } from '../services/workbench-public-share.js';
 
 type SqliteDb = Database.Database;
 type DbRow = Record<string, unknown>;
@@ -150,6 +151,21 @@ export function migrateWorkbenchTables(db: SqliteDb): void {
       ON share_links(project_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_share_links_token
       ON share_links(token);
+
+    CREATE TABLE IF NOT EXISTS workbench_share_snapshots (
+      link_id TEXT PRIMARY KEY REFERENCES share_links(id) ON DELETE CASCADE,
+      version INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      markdown TEXT NOT NULL,
+      pages_json TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS workbench_share_snapshot_files (
+      link_id TEXT NOT NULL REFERENCES workbench_share_snapshots(link_id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      mime TEXT NOT NULL,
+      bytes BLOB NOT NULL,
+      PRIMARY KEY(link_id, name)
+    );
   `);
   const checkpointColumns = db.prepare('PRAGMA table_info(requirement_checkpoints)').all() as { name: string }[];
   if (!checkpointColumns.some((column) => column.name === 'owner_id')) {
@@ -615,7 +631,7 @@ export function listShareLinks(db: SqliteDb, projectId: string): ShareLinkDto[] 
 export function createShareLink(
   db: SqliteDb,
   projectId: string,
-  input: ShareLinkCreateRequest & { createdBy?: string | null },
+  input: ShareLinkCreateRequest & { createdBy?: string | null; snapshot?: PublicWorkbenchSnapshot },
   now = Date.now(),
 ): ShareLinkDto {
   const id = `shr-${randomUUID()}`;
@@ -629,23 +645,23 @@ export function createShareLink(
     expiresAtMs = now + Math.round(hours * 3600_000);
   }
   const url = `/share/${token}`;
-  db.prepare(`
-    INSERT INTO share_links (id, token, project_id, req_id, screen_id, access, url, expires_at, created_at, created_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    id,
-    token,
-    projectId,
-    input.reqId,
-    input.screenId ?? null,
-    input.access,
-    url,
-    expiresAtMs,
-    now,
-    input.createdBy ?? null,
-  );
-  const created = db.prepare(`SELECT * FROM share_links WHERE id = ?`).get(id) as DbRow;
-  return mapShareLinkRow(created);
+  return db.transaction(() => {
+    db.prepare(`
+      INSERT INTO share_links (id, token, project_id, req_id, screen_id, access, url, expires_at, created_at, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, token, projectId, input.reqId, input.screenId ?? null, input.access, url, expiresAtMs, now, input.createdBy ?? null);
+    if (input.snapshot) {
+      const { version, title, markdown, pages, files } = input.snapshot;
+      db.prepare(`DELETE FROM workbench_share_snapshots WHERE link_id IN (SELECT id FROM share_links WHERE expires_at <= ?)`)
+        .run(now);
+      db.prepare(`INSERT INTO workbench_share_snapshots (link_id, version, title, markdown, pages_json) VALUES (?, ?, ?, ?, ?)`)
+        .run(id, version, title, markdown, JSON.stringify(pages));
+      const insertFile = db.prepare(`INSERT INTO workbench_share_snapshot_files (link_id, name, mime, bytes) VALUES (?, ?, ?, ?)`);
+      for (const file of files) insertFile.run(id, file.name, file.mime, file.bytes);
+    }
+    const created = db.prepare(`SELECT * FROM share_links WHERE id = ?`).get(id) as DbRow;
+    return mapShareLinkRow(created);
+  })();
 }
 
 export function getShareLinkByToken(
@@ -663,4 +679,18 @@ export function getShareLinkByToken(
 export function deleteShareLink(db: SqliteDb, projectId: string, linkId: string): boolean {
   const result = db.prepare(`DELETE FROM share_links WHERE id = ? AND project_id = ?`).run(linkId, projectId);
   return Number(result.changes ?? 0) > 0;
+}
+
+export function getShareSnapshot(db: SqliteDb, linkId: string): Omit<PublicWorkbenchSnapshot, 'files'> | null {
+  const row = db.prepare(`SELECT version, title, markdown, pages_json FROM workbench_share_snapshots WHERE link_id = ?`)
+    .get(linkId) as DbRow | undefined;
+  return row ? {
+    version: Number(row.version), title: String(row.title), markdown: String(row.markdown), pages: parseJson<string[]>(row.pages_json, []),
+  } : null;
+}
+
+export function getShareSnapshotFile(db: SqliteDb, linkId: string, name: string): { mime: string; bytes: Buffer } | null {
+  const row = db.prepare(`SELECT mime, bytes FROM workbench_share_snapshot_files WHERE link_id = ? AND name = ?`)
+    .get(linkId, name) as { mime: string; bytes: Buffer } | undefined;
+  return row ?? null;
 }

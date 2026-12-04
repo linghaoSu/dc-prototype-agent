@@ -20,12 +20,14 @@ import {
 } from '@open-design/contracts';
 
 import { projectCaptureRouteContext, type ProjectCaptureRouteAuthorityDeps } from '../spec-snapshots.js';
+import { workspaceResourceContextFromRequest } from '../../collab/workspace-resource-mutation.js';
 import { NativeWorkspaceAuthorityError } from '../../services/native-workspace-authority.js';
 import {
   RequirementsDocError,
   type RequirementsDocContext,
   type RequirementsDocService,
 } from '../../services/requirements-doc/index.js';
+import type { PublicWorkbenchSnapshot } from '../../services/workbench-public-share.js';
 import {
   createFeatureGroup,
   createRequirementCheckpoint,
@@ -56,6 +58,7 @@ export interface RegisterProjectWorkbenchRoutesDeps extends ProjectCaptureRouteA
   callerDisplayName?: (req: Request) => string | null;
   callerUserId?: (req: Request) => string | null;
   awaitGitLabCloneReady?: (req: Request, project: { id: string; metadata?: unknown }) => Promise<void>;
+  captureShareSnapshot?: (context: RequirementsDocContext, project: { id: string; metadata?: Record<string, unknown> | null }, page?: string) => Promise<PublicWorkbenchSnapshot>;
 }
 
 const VALID_CHECKPOINT_TRIGGERS = new Set<DraftCheckpointTrigger>(['ai_chat', 'manual_edit', 'rollback', 'lock']);
@@ -526,13 +529,17 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     return res.json({ shareLinks: listShareLinks(ctx.db, context.projectId) });
   }));
 
-  app.post('/api/projects/:id/share-links', handle('writeFiles', async (req, res, context) => {
+  app.post('/api/projects/:id/share-links', handle('writeFiles', async (req, res, context, project) => {
     const body = (req.body ?? {}) as Partial<ShareLinkCreateRequest>;
     if (!isValidRequirementId(body.reqId)) {
       return sendApiError(res, 400, 'REQ_INVALID_ID', 'valid reqId is required');
     }
     if (body.access !== 'team' && body.access !== 'public') {
       return sendApiError(res, 400, 'BAD_REQUEST', 'access must be team or public');
+    }
+    if ((body.publishPreview !== undefined && typeof body.publishPreview !== 'boolean')
+      || (body.publishPreview === true && body.access !== 'public')) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'publishPreview is available on public links');
     }
     if (body.screenId !== undefined && typeof body.screenId !== 'string') {
       return sendApiError(res, 400, 'BAD_REQUEST', 'screenId must be a string');
@@ -548,12 +555,27 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     if (!(await ctx.requirementsDoc.exists(context, body.reqId))) {
       return sendApiError(res, 404, 'REQ_NOT_FOUND', 'requirement not found');
     }
+    let snapshot: PublicWorkbenchSnapshot | undefined;
+    if (body.publishPreview) {
+      const workspace = workspaceResourceContextFromRequest(req);
+      if (ctx.multiUser && (req.principal?.kind !== 'user' || !workspace || workspace === 'missing' || !workspace.canShareProjects)) {
+        return sendApiError(res, 403, 'WORKSPACE_PROJECT_PERMISSION_DENIED', 'publishing a preview requires project sharing permission');
+      }
+      if (!ctx.captureShareSnapshot) {
+        return sendApiError(res, 503, 'HISTORY_UNAVAILABLE', 'published project versions are unavailable');
+      }
+      snapshot = await ctx.captureShareSnapshot({ ...context, reqId: body.reqId }, project, body.screenId || undefined);
+      if (body.expiresAt !== undefined && Date.parse(body.expiresAt) <= Date.now()) {
+        return sendApiError(res, 400, 'BAD_REQUEST', 'a published preview must expire in the future');
+      }
+    }
     const shareLink = createShareLink(ctx.db, context.projectId, {
       reqId: body.reqId,
       ...(body.screenId ? { screenId: body.screenId } : {}),
       access: body.access,
       ...(body.ttlHours !== undefined ? { ttlHours: body.ttlHours } : {}),
       ...(body.expiresAt !== undefined ? { expiresAt: body.expiresAt } : {}),
+      ...(snapshot ? { snapshot } : {}),
       createdBy: ctx.callerUserId?.(req) ?? ctx.callerDisplayName?.(req) ?? null,
     });
     ctx.emitProjectEvent?.(context.projectId, {

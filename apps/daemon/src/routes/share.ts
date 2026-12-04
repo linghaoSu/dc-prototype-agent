@@ -7,10 +7,12 @@ import type { AuthorizeProjectRequest } from '../collab/project-request-authorit
 import { workspaceResourceContextFromRequest } from '../collab/workspace-resource-mutation.js';
 import type { RouteDeps } from '../server-context.js';
 import type { RequirementsDocService } from '../services/requirements-doc/index.js';
-import { getShareLinkByToken, listWorkbenchPins } from '../storage/workbench-store.js';
+import { rewritePublicWorkbenchHtml } from '../services/workbench-public-share.js';
+import { getShareLinkByToken, getShareSnapshot, getShareSnapshotFile, listWorkbenchPins } from '../storage/workbench-store.js';
 
 export const SHARE_TOKEN_PARAM_RE = /^[A-Za-z0-9_-]{8,128}$/u;
 export const PUBLIC_SHARE_API_PATH_RE = /^\/share\/([A-Za-z0-9_-]{8,128})$/u;
+export const PUBLIC_SHARE_FILE_API_PATH_RE = /^\/share\/[A-Za-z0-9_-]{8,128}\/files\/.+$/u;
 
 export function teamShareProjectId(db: Database.Database, pathname: string): string | null {
   const token = PUBLIC_SHARE_API_PATH_RE.exec(pathname)?.[1];
@@ -27,26 +29,30 @@ export interface RegisterShareRoutesDeps extends RouteDeps<'db' | 'http' | 'proj
   listProjectPages?: (project: { id: string; metadata?: unknown }, actor: RunActor | null) => Promise<string[]>;
   mintPreviewUrl?: (req: Request, project: { id: string; metadata?: unknown }, page: string, actor: RunActor | null) => Promise<string | null>;
   multiUser?: boolean;
+  publicOriginForRequest?: (req: Request) => string;
   isTeamAuthRequired?: (req: Request) => boolean;
 }
 
 export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps): void {
   const { sendApiError } = ctx.http;
+  const db = ctx.db as Database.Database;
 
-  app.get('/api/share/:token', async (req: Request, res: Response) => {
+  function activeLink(req: Request, res: Response) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     const token = String(req.params.token ?? '');
     if (!SHARE_TOKEN_PARAM_RE.test(token)) {
-      return sendApiError(res, 400, 'BAD_REQUEST', 'invalid share token');
+      sendApiError(res, 400, 'BAD_REQUEST', 'invalid share token');
+      return null;
     }
-    const db = ctx.db as Database.Database;
     const found = getShareLinkByToken(db, token);
     if (!found) {
-      return sendApiError(res, 404, 'SHARE_LINK_NOT_FOUND', 'share link not found');
+      sendApiError(res, 404, 'SHARE_LINK_NOT_FOUND', 'share link not found');
+      return null;
     }
     if (!Number.isFinite(found.expiresAtMs) || found.expiresAtMs <= Date.now()) {
-      return sendApiError(res, 410, 'SHARE_LINK_EXPIRED', 'share link has expired');
+      sendApiError(res, 410, 'SHARE_LINK_EXPIRED', 'share link has expired');
+      return null;
     }
 
     const { shareLink } = found;
@@ -56,7 +62,67 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       metadata?: Record<string, unknown> | null;
     } | null;
     if (!project || project.metadata?.teamMirrorRevokedAt) {
-      return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
+      sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
+      return null;
+    }
+    return { token, shareLink, project };
+  }
+
+  const fileRoot = (token: string) => `/api/share/${token}/files/`;
+
+  app.get('/api/share/:token/files/*file', (req: Request, res: Response) => {
+    const link = activeLink(req, res);
+    if (!link) return;
+    const parameter = req.params.file;
+    const name = Array.isArray(parameter) ? parameter.join('/') : String(parameter ?? '');
+    const file = link.shareLink.access === 'public' ? getShareSnapshotFile(db, link.shareLink.id, name) : null;
+    if (!file) return sendApiError(res, 404, 'FILE_NOT_FOUND', 'this preview file was not published');
+    const rootPath = fileRoot(link.token);
+    const publicOrigin = ctx.publicOriginForRequest?.(req);
+    const parsedOrigin = publicOrigin && URL.canParse(publicOrigin) ? new URL(publicOrigin) : null;
+    const source = parsedOrigin && (parsedOrigin.protocol === 'https:' || parsedOrigin.protocol === 'http:')
+      ? new URL(rootPath, parsedOrigin.origin).href
+      : null;
+    const scope = source ? ` ${source}` : '';
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', [
+      'sandbox allow-scripts', "default-src 'none'", `script-src 'unsafe-inline'${scope}`,
+      `style-src 'unsafe-inline'${scope}`, `img-src data: blob:${scope}`,
+      ...(source ? [`font-src ${source}`, `media-src ${source}`, `connect-src ${source}`] : []),
+      "form-action 'none'", "base-uri 'none'", "frame-ancestors 'self'",
+    ].join('; '));
+    res.setHeader('Content-Type', file.mime);
+    return res.send(file.mime.startsWith('text/html')
+      ? rewritePublicWorkbenchHtml(file.bytes.toString('utf8'), name, rootPath)
+      : file.bytes);
+  });
+
+  app.get('/api/share/:token', async (req: Request, res: Response) => {
+    const link = activeLink(req, res);
+    if (!link) return;
+    const { shareLink, project, token } = link;
+    const snapshot = shareLink.access === 'public' ? getShareSnapshot(db, shareLink.id) : null;
+    if (snapshot) {
+      const { pages, ...publicRequirement } = snapshot;
+      const requested = req.query.screen;
+      if (requested !== undefined && (typeof requested !== 'string' || !pages.includes(requested))) {
+        return sendApiError(res, 404, 'FILE_NOT_FOUND', 'the page is unavailable for this share link');
+      }
+      const selectedPage = requested ?? pages.find((page) => page === 'index.html') ?? pages[0];
+      const publicLink = { ...shareLink };
+      delete publicLink.createdBy;
+      const payload: ShareLinkResolveResponse = {
+        shareLink: publicLink,
+        project: { id: project.id, name: project.name },
+        requirement: null,
+        status: null,
+        pages,
+        publicRequirement,
+        ...(selectedPage ? { selectedPage } : {}),
+        previewUrl: selectedPage ? fileRoot(token) + selectedPage.split('/').map(encodeURIComponent).join('/') : null,
+      };
+      return res.json(payload);
     }
 
     const isTeamLink = shareLink.access === 'team';

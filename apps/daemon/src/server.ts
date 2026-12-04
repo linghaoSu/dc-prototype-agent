@@ -1093,7 +1093,7 @@ import { createSpecSnapshotService, SpecSnapshotError } from './services/spec-sn
 import { createTerminalService } from './terminals.js';
 import { createBrowserSessionService } from './browser-sessions.js';
 import { registerSocialShareRoutes } from './routes/social-share.js';
-import { PUBLIC_SHARE_API_PATH_RE, registerShareRoutes } from './routes/share.js';
+import { PUBLIC_SHARE_API_PATH_RE, PUBLIC_SHARE_FILE_API_PATH_RE, registerShareRoutes } from './routes/share.js';
 import { registerOpenDesignPublicMetadataRoutes } from './routes/open-design-public-metadata.js';
 import { registerWhatsNewRoutes } from './routes/whats-new.js';
 import { registerMemoryRoutes } from './routes/memory.js';
@@ -3010,7 +3010,7 @@ export async function startServer({
       app.use('/api', async (req, res, next) => {
         if (openProbePaths.has(req.path)) return next();
         if (OPEN_AUTH_PATHS.has(req.path)) return next();
-        if (req.method === 'GET' && PUBLIC_GITLAB_API_READ_PATH_RE.test(req.path)) return next();
+        if (req.method === 'GET' && (PUBLIC_GITLAB_API_READ_PATH_RE.test(req.path) || PUBLIC_SHARE_FILE_API_PATH_RE.test(req.path))) return next();
         if (req.method === 'GET') {
           const previewAsset = parseProjectPreviewAssetPath(req.path);
           if (
@@ -3087,7 +3087,7 @@ export async function startServer({
       // directory row (or the personal row when none is named). Late-bound
       // because the authority registry is built further down.
       app.use('/api', (req, res, next) => {
-        if (req.method === 'GET' && PUBLIC_GITLAB_API_READ_PATH_RE.test(req.path)) return next();
+        if (req.method === 'GET' && (PUBLIC_GITLAB_API_READ_PATH_RE.test(req.path) || PUBLIC_SHARE_FILE_API_PATH_RE.test(req.path))) return next();
         if (req.method === 'GET' && PUBLIC_SHARE_API_PATH_RE.test(req.path) && !req.principal) return next();
         return workspaceSelectorMiddleware!(req, res, next);
       });
@@ -3122,7 +3122,7 @@ export async function startServer({
     } else {
     app.use('/api', (req, res, next) => {
       if (openProbePaths.has(req.path)) return next();
-      if (req.method === 'GET' && PUBLIC_GITLAB_API_READ_PATH_RE.test(req.path)) return next();
+      if (req.method === 'GET' && (PUBLIC_GITLAB_API_READ_PATH_RE.test(req.path) || PUBLIC_SHARE_FILE_API_PATH_RE.test(req.path))) return next();
       if (req.method === 'GET' && PUBLIC_SHARE_API_PATH_RE.test(req.path)) return next();
       if (req.method === 'GET') {
         const previewAsset = parseProjectPreviewAssetPath(req.path);
@@ -3286,8 +3286,8 @@ export async function startServer({
     // Origin: null (sandboxed iframes).  Only allowed for safe, read-only
     // routes that set their own CORS headers for canvas drawing.
     if (origin === 'null') {
-      const isSafeReadOnly =
-        req.method === 'GET' && _NULL_ORIGIN_SAFE_GET_RE.test(req.path);
+      const isSafeReadOnly = req.method === 'GET'
+        && (_NULL_ORIGIN_SAFE_GET_RE.test(req.path) || PUBLIC_SHARE_FILE_API_PATH_RE.test(req.path));
       if (!isSafeReadOnly) {
         return res.status(403).json({ error: 'Origin: null not allowed for this route' });
       }
@@ -5474,6 +5474,7 @@ export async function startServer({
     runActorForRequest: (req) => projectActorForRequest(req),
     awaitGitLabCloneReady: (req, project) => gitlabWarm.ready(req, project),
     multiUser,
+    publicOriginForRequest: (req) => principalAuth?.publicOrigin ?? getPublicBaseUrl(req),
     isTeamAuthRequired: (req) =>
       apiTokenAuthEnabled
       && !isLoopbackPeerAddress(req.socket?.remoteAddress)

@@ -559,4 +559,41 @@ describe('workbench routes & persistence', () => {
       'deleted',
     ]);
   });
+
+  it('keeps anonymous preview files scoped to an unexpired, unrevoked public snapshot', async () => {
+    const { baseUrl, db, projectId, reqJson } = await setupHarness({ multiUser: true });
+    const link = createShareLink(db, projectId, {
+      reqId: 'orders', screenId: 'pages/orders.html', access: 'public', createdBy: 'workspace-member',
+      snapshot: {
+        version: 1,
+        title: 'Confirmed requirement',
+        markdown: '# Confirmed requirement\n\n## Summary\nPublished text.',
+        pages: ['pages/orders.html'],
+        files: [
+          { name: 'pages/orders.html', mime: 'text/html', bytes: Buffer.from('<link rel="stylesheet" href="/layout.css"><h1>Shared HTML</h1>') },
+          { name: 'layout.css', mime: 'text/css', bytes: Buffer.from('h1 { font-style: italic; }') },
+        ],
+      },
+    });
+    const publicPath = `/api/share/${link.token}`;
+    const resolved = await reqJson<ShareLinkResolveResponse>('GET', publicPath);
+    expect(resolved.body.status).toBeNull();
+    expect(resolved.body.shareLink.createdBy).toBeUndefined();
+    expect(resolved.body.publicRequirement).toMatchObject({ title: 'Confirmed requirement', version: 1 });
+    expect(resolved.body.previewUrl).toBe(`${publicPath}/files/pages/orders.html`);
+    const file = await fetch(`${baseUrl}${resolved.body.previewUrl}`);
+    expect(file.status).toBe(200);
+    expect(file.headers.get('content-security-policy')).toContain('sandbox allow-scripts');
+    expect(file.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(await file.text()).toContain(`href="${publicPath}/files/layout.css"`);
+    expect((await reqJson('GET', `${publicPath}/files/pages/private.html`)).status).toBe(404);
+    expect((await reqJson('GET', `${publicPath}?screen=unshared.html`)).status).toBe(404);
+
+    const expired = createShareLink(db, projectId, {
+      reqId: 'orders', access: 'public', expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+    expect((await reqJson('GET', `/api/share/${expired.token}/files/pages/orders.html`)).status).toBe(410);
+    expect((await reqJson('DELETE', `/api/projects/${projectId}/share-links/${link.id}`)).status).toBe(200);
+    expect((await reqJson('GET', `${publicPath}/files/layout.css`)).status).toBe(404);
+  });
 });

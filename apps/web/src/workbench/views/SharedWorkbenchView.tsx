@@ -4,15 +4,19 @@ import { resolveWorkbenchShareLink, WorkbenchShareError } from '../../providers/
 import { loginRedirectUrl } from '../../runtime/auth/principal-gate';
 import { loadPersistedWorkbenchPrefs, savePersistedWorkbenchPrefs } from '../checkpoint-store';
 import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
-import { readWorkbenchRequirementDraft } from '../requirement-draft';
+import { readWorkbenchRequirementDraft, sectionsFromMarkdown } from '../requirement-draft';
 import type { RequirementSection, WorkbenchLocale } from '../types';
 import '../workbench.css';
 
 function SharedRequirement({ share, locale }: { share: ShareLinkResolveResponse; locale: WorkbenchLocale }) {
   const status = share.status;
+  const publication = share.publicRequirement;
   const isZh = locale === 'zh';
   const isTeamLink = share.shareLink.access === 'team';
-  const [sections, setSections] = useState<RequirementSection[]>(isTeamLink ? status?.draftSections ?? [] : []);
+  const [sections, setSections] = useState<RequirementSection[]>(() => {
+    if (publication) return sectionsFromMarkdown(publication.markdown);
+    return isTeamLink ? status?.draftSections ?? [] : [];
+  });
   const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
@@ -29,10 +33,11 @@ function SharedRequirement({ share, locale }: { share: ShareLinkResolveResponse;
     return () => controller.abort();
   }, [isTeamLink, share.project.id, status]);
 
-  if (!status) return null;
+  const title = publication?.title ?? status?.titleI18n?.[locale] ?? status?.title;
+  if (!title) return null;
   return (
     <section className="wb-shared-doc" aria-label={isZh ? '需求文档' : 'Requirement document'}>
-      <h2>{status.titleI18n?.[locale] ?? status.title}</h2>
+      <h2>{title}</h2>
       {!unavailable && sections.length > 1 && (
         <nav className="wb-shared-toc" aria-label={isZh ? '文档目录' : 'Document contents'}>
           {sections.map((section) => (
@@ -132,8 +137,9 @@ export function SharedWorkbenchView({ token }: { token: string }) {
   const error = !loading && result && 'error' in result ? result.error : null;
   const missingPage = error?.code === 'FILE_NOT_FOUND';
   const isTeamLink = share?.shareLink.access === 'team';
+  const hasRequirement = Boolean(share?.status || share?.publicRequirement);
   const previewTitle = isZh ? '切换原型页面' : 'Select prototype page';
-  const version = share?.status?.status === 'confirmed' ? share.status.current : null;
+  const version = share?.publicRequirement?.version ?? (share?.status?.status === 'confirmed' ? share.status.current : null);
   let message;
   switch (error?.status) {
     case 401:
@@ -158,7 +164,9 @@ export function SharedWorkbenchView({ token }: { token: string }) {
         <div className="wb-shared-heading">
           <span className="wb-shared-brand">{DESIGN_LOOM_PRODUCT.name}</span>
           <h1>{share?.project.name ?? (isZh ? '工作台分享' : 'Workbench share')}</h1>
-          {isTeamLink && share?.status && <span className="wb-chip wb-chip--subtle">{version ? `v${version}` : isZh ? '草稿' : 'Draft'}</span>}
+          {(share?.publicRequirement || (isTeamLink && share?.status)) && (
+            <span className="wb-chip wb-chip--subtle">{version ? `v${version}` : isZh ? '草稿' : 'Draft'}</span>
+          )}
         </div>
         <div className="wb-shared-actions">
           {share && (
@@ -167,7 +175,7 @@ export function SharedWorkbenchView({ token }: { token: string }) {
               <time className="wb-shared-expiry" dateTime={share.shareLink.expiresAt}>
                 {isZh ? '有效期至 ' : 'Expires '}{new Date(share.shareLink.expiresAt).toLocaleDateString(isZh ? 'zh-CN' : 'en')}
               </time>
-              {isTeamLink && share.pages.length > 1 && (
+              {(isTeamLink || share.publicRequirement) && share.pages.length > 1 && (
                 <WorkbenchDropdown ariaLabel={previewTitle} size="sm" disabled={loading}
                   value={requestedPage ?? share.selectedPage ?? ''}
                   onChange={(page) => { if (page !== share.selectedPage) setRequestedPage(page); }}
@@ -205,10 +213,10 @@ export function SharedWorkbenchView({ token }: { token: string }) {
         </div>
       )}
       {share && (
-        !share.status && !share.previewUrl ? (
+        !hasRequirement && !share.previewUrl ? (
           <p className="wb-shared-message">{isZh ? '此链接当前显示项目概览。' : 'This link shows the project overview.'}</p>
         ) : (
-          <div className={`wb-shared-body${share.status && share.previewUrl ? ' wb-shared-body--split' : ''}`}>
+          <div className={`wb-shared-body${hasRequirement && share.previewUrl ? ' wb-shared-body--split' : ''}`}>
             <SharedRequirement key={`${share.status?.reqId}/${share.status?.contentSha256}`} share={share} locale={locale} />
             {loading ? <p className="wb-shared-message" role="status">{isZh ? '正在加载原型…' : 'Loading prototype…'}</p>
               : <SharedPrototype key={share.previewUrl} share={share} locale={locale} />}

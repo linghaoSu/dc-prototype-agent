@@ -20,6 +20,7 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, title,
   const isZh = locale === 'zh';
   const [links, setLinks] = useState<ShareLinkDto[] | null>(null);
   const [access, setAccess] = useState<ShareLinkAccess>('team');
+  const [publishPreview, setPublishPreview] = useState(false);
   const [selectedScreen, setSelectedScreen] = useState(screenId ?? '');
   const [days, setDays] = useState(7);
   const [activeId, setActiveId] = useState('');
@@ -65,6 +66,7 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, title,
     void mutate(async () => {
       const { shareLink } = await createWorkbenchShareLink(projectId, {
         reqId, ...(selectedScreen ? { screenId: selectedScreen } : {}), access, ttlHours: days * 24,
+        ...(access === 'public' && publishPreview ? { publishPreview: true } : {}),
       });
       setLinks((existing) => [shareLink, ...(existing ?? []).filter((item) => item.id !== shareLink.id)]);
       setActiveId(shareLink.id);
@@ -108,9 +110,18 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, title,
               { value: 'public', label: isZh ? '公开链接' : 'Public link' },
             ]} />
         </div>
-        {access === 'public' && <p className="wb-modal-hint">
-          {isZh ? '多用户部署的公开链接仅显示项目名称。' : 'Public links on a multi-user deployment display the project name.'}
-        </p>}
+        {access === 'public' && (
+          <div className="wb-modal-field">
+            <label>
+              <input type="checkbox" checked={publishPreview} disabled={pending}
+                onChange={(event) => setPublishPreview(event.target.checked)} />{' '}
+              {isZh ? '附上公开预览快照' : 'Include a public preview snapshot'}
+            </label>
+            <p className="wb-modal-hint">{isZh
+              ? '快照包含已确认的需求、所选的已发布页面及其原型资源。持有链接的人都能查看。'
+              : 'Anyone with the link can view the confirmed requirement, selected published pages, and their prototype assets.'}</p>
+          </div>
+        )}
         <div className="wb-modal-field">
           <span>{expiryLabel}</span>
           <WorkbenchDropdown ariaLabel={expiryLabel} value={String(days)} onChange={(value) => setDays(Number(value))}

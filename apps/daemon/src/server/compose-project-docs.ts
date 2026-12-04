@@ -40,6 +40,7 @@ import { loadDesignComponentCatalog } from '../services/design-components/index.
 import { createDevHandoffService } from '../services/dev-handoff/index.js';
 import { loadProjectFlowProvenanceKey } from '../services/project-flow-provenance-key.js';
 import { createProjectFlowService } from '../services/project-flow.js';
+import { capturePublicWorkbenchSnapshot } from '../services/workbench-public-share.js';
 import { createProjectSpecService } from '../services/project-spec/index.js';
 import { createRequirementsDocService } from '../services/requirements-doc/index.js';
 import { createProjectOutlineService } from '../services/project-outline/index.js';
@@ -335,6 +336,11 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
     },
     callerUserId: (req) => host.projectActorForRequest(req)?.hubUserId ?? null,
     awaitGitLabCloneReady: (req, project) => host.gitlabWarm.ready(req, project),
+    captureShareSnapshot: async (context, project, page) => {
+      const status = await requirementsDocService.status(context);
+      if (!status.team) await host.projectHistory.flushEdits(project.id, context.actor);
+      return capturePublicWorkbenchSnapshot({ history: host.projectHistory, context, project, status, ...(page ? { page } : {}) });
+    },
   });
   // Project outline: files grouped by purpose; curation is the append-only log
   // `.od-outline/log/` (versioned with the project, written only here, one

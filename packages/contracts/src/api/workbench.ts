@@ -254,6 +254,8 @@ export interface ShareLinkCreateRequest {
   reqId: string;
   screenId?: string;
   access: ShareLinkAccess;
+  /** Explicitly publish the confirmed requirement and selected prototype from one saved project version. */
+  publishPreview?: boolean;
   /** TTL in hours (server-bounded, e.g. default 168h = 7d) or explicit ISO timestamp `expiresAt`. */
   ttlHours?: number;
   expiresAt?: string;
@@ -277,6 +279,8 @@ export interface ShareLinkResolveResponse {
   /** Selected preview page. Team links may include pins for this requirement and page. */
   selectedPage?: string;
   pins?: WorkbenchPinDto[];
+  /** A frozen public requirement document. The live status and discussion are excluded. */
+  publicRequirement?: { title: string; version: number; markdown: string };
 }
 
 // ---- Workbench SSE Events (multiplexed onto /api/projects/:id/events) ----

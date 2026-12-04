@@ -18,6 +18,7 @@ import type {
   FeishuProjectTargetResponse,
   ProjectGitLabSetupStatus,
   RequirementsStatusResponse,
+  ShareLinkResolveResponse,
   ShareLinkResponse,
   WorkbenchPinResponse,
   WorkspaceDirectoryResponse,
@@ -167,6 +168,14 @@ clusterTest('persists Workbench settings and previews an imported project throug
         await expect(canvas.getByText('2 页面 · 1 流转', { exact: true })).toBeVisible({ timeout: T.long });
         await expect(canvas.getByText('index.html → details.html（查看服务详情）', { exact: true })).toBeVisible();
       });
+      await clusterTest.step('publish and revoke an anonymous snapshot of a confirmed requirement and prototype', async () => {
+        const visitor = await browser.newContext({ baseURL: runtime.webUrl });
+        try {
+          await verifyPublicShare(page, await visitor.newPage(), testInfo, projectPage, workspaceHeaders);
+        } finally {
+          await visitor.close();
+        }
+      });
       await clusterTest.step('read a team link with current workspace membership', async () => {
         const team = items.find(({ workspaceId }) => workspaceId === `g${teamId}`);
         if (!team) throw new Error('The authorized GitLab group was not listed in the workspace directory');
@@ -204,6 +213,69 @@ clusterTest('persists Workbench settings and previews an imported project throug
     await gitlab.close();
   }
 });
+
+async function verifyPublicShare(owner: Page, visitor: Page, testInfo: TestInfo, projectPage: string, headers: Record<string, string>) {
+  const projectApi = `/api${projectPage}`;
+  const reqId = 'public-preview';
+  const reqApi = `${projectApi}/requirements/${reqId}`;
+  const title = '公开原型验收';
+  const publishedText = '浏览器可以核对这一版的验收标准。';
+  const privateText = '未发布的工作区草稿。';
+  const preview = '已发布模型列表';
+  const writeFile = async (name: string, content: string) => {
+    const response = await owner.request.post(`${projectApi}/files`, { headers, data: { name, content } });
+    expect(response.ok(), await response.text()).toBeTruthy();
+  };
+  await writeFile('index.html', `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/assets/share.css"><h1>${preview}</h1>`);
+  await writeFile('assets/share.css', 'h1 { font-style: italic; }');
+  const requirement = await owner.request.post(`${projectApi}/requirements`, { headers, data: {
+    id: reqId, title, content: `# ${title}\n\n## 验收标准\n${publishedText}\n`,
+  } });
+  expect(requirement.status(), await requirement.text()).toBe(201);
+  const status = await owner.request.get(reqApi, { headers });
+  expect(status.ok(), await status.text()).toBeTruthy();
+  const { contentSha256 } = await status.json() as RequirementsStatusResponse;
+  const confirmed = await owner.request.post(`${reqApi}/confirm`, { headers, data: { mode: 'direct', expectedContentSha256: contentSha256 } });
+  expect(confirmed.ok(), await confirmed.text()).toBeTruthy();
+  const linked = await owner.request.post(`${projectApi}/share-links`, { headers, data: {
+    reqId, screenId: 'index.html', access: 'public', publishPreview: true,
+  } });
+  expect(linked.status(), await linked.text()).toBe(201);
+  const { shareLink } = await linked.json() as ShareLinkResponse;
+  await writeFile('index.html', '<!doctype html><meta charset="utf-8"><h1>未发布的页面更新</h1>');
+  const draft = await owner.request.put(`${reqApi}/draft`, { headers, data: { content: `# ${title}\n\n## 变更\n${privateText}\n` } });
+  expect(draft.ok(), await draft.text()).toBeTruthy();
+
+  const publicApi = `/api${shareLink.url}`;
+  const resolved = await visitor.request.get(publicApi);
+  expect(resolved.ok(), await resolved.text()).toBeTruthy();
+  const shared = await resolved.json() as ShareLinkResolveResponse;
+  expect(shared).toMatchObject({ status: null, publicRequirement: { version: 1, title }, pages: ['index.html'] });
+  expect(shared.pins).toBeUndefined();
+  expect(shared.shareLink.createdBy).toBeUndefined();
+  if (!shared.previewUrl) throw new Error('The public snapshot did not return an iframe URL');
+  const otherPage = await visitor.request.get(`${publicApi}/files/details.html`);
+  expect(otherPage.status()).toBe(404);
+  await visitor.setViewportSize({ width: 1440, height: 900 });
+  await visitor.goto(shareLink.url);
+  const doc = visitor.getByRole('region', { name: /^(需求文档|Requirement document)$/u });
+  await expect(doc.getByText(publishedText)).toBeVisible({ timeout: T.long });
+  await expect(doc.getByText(privateText)).toHaveCount(0);
+  const frame = visitor.locator('iframe');
+  await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+  const heading = frame.contentFrame().getByRole('heading', { name: preview });
+  await expect(heading).toBeVisible();
+  await expect(heading).toHaveCSS('font-style', 'italic');
+  await visitor.screenshot({ path: testInfo.outputPath('workbench-public-share-1440x900.png'), animations: 'disabled' });
+
+  const revoked = await owner.request.delete(`${projectApi}/share-links/${shareLink.id}`, { headers });
+  expect(revoked.ok(), await revoked.text()).toBeTruthy();
+  const [entryAfterRevoke, assetAfterRevoke] = await Promise.all([
+    visitor.request.get(publicApi), visitor.request.get(shared.previewUrl),
+  ]);
+  expect(entryAfterRevoke.status()).toBe(404);
+  expect(assetAfterRevoke.status()).toBe(404);
+}
 
 async function withGitLabLeaseRetry(send: () => Promise<APIResponse>): Promise<APIResponse> {
   let response = await send();
