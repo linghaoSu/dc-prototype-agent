@@ -27,6 +27,7 @@ import {
   createDaemonProject,
   createDaemonRequirement,
   withToolsDevWorkbench,
+  type WorkbenchHarnessContext,
 } from '@/vitest/workbench-api';
 
 interface DevTicketDto {
@@ -45,6 +46,32 @@ interface DevTicketDto {
 
 const botNotice = { eventType: 'test', title: 'Delivery test', body: 'Project notification check' } as const;
 const webhookFixture = 'https://open.feishu.cn/open-apis/bot/v2/hook/workbench-test';
+
+function withGitLabTickets(
+  name: string,
+  run: (context: {
+    baseUrl: string;
+    authHeaders: Record<string, string>;
+    gitlab: NonNullable<WorkbenchHarnessContext['gitlab']>;
+    repositoryId: number;
+    seedIssue: (title: string, description: string) => Promise<{ iid: number; web_url: string }>;
+  }) => Promise<void>,
+): Promise<void> {
+  return withToolsDevWorkbench({ name, multiUser: true, withGitLab: true }, async ({ baseUrl, authHeaders, gitlab, hub }) => {
+    if (!gitlab || !hub) throw new Error('The test requires a GitLab provider and Hub');
+    const repository = await gitlab.createProject({ pathWithNamespace: 'team/workbench-tickets', defaultBranch: 'main' });
+    const providerHeaders = { authorization: `Bearer ${hub.core.gitlabTokenFor('mem-wb-a')}` };
+    const seedIssue = async (title: string, description: string) => {
+      const response = await apiRequest<{ iid: number; web_url: string }>(gitlab.url, `/api/v4/projects/${repository.id}/issues`, {
+        headers: providerHeaders,
+        body: { title, description, labels: 'customer' },
+      });
+      expect(response.status, response.text).toBe(201);
+      return response.json!;
+    };
+    await run({ baseUrl, authHeaders, gitlab, repositoryId: repository.id, seedIssue });
+  });
+}
 
 async function createBotProject(baseUrl: string, name: string, headers: Record<string, string> = {}) {
   const project = await createDaemonProject(baseUrl, name, headers);
@@ -193,31 +220,24 @@ describe('[F8] Feishu IM notification / bot delivery & config', () => {
 
 describe('[F9] GitLab & Feishu dev ticket creation & sync', () => {
   it('[Tier 1][P0] creates a GitLab DevTicketDto via POST /api/projects/:id/dev-tickets', async () => {
-    await withToolsDevWorkbench(
-      { name: 'f9-t1-gitlab-create', multiUser: true, withGitLab: true },
-      async ({ baseUrl, gitlab, authHeaders }) => {
-        await gitlab!.createProject({ pathWithNamespace: 'team/open-design', defaultBranch: 'main' });
-        const project = await createDaemonProject(baseUrl, 'F9 GitLab Create', authHeaders);
-        const created = await apiRequest<DevTicketDto>(
-          baseUrl,
-          `/api/projects/${project.id}/dev-tickets`,
-          {
-            method: 'POST',
-            headers: authHeaders,
-            body: {
-              reqId: 'scale-policy',
-              provider: 'gitlab',
-              title: 'Implement GPU threshold alert',
-              description: 'Sync from locked v1 PRD',
-            },
-          },
-        );
-        expect([200, 201]).toContain(created.status);
-        expect(created.json?.provider).toBe('gitlab');
-        expect(created.json?.externalId).toBeTruthy();
-        expect(created.json?.url).toBeTruthy();
-      },
-    );
+    await withGitLabTickets('f9-t1-gitlab-create', async ({ baseUrl, authHeaders, gitlab, repositoryId }) => {
+      const project = await createDaemonProject(baseUrl, 'F9 GitLab Create', authHeaders);
+      const requirement = await createDaemonRequirement(baseUrl, project.id, { id: 'scale-policy', title: 'GPU threshold', content: '# GPU threshold' }, authHeaders);
+      const locked = await confirmDaemonRequirement(baseUrl, project.id, requirement.id, authHeaders);
+      const created = await apiRequest<DevTicketResponse>(baseUrl, `/api/projects/${project.id}/dev-tickets`, {
+        headers: authHeaders,
+        body: {
+          reqId: requirement.id, provider: 'gitlab_issue', version: locked.version, gitlabProjectId: repositoryId,
+          title: 'Implement GPU threshold alert', description: 'Sync from locked v1 PRD',
+        },
+      });
+      expect(created.status, created.text).toBe(201);
+      expect(created.json?.ticket).toMatchObject({
+        reqId: requirement.id, provider: 'gitlab_issue', version: locked.version, gitlabProjectId: repositoryId,
+        externalId: expect.stringMatching(/^\d+$/u),
+        url: expect.stringContaining(`${gitlab.url}/team/workbench-tickets/-/issues/`),
+      });
+    });
   });
 
   it('[Tier 1][P0] creates a Feishu Project/Task DevTicketDto via POST /api/projects/:id/dev-tickets', async () => {
@@ -297,23 +317,16 @@ describe('[F9] GitLab & Feishu dev ticket creation & sync', () => {
   });
 
   it('[Tier 1][P1] imports external GitLab issue context via POST /dev-tickets/import', async () => {
-    await withToolsDevWorkbench(
-      { name: 'f9-t1-import', multiUser: true, withGitLab: true },
-      async ({ baseUrl, gitlab, authHeaders }) => {
-        await gitlab!.createProject({ pathWithNamespace: 'ai-platform/infery-console', defaultBranch: 'main' });
-        const project = await createDaemonProject(baseUrl, 'F9 Import', authHeaders);
-        const res = await apiRequest<Record<string, unknown>>(
-          baseUrl,
-          `/api/projects/${project.id}/dev-tickets/import`,
-          {
-            method: 'POST',
-            headers: authHeaders,
-            body: { provider: 'gitlab', ref: '#1042', repoSlug: 'ai-platform/infery-console' },
-          },
-        );
-        expect([200, 201]).toContain(res.status);
-      },
-    );
+    await withGitLabTickets('f9-t1-import', async ({ baseUrl, authHeaders, seedIssue }) => {
+      const issue = await seedIssue('Monitor warm workers', 'Expose the number of warm inference workers.');
+      const project = await createDaemonProject(baseUrl, 'F9 Import', authHeaders);
+      const result = await apiRequest<DevTicketImportResponse>(baseUrl, `/api/projects/${project.id}/dev-tickets/import`, {
+        headers: authHeaders,
+        body: { sourceKind: 'gitlab_issue', issueRefOrUrl: issue.web_url },
+      });
+      expect(result.status, result.text).toBe(200);
+      expect(result.json).toMatchObject({ title: 'Monitor warm workers', fetchedFromRemote: true, sourceUrl: issue.web_url });
+    });
   });
 
   it('[Tier 2][P0] rejects unsupported ticket provider (linear/jira) with 400', async () => {
@@ -592,23 +605,24 @@ describe('[F13] R3 Feishu OAuth, doc picker/sync/drift & comments', () => {
 
 describe('[F14] R3 Dev tickets & Intake issue import API integration', () => {
   it('[Tier 1][P0] creates a requirement directly from imported GitLab issue metadata', async () => {
-    await withToolsDevWorkbench(
-      { name: 'f14-t1-intake-gitlab', multiUser: true, withGitLab: true },
-      async ({ baseUrl, gitlab, authHeaders }) => {
-        await gitlab!.createProject({ pathWithNamespace: 'ai-platform/infery-console', defaultBranch: 'main' });
-        const project = await createDaemonProject(baseUrl, 'F14 Intake GitLab', authHeaders);
-        const imported = await apiRequest<{ title?: string; summary?: string }>(
-          baseUrl,
-          `/api/projects/${project.id}/dev-tickets/import`,
-          {
-            method: 'POST',
-            headers: authHeaders,
-            body: { provider: 'gitlab', ref: '#1042', repoSlug: 'ai-platform/infery-console' },
-          },
-        );
-        expect([200, 201]).toContain(imported.status);
-      },
-    );
+    await withGitLabTickets('f14-t1-intake-gitlab', async ({ baseUrl, authHeaders, repositoryId, seedIssue }) => {
+      const issue = await seedIssue('Track queue time', 'Report queue time per inference request.');
+      const project = await createDaemonProject(baseUrl, 'F14 Intake GitLab', authHeaders);
+      const projectPath = `/api/projects/${project.id}`;
+      const imported = await apiRequest<DevTicketImportResponse>(baseUrl, `${projectPath}/dev-tickets/import`, {
+        headers: authHeaders,
+        body: { sourceKind: 'gitlab_issue', issueRefOrUrl: `#${issue.iid}`, gitlabProjectId: repositoryId },
+      });
+      expect(imported.status, imported.text).toBe(200);
+      expect(imported.json).toMatchObject({ title: 'Track queue time', summary: 'Report queue time per inference request.', fetchedFromRemote: true });
+      const source = imported.json!;
+      const requirement = await createDaemonRequirement(baseUrl, project.id, {
+        id: 'imported-queue-time', title: source.title, content: `# ${source.title}\n\n${source.summary}`,
+      }, authHeaders);
+      const fetched = await apiRequest(baseUrl, `${projectPath}/requirements/${requirement.id}`, { headers: authHeaders });
+      expect(fetched.status, fetched.text).toBe(200);
+      expect(fetched.json).toMatchObject({ reqId: requirement.id, title: source.title });
+    });
   });
 
   it('[Tier 1][P0] creates both GitLab and Feishu tickets linked to the same locked requirement', async () => {
@@ -654,44 +668,34 @@ describe('[F14] R3 Dev tickets & Intake issue import API integration', () => {
   });
 
   it('[Tier 1][P1] resolves GitLab URL dynamically without hardcoded gitlab-stale.example.test fallback in API response', async () => {
-    await withToolsDevWorkbench(
-      { name: 'f14-t1-dynamic-url', multiUser: true, withGitLab: true },
-      async ({ baseUrl, gitlab, authHeaders }) => {
-        await gitlab!.createProject({ pathWithNamespace: 'team/open-design', defaultBranch: 'main' });
-        const project = await createDaemonProject(baseUrl, 'F14 Dynamic URL', authHeaders);
-        const created = await apiRequest<DevTicketDto>(
-          baseUrl,
-          `/api/projects/${project.id}/dev-tickets`,
-          { method: 'POST', headers: authHeaders, body: { reqId: 'r1', provider: 'gitlab', title: 'URL Check' } },
-        );
-        expect(created.json?.url).not.toContain('gitlab-stale.example.test');
-      },
-    );
+    await withGitLabTickets('f14-t1-dynamic-url', async ({ baseUrl, gitlab, authHeaders, repositoryId }) => {
+      const project = await createDaemonProject(baseUrl, 'F14 Dynamic URL', authHeaders);
+      const requirement = await createDaemonRequirement(baseUrl, project.id, { id: 'r1', title: 'URL Check' }, authHeaders);
+      const created = await apiRequest<DevTicketResponse>(baseUrl, `/api/projects/${project.id}/dev-tickets`, {
+        headers: authHeaders,
+        body: { reqId: requirement.id, provider: 'gitlab_issue', title: 'URL Check', gitlabProjectId: repositoryId },
+      });
+      expect(created.status, created.text).toBe(201);
+      expect(new URL(created.json!.ticket.url!).origin).toBe(gitlab.url);
+    });
   });
 
   it('[Tier 1][P1] filters dev-tickets by reqId query parameter', async () => {
-    await withToolsDevWorkbench(
-      { name: 'f14-t1-filter-req', multiUser: true, withFeishu: true },
-      async ({ baseUrl, authHeaders }) => {
-        const project = await createDaemonProject(baseUrl, 'F14 Filter', authHeaders);
-        await apiRequest(baseUrl, `/api/projects/${project.id}/dev-tickets`, {
-          method: 'POST',
+    await withGitLabTickets('f14-t1-filter-req', async ({ baseUrl, authHeaders, repositoryId }) => {
+      const project = await createDaemonProject(baseUrl, 'F14 Filter', authHeaders);
+      const path = `/api/projects/${project.id}/dev-tickets`;
+      for (const id of ['req-one', 'req-two']) {
+        const requirement = await createDaemonRequirement(baseUrl, project.id, { id, title: id }, authHeaders);
+        const created = await apiRequest<DevTicketResponse>(baseUrl, path, {
           headers: authHeaders,
-          body: { reqId: 'req-one', provider: 'feishu', title: 'T1' },
+          body: { reqId: requirement.id, provider: 'gitlab_issue', title: id, gitlabProjectId: repositoryId },
         });
-        await apiRequest(baseUrl, `/api/projects/${project.id}/dev-tickets`, {
-          method: 'POST',
-          headers: authHeaders,
-          body: { reqId: 'req-two', provider: 'feishu', title: 'T2' },
-        });
-        const list = await apiRequest<{ items: DevTicketDto[] }>(
-          baseUrl,
-          `/api/projects/${project.id}/dev-tickets?reqId=req-one`,
-          { headers: authHeaders },
-        );
-        expect(list.json?.items.every((t) => t.reqId === 'req-one')).toBe(true);
-      },
-    );
+        expect(created.status, created.text).toBe(201);
+      }
+      const list = await apiRequest<DevTicketListResponse>(baseUrl, `${path}?reqId=req-one`, { headers: authHeaders });
+      expect(list.status, list.text).toBe(200);
+      expect(list.json?.tickets.map(({ reqId }) => reqId)).toEqual(['req-one']);
+    });
   });
 
   it('[Tier 2][P0] rejects importing from disallowed provider (jira/linear)', async () => {
@@ -707,40 +711,40 @@ describe('[F14] R3 Dev tickets & Intake issue import API integration', () => {
   });
 
   it('[Tier 2][P1] rejects invalid sync direction enum', async () => {
-    await withToolsDevWorkbench(
-      { name: 'f14-t2-bad-direction', multiUser: true, withFeishu: true },
-      async ({ baseUrl, authHeaders }) => {
-        const project = await createDaemonProject(baseUrl, 'F14 Bad Dir', authHeaders);
-        const ticket = await apiRequest<DevTicketDto>(baseUrl, `/api/projects/${project.id}/dev-tickets`, {
-          method: 'POST',
-          headers: authHeaders,
-          body: { reqId: 'r1', provider: 'feishu', title: 'Dir check' },
-        });
-        const res = await apiRequest(
-          baseUrl,
-          `/api/projects/${project.id}/dev-tickets/${ticket.json!.id}/sync`,
-          { method: 'POST', headers: authHeaders, body: { direction: 'sideways' } },
-        );
-        expect(res.status).toBe(400);
-      },
-    );
+    await withGitLabTickets('f14-t2-bad-direction', async ({ baseUrl, authHeaders, repositoryId }) => {
+      const project = await createDaemonProject(baseUrl, 'F14 Bad Dir', authHeaders);
+      const requirement = await createDaemonRequirement(baseUrl, project.id, { id: 'r1', title: 'Dir check' }, authHeaders);
+      const path = `/api/projects/${project.id}/dev-tickets`;
+      const created = await apiRequest<DevTicketResponse>(baseUrl, path, {
+        headers: authHeaders,
+        body: { reqId: requirement.id, provider: 'gitlab_issue', title: 'Dir check', gitlabProjectId: repositoryId },
+      });
+      expect(created.status, created.text).toBe(201);
+      const result = await apiRequest(baseUrl, `${path}/${created.json!.ticket.id}/sync`, {
+        headers: authHeaders, body: { direction: 'sideways' },
+      });
+      expect(result.status, result.text).toBe(400);
+      expect(result.json).toMatchObject({ error: { code: 'VALIDATION_FAILED' } });
+    });
   });
 
   it('[Tier 2][P1] returns clean error when GitLab upstream is unavailable during ticket creation', async () => {
-    await withToolsDevWorkbench(
-      { name: 'f14-t2-gitlab-503', multiUser: true, withGitLab: true },
-      async ({ baseUrl, gitlab, authHeaders }) => {
-        await gitlab!.createProject({ pathWithNamespace: 'team/open-design', defaultBranch: 'main' });
-        gitlab!.failNext('unavailable', 1);
-        const project = await createDaemonProject(baseUrl, 'F14 GitLab 503', authHeaders);
-        const res = await apiRequest(baseUrl, `/api/projects/${project.id}/dev-tickets`, {
-          method: 'POST',
-          headers: authHeaders,
-          body: { reqId: 'r1', provider: 'gitlab', title: 'Upstream outage' },
-        });
-        expect([502, 503]).toContain(res.status);
-      },
-    );
+    await withGitLabTickets('f14-t2-gitlab-503', async ({ baseUrl, gitlab, authHeaders, repositoryId }) => {
+      const project = await createDaemonProject(baseUrl, 'F14 GitLab 503', authHeaders);
+      const requirement = await createDaemonRequirement(baseUrl, project.id, { id: 'r1', title: 'Upstream outage' }, authHeaders);
+      const path = `/api/projects/${project.id}/dev-tickets`;
+      gitlab.failNext('unavailable', 3);
+      const result = await apiRequest(baseUrl, path, {
+        headers: authHeaders,
+        body: { reqId: requirement.id, provider: 'gitlab_issue', title: 'Upstream outage', gitlabProjectId: repositoryId },
+      });
+      expect([502, 503], result.text).toContain(result.status);
+      expect(gitlab.requestLog).toContainEqual(expect.objectContaining({
+        method: 'POST', path: `/api/v4/projects/${repositoryId}/issues`, status: 503,
+      }));
+      const list = await apiRequest<DevTicketListResponse>(baseUrl, path, { headers: authHeaders });
+      expect(list.json?.tickets).toEqual([]);
+    });
   });
 
   it('[Tier 2][P1] rejects missing reqId on POST /dev-tickets with 400', async () => {
