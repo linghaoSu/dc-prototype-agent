@@ -2,11 +2,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   USER_FEISHU_SPACES_PATH,
+  projectFeishuTargetPath,
+  projectRequirementFeishuDocPath,
+  projectRequirementFeishuWritePath,
   type DevTicketImportResponse,
   type DevTicketListResponse,
   type DevTicketResponse,
   type FeishuBotConfigDto,
   type FeishuNotificationListResponse,
+  type FeishuProjectTargetResponse,
+  type FeishuRequirementDocResponse,
+  type FeishuRequirementWriteResponse,
   type FeishuSpaceNodesResponse,
   type FeishuSpacesResponse,
   type SendFeishuBotNotificationResponse,
@@ -435,6 +441,53 @@ describe('[F13] R3 Feishu OAuth, doc picker/sync/drift & comments', () => {
       });
       expect(imported.status, imported.text).toBe(200);
       expect(imported.json).toMatchObject({ fetchedFromRemote: true, summary: '支持按订单编号查询。', participants: ['ou_product_owner'] });
+    });
+  });
+
+  it('[Tier 1][P0] creates and reuses Feishu documents for saved Intake drafts under the selected folder', async () => {
+    await withNativeFeishuWorkbench('f13-intake-doc-write', async ({ baseUrl, authHeaders, feishu, onboard, authorize }) => {
+      await onboard();
+      await authorize();
+      const project = await createDaemonProject(baseUrl, 'Intake docs', authHeaders);
+      const folder = { spaceId: 'spc_e2e_main', parentNodeToken: 'nod_e2e_root' };
+      const target = await apiRequest<FeishuProjectTargetResponse>(baseUrl, projectFeishuTargetPath(project.id), {
+        method: 'PUT', headers: authHeaders, body: folder,
+      });
+      expect(target.status, target.text).toBe(200);
+      expect(target.json?.target).toMatchObject(folder);
+
+      const text = 'Allow lookup by order number.';
+      const fixtures = [
+        { id: 'empty', title: 'Blank intake document', content: '# Blank intake document' },
+        { id: 'orders', title: 'Order search', content: `# Order search\n\n## Acceptance\n\n${text}` },
+      ];
+      for (const fixture of fixtures) {
+        const requirement = await createDaemonRequirement(baseUrl, project.id, fixture, authHeaders);
+        const path = projectRequirementFeishuWritePath(project.id, requirement.id);
+        const write = await apiRequest<FeishuRequirementWriteResponse>(baseUrl, path, {
+          headers: authHeaders, body: { fromDraft: true },
+        });
+        expect(write.status, write.text).toBe(200);
+        expect(write.json).toMatchObject({
+          created: true, partial: false, conflicts: [], error: null,
+          feishu: { spaceId: folder.spaceId, title: fixture.title, docToken: expect.any(String) },
+          statusBlockId: expect.any(String),
+        });
+        const binding = write.json!.feishu;
+        const read = await apiRequest<FeishuRequirementDocResponse>(
+          baseUrl, projectRequirementFeishuDocPath(project.id, requirement.id), { headers: authHeaders },
+        );
+        expect(read.status, read.text).toBe(200);
+        expect(read.json?.feishu.docToken).toBe(binding.docToken);
+        if (fixture.id === 'orders') expect(read.json?.markdown).toContain(text);
+        const retry = await apiRequest<FeishuRequirementWriteResponse>(baseUrl, path, {
+          headers: authHeaders, body: { fromDraft: true },
+        });
+        expect(retry.status, retry.text).toBe(200);
+        expect(retry.json).toMatchObject({ created: false, partial: false, feishu: { docToken: binding.docToken } });
+      }
+      expect(feishu.requestLog.filter((entry) => entry.method === 'POST'
+        && entry.path === '/open-apis/wiki/v2/spaces/spc_e2e_main/nodes')).toHaveLength(2);
     });
   });
 

@@ -99,6 +99,7 @@ import {
   postRequirementComment,
   resolveRequirementComment,
   updateProjectFeishuTarget,
+  writeRequirementFeishuDoc,
 } from '../providers/feishu-workbench';
 import { fetchFeishuLinkStatus } from '../providers/feishu';
 import {
@@ -430,6 +431,11 @@ export function WorkbenchApp({
   );
   const [liveRoutines, setLiveRoutines] = useState<Routine[]>([]);
   const intakePending = useRef(false);
+  const [intakeSaving, setIntakeSaving] = useState(false);
+  const intakeGeneration = useRef<{ projectId: string; reqId: string; prompt: string } | null>(null);
+  const feishuDraftWritePending = useRef(false);
+  const [feishuDraftWriting, setFeishuDraftWriting] = useState(false);
+  const [prototypeRefresh, setPrototypeRefresh] = useState(0);
   const projectPlanEpoch = useRef(0);
   const [routinePending, setRoutinePending] = useState(false);
   const [remoteMemories, setRemoteMemories] = useState<MemoryEntry[]>([]);
@@ -965,7 +971,6 @@ export function WorkbenchApp({
   useEffect(() => {
     if (!prototypeProjectId) return;
     const controller = new AbortController();
-    const epoch = pinLoadEpoch.current;
     const { signal } = controller;
     void listLivePrototypeScreens(prototypeProjectId, signal).then(
       (rows) => {
@@ -975,18 +980,23 @@ export function WorkbenchApp({
         if (!signal.aborted) pushNotice('warning', isZh ? '无法读取项目原型：' + error.message : 'Could not load prototypes: ' + error.message);
       },
     );
-    if (showProjectPins) {
-      void loadWorkbenchPins(prototypeProjectId, signal).then(
-        (rows) => {
-          if (!signal.aborted && epoch === pinLoadEpoch.current) {
-            setPins((prev) => [...prev.filter((pin) => pin.projectId !== prototypeProjectId), ...rows.map(mapLivePin)]);
-          }
-        },
-        (error: Error) => {
-          if (!signal.aborted) pushNotice('warning', isZh ? '无法读取图钉：' + error.message : 'Could not load pins: ' + error.message);
-        },
-      );
-    }
+    return () => controller.abort();
+  }, [isZh, prototypeProjectId, prototypeRefresh, pushNotice]);
+
+  useEffect(() => {
+    if (!prototypeProjectId || !showProjectPins) return;
+    const controller = new AbortController();
+    const epoch = pinLoadEpoch.current;
+    void loadWorkbenchPins(prototypeProjectId, controller.signal).then(
+      (rows) => {
+        if (!controller.signal.aborted && epoch === pinLoadEpoch.current) {
+          setPins((prev) => [...prev.filter((pin) => pin.projectId !== prototypeProjectId), ...rows.map(mapLivePin)]);
+        }
+      },
+      (error: Error) => {
+        if (!controller.signal.aborted) pushNotice('warning', isZh ? '无法读取图钉：' + error.message : 'Could not load pins: ' + error.message);
+      },
+    );
     return () => controller.abort();
   }, [isZh, prototypeProjectId, pushNotice, showProjectPins]);
 
@@ -1130,6 +1140,29 @@ export function WorkbenchApp({
     );
     return () => controller.abort();
   }, [commentRefresh, commentScope, liveProjectId, liveReqId]);
+
+  const syncLiveDraftToFeishu = useCallback(async (projectId: string, reqId: string) => {
+    if (feishuDraftWritePending.current) return;
+    feishuDraftWritePending.current = true;
+    setFeishuDraftWriting(true);
+    try {
+      const result = await writeRequirementFeishuDoc(projectId, reqId, { fromDraft: true });
+      if (result.conflicts.length > 0) {
+        pushNotice('warning', isZh ? '飞书文档有冲突，冲突内容已保留' : 'Conflicting Feishu content was preserved');
+      } else if (result.partial || result.error || result.warnings.length > 0) {
+        pushNotice('warning', isZh ? '飞书同步未全部完成，可以从需求文档重试' : 'Feishu sync was incomplete. Retry from the requirement document.');
+      } else {
+        pushNotice('success', isZh ? '草稿已同步到飞书' : 'Draft synced to Feishu');
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '飞书同步失败：' + message : 'Feishu sync failed: ' + message);
+    } finally {
+      feishuDraftWritePending.current = false;
+      setFeishuDraftWriting(false);
+      setRequirementRefresh((value) => value + 1);
+    }
+  }, [isZh, pushNotice]);
 
   function refreshFeishuComments() {
     setCommentRefresh((value) => value + 1);
@@ -1455,6 +1488,7 @@ export function WorkbenchApp({
       const targetProjectId = targetReq.projectId;
       const targetAgent = activeAgent;
       const originalStatus = currentDetail.status;
+      const mode = route.page === 'requirement' && route.mode === 'prototype' ? 'design' : 'author';
       const priorMessages = chatByReq[activeChatKey] ?? [];
       const assistantMsgId = `msg_${Date.now().toString(36)}_live`;
 
@@ -1510,7 +1544,7 @@ export function WorkbenchApp({
             prompt: promptText,
             priorMessages,
             reqId: targetReq.id,
-            mode: route.page === 'requirement' && route.mode === 'prototype' ? 'design' : 'author',
+            mode,
             locale,
             signal: controller.signal,
             onDelta: (delta) => {
@@ -1531,6 +1565,7 @@ export function WorkbenchApp({
           const completed = await fetchWorkbenchRequirementStatus(targetProjectId, targetReq.id, controller.signal);
           if (controller.signal.aborted) return;
           const draftChanged = completed.contentSha256 !== originalStatus.contentSha256;
+          if (mode === 'design') setPrototypeRefresh((value) => value + 1);
           setRequirementRefresh((value) => value + 1);
           setChatByReq((prev) => ({
             ...prev,
@@ -1557,7 +1592,9 @@ export function WorkbenchApp({
           }
           pushNotice('success', draftChanged
             ? (isZh ? '草稿已更新，修改前的检查点已保存' : 'Draft updated and previous checkpoint saved')
-            : (isZh ? '代理已完成，草稿内容未变更' : 'Agent completed with no draft changes'));
+            : mode === 'design'
+              ? (isZh ? '原型生成任务已完成' : 'Prototype generation completed')
+              : (isZh ? '代理已完成，草稿内容未变更' : 'Agent completed with no draft changes'));
         } catch (err) {
           if (controller.signal.aborted) return;
           const message = err instanceof Error ? err.message : String(err);
@@ -1583,6 +1620,19 @@ export function WorkbenchApp({
     },
     [activeReq, activeAgent, activeChatKey, chatByReq, isZh, route, locale, currentDetail, pushNotice],
   );
+
+  useEffect(() => {
+    const pending = intakeGeneration.current;
+    if (!pending) return;
+    if (route.page !== 'requirement' || route.projectId !== pending.projectId || route.reqId !== pending.reqId
+      || route.mode !== 'prototype' || route.version !== 'draft') {
+      intakeGeneration.current = null;
+      return;
+    }
+    if (!currentDetail) return;
+    intakeGeneration.current = null;
+    dispatchLiveAiRun(pending.prompt, isZh ? '生成草稿原型前' : 'Before generating the draft prototype');
+  }, [currentDetail, dispatchLiveAiRun, isZh, route]);
 
   const handleSendAiMessage = useCallback(
     (text: string) => {
@@ -1928,58 +1978,88 @@ export function WorkbenchApp({
     [activeReq, currentDetail, feishuGate.accountName, skipRemoteHydration, route, navigate, pushNotice, isZh, botSettings],
   );
 
+  const liveIntakeProjectId = !skipRemoteHydration && route.page === 'intake'
+    && route.projectId === activeProject.id && daemonProjectIds.includes(route.projectId) ? route.projectId : null;
+  const canWriteNewFeishuDoc = Boolean(liveIntakeProjectId && activeProject.feishuTarget && feishuGate.allowedWrite);
+  const canGenerateIntakePrototype = Boolean(liveIntakeProjectId && agents.some((agent) => agent.id === activeAgent && agent.status === 'connected'));
+
+  const saveIntakeDraft = useCallback(async (
+    saveDraft: (projectId: string) => Promise<{ reqId: string; sync: boolean; generationPrompt?: string }>,
+  ) => {
+    if (!liveIntakeProjectId) {
+      pushNotice('warning', isZh ? '请选择已连接的项目' : 'Select a connected project');
+      return;
+    }
+    if (intakePending.current || feishuDraftWritePending.current) return;
+    const projectId = liveIntakeProjectId;
+    const intakeUrl = window.location.href;
+    intakePending.current = true;
+    setIntakeSaving(true);
+    projectPlanEpoch.current += 1;
+    try {
+      const { reqId, sync, generationPrompt } = await saveDraft(projectId);
+      pushNotice('success', isZh ? '需求草稿已保存' : 'Requirement draft saved');
+      if (sync) await syncLiveDraftToFeishu(projectId, reqId);
+      if (window.location.href !== intakeUrl) return;
+      if (generationPrompt) intakeGeneration.current = { projectId, reqId, prompt: generationPrompt };
+      navigate({
+        page: 'requirement', projectId, reqId, version: 'draft', contextTab: 'ai',
+        mode: generationPrompt ? 'prototype' : 'document',
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '保存需求失败：' + message : 'Could not save requirement: ' + message);
+    } finally {
+      intakePending.current = false;
+      setIntakeSaving(false);
+    }
+  }, [isZh, liveIntakeProjectId, navigate, pushNotice, syncLiveDraftToFeishu]);
+
   const handleIntakeConfirm = useCallback(
     (payload: ConversationalIntakeConfirmPayload) => {
       if (!skipRemoteHydration) {
-        const projectId = activeProject.id;
-        if (!daemonProjectIds.includes(projectId)) {
-          pushNotice('warning', isZh ? '请选择已连接的项目' : 'Select a connected project');
-          return;
-        }
-        if (intakePending.current) return;
-        intakePending.current = true;
-        projectPlanEpoch.current += 1;
-        void (async () => {
-          try {
-            let reqId: string;
-            if (payload.strategy === 'merge_existing') {
-              const item = projectRequirements.find((row) => row.id === payload.targetReqId);
-              if (!item) throw new Error(isZh ? '请选择已有需求' : 'Select an existing requirement');
-              const status = await fetchWorkbenchRequirementStatus(projectId, item.id);
-              const draft = await readWorkbenchRequirementDraft(projectId, status);
-              const additions = payload.proposal.draftSections.slice(1);
-              const appendedMarkdown = renderWorkbenchSectionsToMarkdown(status.title, additions);
-              await saveWorkbenchRequirementDraft(projectId, item.id, {
-                expectedContentSha256: status.contentSha256,
-                content: draft.markdown.trim()
-                  ? draft.markdown.trimEnd() + '\n\n' + appendedMarkdown.split('\n').slice(2).join('\n')
-                  : appendedMarkdown,
-                sections: [...draft.sections, ...additions],
-              });
-              reqId = item.id;
-            } else {
-              const groupId = payload.strategy === 'new_group' && payload.newGroupName
-                ? (await createWorkbenchFeatureGroup(projectId, { name: payload.newGroupName })).group.id
-                : payload.targetGroupId;
-              const draft = await createWorkbenchRequirement(projectId, {
-                title: payload.proposedTitle[locale],
-                titleI18n: payload.proposedTitle,
-                sections: payload.proposal.draftSections,
-                ...(groupId ? { groupId } : {}),
-              });
-              reqId = draft.id;
-            }
-            const plan = await fetchWorkbenchProjectPlan(projectId);
-            replaceProjectPlan(projectId, plan.groups, plan.requirements);
-            pushNotice('success', isZh ? '需求草稿已保存' : 'Requirement draft saved');
-            navigate({ page: 'requirement', projectId, reqId, mode: 'document', version: 'draft', contextTab: 'ai' });
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            pushNotice('warning', isZh ? '保存需求失败：' + message : 'Could not save requirement: ' + message);
-          } finally {
-            intakePending.current = false;
+        void saveIntakeDraft(async (projectId) => {
+          let reqId: string;
+          let sync = canWriteNewFeishuDoc;
+          if (payload.strategy === 'merge_existing') {
+            const item = projectRequirements.find((row) => row.id === payload.targetReqId);
+            if (!item) throw new Error(isZh ? '请选择已有需求' : 'Select an existing requirement');
+            const status = await fetchWorkbenchRequirementStatus(projectId, item.id);
+            const draft = await readWorkbenchRequirementDraft(projectId, status);
+            const additions = payload.proposal.draftSections.slice(1);
+            const appendedMarkdown = renderWorkbenchSectionsToMarkdown(status.title, additions);
+            await saveWorkbenchRequirementDraft(projectId, item.id, {
+              expectedContentSha256: status.contentSha256,
+              content: draft.markdown.trim()
+                ? draft.markdown.trimEnd() + '\n\n' + appendedMarkdown.split('\n').slice(2).join('\n')
+                : appendedMarkdown,
+              sections: [...draft.sections, ...additions],
+            });
+            reqId = item.id;
+            sync ||= feishuGate.allowedWrite && Boolean(status.feishu?.docToken ?? status.feishuDoc?.token);
+          } else {
+            const groupId = payload.strategy === 'new_group' && payload.newGroupName
+              ? (await createWorkbenchFeatureGroup(projectId, { name: payload.newGroupName })).group.id
+              : payload.targetGroupId;
+            const draft = await createWorkbenchRequirement(projectId, {
+              title: payload.proposedTitle[locale],
+              titleI18n: payload.proposedTitle,
+              sections: payload.proposal.draftSections,
+              ...(groupId ? { groupId } : {}),
+            });
+            reqId = draft.id;
           }
-        })();
+          const references = payload.proposal.references
+            .filter((reference) => payload.selectedReferenceIds.includes(reference.id))
+            .map((reference) => `${reference.title[locale]}: ${reference.layoutHint}`);
+          const generationPrompt = canGenerateIntakePrototype ? [
+            isZh ? '根据已保存的需求草稿生成交互原型。' : 'Generate an interactive prototype from the saved requirement draft.',
+            payload.proposal.prompt,
+            ...references,
+          ].join('\n\n') : undefined;
+          setSelectedRefIdsByReq((prev) => ({ ...prev, [reqId]: payload.selectedReferenceIds }));
+          return { reqId, sync, generationPrompt };
+        });
         return;
       }
       let groupId = payload.targetGroupId;
@@ -2071,7 +2151,10 @@ export function WorkbenchApp({
         contextTab: 'ai',
       });
     },
-    [daemonProjectIds, locale, replaceProjectPlan, skipRemoteHydration, activeProject.id, projectRequirements, applyAiRequirementUpdate, navigate, pushNotice, isZh],
+    [
+      activeProject.id, applyAiRequirementUpdate, canGenerateIntakePrototype, canWriteNewFeishuDoc, feishuGate.allowedWrite,
+      isZh, locale, navigate, projectRequirements, pushNotice, saveIntakeDraft, skipRemoteHydration,
+    ],
   );
 
   const handlePlacePin = useCallback(
@@ -2462,6 +2545,31 @@ export function WorkbenchApp({
             }
             return importWorkbenchIntake(activeProject.id, source);
           } } : {})}
+          {...(!skipRemoteHydration ? {
+            liveActions: {
+              ready: Boolean(liveIntakeProjectId),
+              saving: intakeSaving || feishuDraftWriting,
+              canGenerate: canGenerateIntakePrototype,
+              canCreateFeishuDoc: canWriteNewFeishuDoc,
+              renderFolderPicker: (onClose: () => void) => liveIntakeProjectId ? (
+                <FeishuProjectTargetPicker
+                  key={liveIntakeProjectId}
+                  locale={locale}
+                  onSave={(target) => saveProjectFeishuLocation(liveIntakeProjectId, target)}
+                  onClose={onClose}
+                />
+              ) : null,
+            },
+            onCreateEmptyFeishuDoc: (title: string, groupId: string) => {
+              if (!canWriteNewFeishuDoc) return;
+              void saveIntakeDraft(async (projectId) => {
+                const draft = await createWorkbenchRequirement(projectId, {
+                  title, content: `# ${title}\n`, ...(groupId ? { groupId } : {}),
+                });
+                return { reqId: draft.id, sync: true };
+              });
+            },
+          } : {})}
           onConfirmPlacement={handleIntakeConfirm}
           onOpenRequirement={(reqId) =>
             navigate({
@@ -2876,6 +2984,11 @@ export function WorkbenchApp({
                   }}
                   comments={activeComments}
                   feishuGate={feishuGate}
+                  {...(!skipRemoteHydration && currentDetail && activeVersion === 'draft'
+                    && feishuGate.allowedWrite && (feishuDocToken || activeProject.feishuTarget) ? {
+                      onSyncFeishu: () => void syncLiveDraftToFeishu(currentDetail.item.projectId, currentDetail.item.id),
+                      feishuSyncBusy: feishuDraftWriting,
+                    } : {})}
                   highlightedSectionId={highlightedDocSectionId}
                   activeCommentId={activeCommentId}
                   onAiCompletePrd={handleAiCompleteMissingPrd}

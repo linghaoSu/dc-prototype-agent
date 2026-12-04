@@ -37,6 +37,7 @@ function startHub(root: string, gitlabUrl: string, feishuUrl: string, webOrigin:
       HUB_ALLOWED_DAEMON_REDIRECTS: webOrigin,
       FEISHU_ACCOUNTS_URL: feishuUrl,
       FEISHU_OPEN_URL: feishuUrl,
+      FEISHU_WRITE_ALLOWLIST: 'spc_e2e_main:nod_e2e_root',
       FEISHU_LARK_ACCOUNTS_URL: feishuUrl,
       FEISHU_LARK_OPEN_URL: feishuUrl,
     },

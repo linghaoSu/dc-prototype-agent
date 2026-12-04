@@ -1,5 +1,5 @@
 import type { DevTicketImportRequest, DevTicketImportResponse } from '@open-design/contracts';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   parseFeishuGroupImport,
   parseGitLabIssueImport,
@@ -46,11 +46,14 @@ export interface ConversationalIntakeViewProps {
   ) => IntakeProposal | Promise<IntakeProposal>;
   onImportSource?: (input: DevTicketImportRequest) => Promise<DevTicketImportResponse>;
   onConfirmPlacement: (payload: ConversationalIntakeConfirmPayload) => void;
-  onCreateEmptyFeishuDoc?: (
-    title: string,
-    feishuFolder: string,
-    groupId: string,
-  ) => void;
+  liveActions?: {
+    ready: boolean;
+    saving: boolean;
+    canGenerate: boolean;
+    canCreateFeishuDoc: boolean;
+    renderFolderPicker: (onClose: () => void) => ReactNode;
+  };
+  onCreateEmptyFeishuDoc?: (title: string, groupId: string) => void;
   onOpenRequirement?: (reqId: string) => void;
   onBackToProject?: () => void;
 }
@@ -202,6 +205,7 @@ export function ConversationalIntakeView({
   onGenerateProposal,
   onConfirmPlacement,
   onImportSource,
+  liveActions,
   onCreateEmptyFeishuDoc,
   onOpenRequirement,
   onBackToProject,
@@ -216,7 +220,9 @@ export function ConversationalIntakeView({
 
   const [promptInput, setPromptInput] = useState(initialPrompt ?? '');
   const [attachments, setAttachments] = useState<string[]>([]);
-  const [feishuFolder, setFeishuFolder] = useState(defaultFolder);
+  const [demoFolder, setDemoFolder] = useState(defaultFolder);
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+  const feishuFolder = liveActions ? project.feishuTarget?.folderLabel ?? '' : demoFolder;
   const [emptyDocTitle, setEmptyDocTitle] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
@@ -378,8 +384,19 @@ export function ConversationalIntakeView({
     );
   };
 
+  const canWriteFeishu = Boolean(liveActions?.canCreateFeishuDoc || (
+    feishuGate?.allowedWrite && strategy === 'merge_existing'
+    && requirements.some((requirement) => requirement.id === targetReqId && requirement.feishuDocToken)
+  ));
+  const saveBusy = Boolean(liveActions?.saving || folderPickerOpen);
+  const placementActions = [
+    isZh ? '确认归位' : 'Confirm Placement',
+    ...(canWriteFeishu ? [isZh ? '同步飞书' : 'Sync to Feishu'] : []),
+    ...(liveActions?.canGenerate ? [isZh ? '生成原型' : 'Generate Prototype'] : []),
+  ].join(isZh ? '、' : ' · ');
+
   const handleConfirm = () => {
-    if (!activeProposal) return;
+    if (!activeProposal || saveBusy || liveActions?.ready === false) return;
     const resolvedTitle: LocalizedText = {
       zh: isZh
         ? proposedTitle.trim() || activeProposal.proposedTitle.zh
@@ -775,26 +792,38 @@ export function ConversationalIntakeView({
                 ? '高级：飞书目录 / 创建空飞书文档'
                 : 'Advanced: Feishu Folder / Create Empty Feishu Doc'}
             </span>
-            <span className="wb-soft">{feishuFolder}</span>
+            <span className="wb-soft">{feishuFolder || (isZh ? '未配置飞书写入目录' : 'No Feishu target folder')}</span>
           </summary>
 
           <div className="wb-disclosure-body">
-            <label className="wb-field">
-              <span className="wb-field-label">
-                {isZh ? '飞书写入目录' : 'Feishu Target Folder'}
-              </span>
-              <input
-                className="wb-input"
-                value={feishuFolder}
-                onChange={(event) => setFeishuFolder(event.target.value)}
-              />
-            </label>
+            {liveActions ? (
+              <>
+                <button
+                  type="button"
+                  className="wb-btn wb-btn-sm"
+                  disabled={!liveActions.ready || liveActions.saving}
+                  onClick={() => setFolderPickerOpen((open) => !open)}
+                >
+                  {folderPickerOpen ? (isZh ? '取消选择' : 'Cancel Selection') : (isZh ? '选择飞书目录' : 'Choose Feishu Folder')}
+                </button>
+                {folderPickerOpen ? liveActions.renderFolderPicker(() => setFolderPickerOpen(false)) : null}
+              </>
+            ) : (
+              <label className="wb-field">
+                <span className="wb-field-label">
+                  {isZh ? '飞书写入目录' : 'Feishu Target Folder'}
+                </span>
+                <input className="wb-input" value={demoFolder} onChange={(event) => setDemoFolder(event.target.value)} />
+              </label>
+            )}
 
             {onCreateEmptyFeishuDoc ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <input
                   className="wb-input"
+                  aria-label={isZh ? '空文档标题' : 'Empty document title'}
                   placeholder={isZh ? '空文档标题（可选）' : 'Empty doc title (optional)'}
+                  disabled={saveBusy}
                   value={emptyDocTitle}
                   onChange={(event) => setEmptyDocTitle(event.target.value)}
                 />
@@ -802,13 +831,11 @@ export function ConversationalIntakeView({
                   type="button"
                   className="wb-btn"
                   style={{ flexShrink: 0 }}
-                  onClick={() =>
-                    onCreateEmptyFeishuDoc(
-                      emptyDocTitle.trim() || (isZh ? '未命名需求文档' : 'Untitled Requirement'),
-                      feishuFolder,
-                      targetGroupId || sortedGroups[0]?.id || '',
-                    )
-                  }
+                  disabled={saveBusy || !liveActions?.canCreateFeishuDoc}
+                  onClick={() => onCreateEmptyFeishuDoc(
+                    emptyDocTitle.trim() || (isZh ? '未命名需求文档' : 'Untitled Requirement'),
+                    sortedGroups.find((group) => group.id === targetGroupId)?.id ?? sortedGroups[0]?.id ?? '',
+                  )}
                 >
                   {isZh ? '创建空飞书文档' : 'Create Empty Feishu Doc'}
                 </button>
@@ -1066,13 +1093,11 @@ export function ConversationalIntakeView({
                 })}
               </div>
 
-              {feishuGate && !feishuGate.allowedWrite ? (
+              {liveActions && !canWriteFeishu ? (
                 <div className="wb-notice-bar is-warning">
-                  <span>
-                    {isZh
-                      ? '当前飞书未授权写入，确认后将先保存本地草案并提示授权。'
-                      : 'Feishu write scope pending; draft will be saved locally first.'}
-                  </span>
+                  <span>{feishuGate?.allowedWrite
+                    ? (isZh ? '选择飞书目录后可同步草稿。' : 'Choose a Feishu folder to sync the draft.')
+                    : (isZh ? '授予飞书写入权限后可同步草稿。' : 'Grant Feishu write access to sync the draft.')}</span>
                 </div>
               ) : null}
 
@@ -1080,11 +1105,11 @@ export function ConversationalIntakeView({
                 type="button"
                 className="wb-btn-primary"
                 style={{ width: '100%' }}
+                disabled={saveBusy || liveActions?.ready === false || (strategy === 'merge_existing' && !targetReqId)}
                 onClick={handleConfirm}
               >
-                {isZh
-                  ? '确认归位、直写飞书并同步生成原型'
-                  : 'Confirm Placement, Write to Feishu & Sync Prototype'}
+                {liveActions ? liveActions.saving ? (isZh ? '正在保存需求…' : 'Saving requirement…') : placementActions
+                  : (isZh ? '确认归位、直写飞书并同步生成原型' : 'Confirm Placement, Write to Feishu & Sync Prototype')}
               </button>
             </div>
           </>

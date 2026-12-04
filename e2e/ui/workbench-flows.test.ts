@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  projectFeishuTargetPath, projectRequirementFeishuCommentsPath, USER_FEISHU_SPACES_PATH, userFeishuSpaceNodesPath,
+  projectFeishuTargetPath, projectRequirementFeishuCommentsPath, USER_FEISHU_PATH, USER_FEISHU_SPACES_PATH, userFeishuSpaceNodesPath,
 } from '@open-design/contracts';
 import type {
   AutomationEvolutionProposalResponse,
@@ -374,4 +374,105 @@ test('selects a nested Feishu directory and keeps the saved project target', asy
   expect(savedTarget).toMatchObject({ spaceId, parentNodeToken: childToken });
   await page.reload();
   await expect(page.getByText(`${spaceId} · ${childToken}`)).toBeVisible({ timeout: T.long });
+});
+
+test('saves Intake drafts, retries a Feishu write, and sends a design run for confirmed placement', async ({ page }, testInfo) => {
+  test.setTimeout(T.xlong);
+  const projectId = randomUUID();
+  const projectPath = `/api/projects/${projectId}`;
+  const intakePath = `/projects/${projectId}/new`;
+  const target = { spaceId: 'space_product', parentNodeToken: 'node_orders', setAt: '2026-12-04T00:00:00Z' };
+  const project = await page.request.post('/api/projects', {
+    data: { id: projectId, name: '需求收录验证', skillId: null, designSystemId: null },
+  });
+  expect(project.ok(), await project.text()).toBeTruthy();
+
+  let canWrite = false;
+  let agentAvailable = false;
+  await page.route((url) => url.pathname === USER_FEISHU_PATH, (route) => route.fulfill({
+    json: {
+      configured: true, methods: ['qr'], method: 'qr_app', linked: true, status: 'linked', tenantBrand: 'feishu',
+      name: '工作台验收账号', userAuth: { status: canWrite ? 'authorized' : 'needs_auth', scopes: [], missingScopes: [] },
+    },
+  }));
+  await page.route((url) => url.pathname === '/api/agents', (route) => route.fulfill({
+    json: { agents: agentAvailable ? [{ id: 'codex', name: 'Codex', bin: 'codex', available: true, authStatus: 'ok' }] : [] },
+  }));
+  await page.route((url) => url.pathname === projectFeishuTargetPath(projectId), (route) => route.fulfill({
+    json: { projectKey: projectId, target },
+  }));
+
+  const writes: string[] = [];
+  await page.route((url) => url.pathname.startsWith(`${projectPath}/requirements/`)
+    && url.pathname.endsWith('/feishu/write'), async (route) => {
+    const requirementPath = new URL(route.request().url()).pathname.slice(0, -'/feishu/write'.length);
+    writes.push(requirementPath);
+    expect(route.request().postDataJSON()).toEqual({ fromDraft: true });
+    const status = await page.request.get(requirementPath);
+    expect(status.ok(), await status.text()).toBeTruthy();
+    const { title, contentSha256 } = await status.json() as RequirementsStatusResponse;
+    expect(contentSha256).toMatch(/^[a-f0-9]{64}$/u);
+    if (writes.length === 1) {
+      await route.fulfill({ status: 503, json: { error: { code: 'FEISHU_UNAVAILABLE', message: '飞书暂不可用' } } });
+      return;
+    }
+    const docToken = `doc-${writes.length}`;
+    const url = `https://example.com/wiki/${docToken}`;
+    const updated = await page.request.patch(requirementPath, {
+      data: { feishuDoc: { token: docToken, url, title, spaceId: target.spaceId } },
+    });
+    expect(updated.ok(), await updated.text()).toBeTruthy();
+    const feishu = { docToken, title, url, nodeToken: docToken, spaceId: target.spaceId, versions: [] };
+    await route.fulfill({ json: {
+      created: true, feishu, doc: { ...feishu, hasChild: false, revision: 1 }, revision: 1,
+      partial: false, sections: [], outcomes: [], conflicts: [], warnings: [], statusBlockId: 'draft-status', contentSha256, error: null,
+    } });
+  });
+
+  const advanced = page.getByText('高级：飞书目录 / 创建空飞书文档', { exact: true });
+  const createEmpty = page.getByRole('button', { name: '创建空飞书文档', exact: true });
+  await page.goto(intakePath);
+  await advanced.click();
+  await expect(page.getByText(target.parentNodeToken, { exact: true })).toBeVisible({ timeout: T.long });
+  await expect(createEmpty).toBeDisabled();
+  canWrite = true;
+  await page.reload();
+  await advanced.click();
+  await expect(createEmpty).toBeEnabled({ timeout: T.long });
+  await page.getByRole('textbox', { name: '空文档标题' }).fill('订单需求空文档');
+  await page.screenshot({
+    path: testInfo.outputPath('workbench-feishu-intake-1440x900.png'),
+    animations: 'disabled', style: 'nextjs-portal { visibility: hidden; }',
+  });
+  await createEmpty.click();
+  await expect(page.getByRole('heading', { name: '订单需求空文档' })).toBeVisible({ timeout: T.long });
+  await expect(page.getByText('飞书同步失败：飞书暂不可用', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '同步草稿到飞书' }).click();
+  const openFeishu = page.getByRole('link', { name: '在飞书中打开' });
+  await expect(openFeishu).toHaveAttribute('href', 'https://example.com/wiki/doc-2', { timeout: T.long });
+  expect(writes).toHaveLength(2);
+  expect(writes[0]).toBe(writes[1]);
+  await page.reload();
+  await expect(openFeishu).toHaveAttribute('href', 'https://example.com/wiki/doc-2', { timeout: T.long });
+
+  agentAvailable = true;
+  await page.route((url) => url.pathname === '/api/runs', (route) => route.fulfill({
+    status: 503, json: { error: { code: 'UNAVAILABLE', message: '测试代理暂不可用' } },
+  }));
+  const idea = '支持按订单编号查询订单状态';
+  await page.goto(`${intakePath}?prompt=${encodeURIComponent(idea)}`);
+  const confirm = page.getByRole('button', { name: '确认归位、同步飞书、生成原型', exact: true });
+  await expect(confirm).toBeEnabled({ timeout: T.long });
+  const [generation] = await Promise.all([
+    page.waitForRequest((request) => new URL(request.url()).pathname === '/api/runs' && request.method() === 'POST'),
+    confirm.click(),
+  ]);
+  await expect(page).toHaveURL(/\?mode=prototype/u);
+  const generated = generation.postDataJSON();
+  const generatedReqId = writes.at(-1)?.split('/').at(-1);
+  expect(generated).toMatchObject({ projectId, requirementsDoc: { mode: 'design', reqId: generatedReqId, version: 'draft' } });
+  expect(generated.currentPrompt).toContain(idea);
+  expect(writes).toHaveLength(3);
+  expect(writes[2]).not.toBe(writes[0]);
+  await expect(page.getByText(/AI 代理执行失败/u)).toBeVisible({ timeout: T.long });
 });
