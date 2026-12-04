@@ -125,7 +125,7 @@ import {
   runWorkbenchRoutine,
   updateWorkbenchRoutine,
 } from '../providers/workbench-automation';
-import { fetchAgents } from '../providers/registry';
+import { fetchAgents, invalidateProjectFilesCache } from '../providers/registry';
 import { createWorkbenchMemory, deleteWorkbenchMemory, loadWorkbenchMemories } from '../providers/workbench-memory';
 import {
   createWorkbenchTicket,
@@ -1067,6 +1067,12 @@ export function WorkbenchApp({
     return () => controller.abort();
   }, [checkpointRefresh, isZh, liveProjectId, liveReqId, pushNotice, requirementRefresh]);
 
+  const refreshLivePrototypes = useCallback((projectId: string | null) => {
+    if (!projectId) return;
+    invalidateProjectFilesCache(projectId);
+    setPrototypeRefresh((value) => value + 1);
+  }, []);
+
   useProjectFileEvents(liveWorkbenchProjectId, Boolean(liveWorkbenchProjectId), (event) => {
     switch (event.type) {
       case 'feature-groups-changed':
@@ -1074,7 +1080,7 @@ export function WorkbenchApp({
         break;
       case 'requirements-changed':
         setProjectPlanRefresh((value) => value + 1);
-        setPrototypeRefresh((value) => value + 1);
+        refreshLivePrototypes(prototypeProjectId);
         if (!event.reqId || event.reqId === liveReqId || event.previousReqId === liveReqId) {
           setRequirementRefresh((value) => value + 1);
         }
@@ -1089,7 +1095,7 @@ export function WorkbenchApp({
         setShareRefresh((value) => value + 1);
         break;
       case 'file-changed':
-        if (/\.html?$/iu.test(event.path)) setPrototypeRefresh((value) => value + 1);
+        if (/\.html?$/iu.test(event.path)) refreshLivePrototypes(prototypeProjectId);
         break;
     }
   }, {
@@ -1098,7 +1104,7 @@ export function WorkbenchApp({
       setRequirementRefresh((value) => value + 1);
       setPinRefresh((value) => value + 1);
       setShareRefresh((value) => value + 1);
-      setPrototypeRefresh((value) => value + 1);
+      refreshLivePrototypes(prototypeProjectId);
     },
   });
 
@@ -1610,7 +1616,7 @@ export function WorkbenchApp({
           const completed = await fetchWorkbenchRequirementStatus(targetProjectId, targetReq.id, controller.signal);
           if (controller.signal.aborted) return;
           const draftChanged = completed.contentSha256 !== originalStatus.contentSha256;
-          if (mode === 'design') setPrototypeRefresh((value) => value + 1);
+          if (mode === 'design') refreshLivePrototypes(targetProjectId);
           setRequirementRefresh((value) => value + 1);
           setChatByReq((prev) => ({
             ...prev,
@@ -1663,7 +1669,7 @@ export function WorkbenchApp({
         }
       })();
     },
-    [activeReq, activeAgent, activeChatKey, chatByReq, isZh, route, locale, currentDetail, pushNotice],
+    [activeReq, activeAgent, activeChatKey, chatByReq, isZh, route, locale, currentDetail, pushNotice, refreshLivePrototypes],
   );
 
   useEffect(() => {
