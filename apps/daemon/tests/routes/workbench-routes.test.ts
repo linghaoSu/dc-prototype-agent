@@ -34,6 +34,7 @@ afterEach(async () => {
 async function setupHarness(opts: {
   multiUser?: boolean;
   allowProjectRead?: (req: express.Request, projectId: string) => boolean;
+  sharePages?: string[];
 } = {}) {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'od-workbench-routes-'));
   tempDirs.push(dataDir);
@@ -141,7 +142,7 @@ async function setupHarness(opts: {
   registerShareRoutes(app, {
     ...commonDeps,
     multiUser: opts.multiUser ?? false,
-    listProjectPages: async () => ['pages/orders.html'],
+    listProjectPages: async () => opts.sharePages ?? ['pages/orders.html'],
     mintPreviewUrl: async (_req, project, page) => `/api/projects/${project.id}/preview/scope1/${page}`,
   });
 
@@ -453,6 +454,7 @@ describe('workbench routes & persistence', () => {
     const { db, projectId, events, requirementsDoc, reqJson } = await setupHarness({
       multiUser: true,
       allowProjectRead: (req) => req.get('x-test-user') === 'member-ok',
+      sharePages: ['pages/orders.html', 'pages/reports.html'],
     });
 
     await requirementsDoc.create(
@@ -472,9 +474,16 @@ describe('workbench routes & persistence', () => {
 
     const teamRes = await reqJson<{ shareLink: ShareLinkDto }>('POST', `/api/projects/${projectId}/share-links`, {
       reqId: 'orders',
+      screenId: 'pages/orders.html',
       access: 'team',
     });
     expect(teamRes.status).toBe(201);
+    for (const screenId of ['pages/orders.html', 'pages/reports.html']) {
+      const response = await reqJson('POST', `/api/projects/${projectId}/pins`, {
+        reqId: 'orders', screenId, layerLabel: 'Content', xPct: 20, yPct: 20, body: screenId,
+      }, { 'x-test-user': 'member-ok' });
+      expect(response.status).toBe(201);
+    }
 
     const expiredLink = createShareLink(db, projectId, {
       reqId: 'orders',
@@ -502,6 +511,7 @@ describe('workbench routes & persistence', () => {
     expect(pubResolved.body.status).toBeNull();
     expect(pubResolved.body.previewUrl).toBeNull();
     expect(pubResolved.body.pages).toEqual([]);
+    expect(pubResolved.body.pins).toBeUndefined();
 
     // Team share link requires principal + project read authorization
     const teamAnon = await reqJson('GET', `/api/share/${teamRes.body.shareLink.token}`);
@@ -522,6 +532,11 @@ describe('workbench routes & persistence', () => {
     expect(teamAllowed.body.status?.reqId).toBe('orders');
     expect(teamAllowed.body.previewUrl).toBe(`/api/projects/${projectId}/preview/scope1/pages/orders.html`);
     expect(teamAllowed.body.pages).toEqual(['pages/orders.html']);
+    expect(teamAllowed.body.selectedPage).toBe('pages/orders.html');
+    expect(teamAllowed.body.pins?.map(({ body }) => body)).toEqual(['pages/orders.html']);
+    const outsideTarget = await reqJson('GET', `/api/share/${teamRes.body.shareLink.token}?screen=pages%2Freports.html`,
+      undefined, { 'x-test-user': 'member-ok' });
+    expect(outsideTarget.status).toBe(404);
 
     const listLinks = await reqJson<{ shareLinks: ShareLinkDto[] }>(
       'GET',

@@ -85,6 +85,8 @@ export interface WorkspaceSelectorMiddlewareDeps {
    * is ever selected, so this widens nothing a header could not name.
    */
   projectWorkspaceId?: (projectId: string) => string | null;
+  /** Resolve a headerless share URL to a project before checking the user's directory. */
+  shareProjectId?: (pathname: string) => string | null;
 }
 
 const PROJECT_PATH_RE = /^\/projects\/([^/]+)(?:\/|$)/;
@@ -166,6 +168,7 @@ export function injectWorkspaceHeaders(
 
 export function createWorkspaceSelectorMiddleware(deps: WorkspaceSelectorMiddlewareDeps) {
   const warn = deps.warn ?? ((line: string) => console.warn(line));
+  const logPath = (req: Request) => req.path.startsWith('/share/') ? '/share/:token' : req.path;
   const deny = (
     req: Request,
     res: Response,
@@ -179,7 +182,7 @@ export function createWorkspaceSelectorMiddleware(deps: WorkspaceSelectorMiddlew
     res.setHeader('Cache-Control', 'no-store');
     warn(
       `[authority] workspace_selector_denied principal=${principal.hubUserId} identityKey=${identityKeyPrefix(principal.identityKey)} `
-      + `method=${req.method} path=${req.path} reason=${reason}`,
+      + `method=${req.method} path=${logPath(req)} reason=${reason}`,
     );
     return deps.sendApiError(res, status, code, message, init);
   };
@@ -250,9 +253,14 @@ export function createWorkspaceSelectorMiddleware(deps: WorkspaceSelectorMiddlew
       }
       source = input.pair.source;
     } else {
-      const projectId = PROJECT_PATH_RE.exec(req.path)?.[1];
       let boundWorkspaceId: string | null = null;
-      try { boundWorkspaceId = projectId ? deps.projectWorkspaceId?.(decodeURIComponent(projectId)) ?? null : null; } catch { boundWorkspaceId = null; }
+      try {
+        const projectParam = PROJECT_PATH_RE.exec(req.path)?.[1];
+        const projectId = projectParam ? decodeURIComponent(projectParam) : deps.shareProjectId?.(req.path);
+        if (projectId) boundWorkspaceId = deps.projectWorkspaceId?.(projectId) ?? null;
+      } catch {
+        boundWorkspaceId = null;
+      }
       const bound = boundWorkspaceId
         ? directory.items.find(
             (row) =>
@@ -282,7 +290,7 @@ export function createWorkspaceSelectorMiddleware(deps: WorkspaceSelectorMiddlew
     if (deps.debug) {
       console.info(
         `[authority] workspace_selector_injected principal=${principal.hubUserId} identityKey=${identityKeyPrefix(principal.identityKey)} `
-        + `workspace=${item.workspaceId} source=${source} method=${req.method} path=${req.path}`,
+        + `workspace=${item.workspaceId} source=${source} method=${req.method} path=${logPath(req)}`,
       );
     }
     return next();

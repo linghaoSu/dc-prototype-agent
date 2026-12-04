@@ -4,16 +4,26 @@ import type { RequirementSummary, RequirementsStatusResponse, ShareLinkResolveRe
 
 import type { RunActor } from '../auth/principal.js';
 import type { AuthorizeProjectRequest } from '../collab/project-request-authority.js';
+import { workspaceResourceContextFromRequest } from '../collab/workspace-resource-mutation.js';
 import type { RouteDeps } from '../server-context.js';
 import type { RequirementsDocService } from '../services/requirements-doc/index.js';
-import { getShareLinkByToken } from '../storage/workbench-store.js';
+import { getShareLinkByToken, listWorkbenchPins } from '../storage/workbench-store.js';
 
 export const SHARE_TOKEN_PARAM_RE = /^[A-Za-z0-9_-]{8,128}$/u;
+export const PUBLIC_SHARE_API_PATH_RE = /^\/share\/([A-Za-z0-9_-]{8,128})$/u;
+
+export function teamShareProjectId(db: Database.Database, pathname: string): string | null {
+  const token = PUBLIC_SHARE_API_PATH_RE.exec(pathname)?.[1];
+  if (!token) return null;
+  const found = getShareLinkByToken(db, token);
+  return found?.shareLink.access === 'team' && found.expiresAtMs > Date.now() ? found.shareLink.projectId : null;
+}
 
 export interface RegisterShareRoutesDeps extends RouteDeps<'db' | 'http' | 'projectStore'> {
   requirementsDoc: RequirementsDocService;
   authorizeProjectRequest: AuthorizeProjectRequest;
   runActorForRequest: (req: Request) => RunActor | null;
+  awaitGitLabCloneReady?: (req: Request, project: { id: string; metadata?: unknown }) => Promise<void>;
   listProjectPages?: (project: { id: string; metadata?: unknown }, actor: RunActor | null) => Promise<string[]>;
   mintPreviewUrl?: (req: Request, project: { id: string; metadata?: unknown }, page: string, actor: RunActor | null) => Promise<string | null>;
   multiUser?: boolean;
@@ -25,11 +35,13 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
 
   app.get('/api/share/:token', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
     const token = String(req.params.token ?? '');
     if (!SHARE_TOKEN_PARAM_RE.test(token)) {
       return sendApiError(res, 400, 'BAD_REQUEST', 'invalid share token');
     }
-    const found = getShareLinkByToken(ctx.db as Database.Database, token);
+    const db = ctx.db as Database.Database;
+    const found = getShareLinkByToken(db, token);
     if (!found) {
       return sendApiError(res, 404, 'SHARE_LINK_NOT_FOUND', 'share link not found');
     }
@@ -47,11 +59,11 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
     }
 
+    const isTeamLink = shareLink.access === 'team';
     let actor: RunActor | null = null;
-    if (shareLink.access === 'team') {
+    if (isTeamLink) {
       if (ctx.multiUser) {
-        const reqWithPrincipal = req as Request & { principal?: unknown };
-        if (!reqWithPrincipal.principal) {
+        if (req.principal?.kind !== 'user') {
           return res.status(401).json({
             error: {
               code: 'PRINCIPAL_REQUIRED',
@@ -67,17 +79,19 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
         return;
       }
       actor = ctx.runActorForRequest(req);
+      await ctx.awaitGitLabCloneReady?.(req, project);
     }
 
     const canReadWorkingTree = !ctx.multiUser || actor !== null;
     let requirement: RequirementSummary | null = null;
     let status: RequirementsStatusResponse | null = null;
     if (canReadWorkingTree) {
+      const workspace = isTeamLink ? workspaceResourceContextFromRequest(req) : null;
       const reqCtx = {
         projectId: project.id,
         metadata: project.metadata ?? null,
         actor,
-        workspace: null,
+        workspace: workspace && workspace !== 'missing' ? workspace : null,
         reqId: shareLink.reqId,
       };
       status = await ctx.requirementsDoc.status(reqCtx).catch(() => null);
@@ -86,6 +100,10 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       }
     }
 
+    const requestedPage = isTeamLink ? req.query.screen : undefined;
+    if (requestedPage !== undefined && typeof requestedPage !== 'string') {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'screen must be a project page');
+    }
     let pages: string[] = [];
     if (canReadWorkingTree && ctx.listProjectPages) {
       try {
@@ -94,11 +112,16 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
         pages = [];
       }
     }
+    if (isTeamLink && shareLink.screenId) {
+      pages = pages.filter((page) => page === shareLink.screenId);
+    }
+    if (requestedPage !== undefined && !pages.includes(requestedPage)) {
+      return sendApiError(res, 404, 'FILE_NOT_FOUND', 'the page is unavailable for this share link');
+    }
 
     let previewUrl: string | null = null;
-    const targetPage = shareLink.screenId && pages.includes(shareLink.screenId)
-      ? shareLink.screenId
-      : pages[0] ?? null;
+    const linkedPage = shareLink.screenId && pages.includes(shareLink.screenId) ? shareLink.screenId : null;
+    const targetPage = requestedPage ?? linkedPage ?? pages.find((page) => page === 'index.html') ?? pages[0];
     if (targetPage && ctx.mintPreviewUrl) {
       try {
         previewUrl = await ctx.mintPreviewUrl(req, project, targetPage, actor);
@@ -114,6 +137,10 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       status,
       previewUrl,
       pages,
+      ...(targetPage ? { selectedPage: targetPage } : {}),
+      ...(isTeamLink && canReadWorkingTree && targetPage ? {
+        pins: listWorkbenchPins(db, project.id, { reqId: shareLink.reqId, screenId: targetPage }),
+      } : {}),
     };
     return res.json(payload);
   });

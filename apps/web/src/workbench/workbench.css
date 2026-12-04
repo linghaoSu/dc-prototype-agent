@@ -4055,30 +4055,153 @@
 
 .wb-shared-page {
   box-sizing: border-box;
-  display: block;
-  overflow: auto;
-  padding: clamp(20px, 5vw, 64px);
+  flex-direction: column;
+  min-height: 100dvh;
+  height: 100dvh;
+  overflow: hidden;
 }
 
-.wb-shared-page > * {
-  max-width: 1120px;
-  margin-inline: auto;
+.wb-shared-header,
+.wb-shared-heading,
+.wb-shared-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
 }
 
-.wb-shared-brand {
+.wb-shared-header {
+  flex: 0 0 auto;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 6px 14px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.wb-shared-header h1,
+.wb-shared-body h2 {
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.wb-shared-brand,
+.wb-shared-expiry {
+  font-size: 12px;
   color: var(--text-muted);
 }
 
-.wb-shared-section p {
-  white-space: pre-wrap;
+.wb-shared-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-height: 0;
+  padding: 14px;
+  overflow: auto;
 }
 
-.wb-shared-page iframe {
-  width: 100%;
-  min-height: 60vh;
+.wb-shared-body--split {
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.35fr);
+}
+
+.wb-shared-doc,
+.wb-shared-prototype {
+  min-width: 0;
+  padding: 14px;
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-md);
   background: var(--bg-panel);
+}
+
+.wb-shared-doc {
+  overflow: auto;
+}
+
+.wb-shared-toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-block: 12px;
+  font-size: 12px;
+}
+
+.wb-shared-section {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+}
+
+.wb-shared-section h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.wb-shared-section p {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wb-shared-prototype {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wb-shared-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 360px;
+}
+
+.wb-shared-canvas iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.wb-shared-replies {
+  display: grid;
+  gap: 8px;
+  max-height: 28vh;
+  margin: 0;
+  padding: 8px 0 0;
+  overflow: auto;
+  list-style: none;
+  border-top: 1px solid var(--border-soft);
+  font-size: 12px;
+}
+
+.wb-shared-replies p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.wb-shared-message {
+  align-self: start;
+  justify-self: start;
+  margin: 14px;
+}
+
+@media (max-width: 760px) {
+  .wb-shared-body--split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wb-shared-doc {
+    overflow: visible;
+  }
+  .wb-shared-canvas {
+    min-height: 55vh;
+  }
 }
 
 .wb-sketch-toolbar {

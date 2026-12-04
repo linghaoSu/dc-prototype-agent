@@ -15,8 +15,10 @@ import type {
   FeishuRequirementDriftResponse,
   FeishuProjectTargetRequest,
   FeishuProjectTargetResponse,
+  ProjectGitLabSetupStatus,
   RequirementsStatusResponse,
   ShareLinkResponse,
+  WorkbenchPinResponse,
   WorkspaceDirectoryResponse,
 } from '@open-design/contracts';
 import { startFakeGitLab } from '@/collab-hub-core/fake-gitlab';
@@ -29,27 +31,31 @@ import { T } from '@/timeouts';
 test.use({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', colorScheme: 'light' });
 
 clusterTest('persists Workbench settings and previews an imported project through the native Hub', async ({ browser }, testInfo) => {
-  clusterTest.setTimeout(T.xlong * 3);
+  clusterTest.setTimeout(T.xlong * 5);
   const providerRoot = testInfo.outputPath('settings-gitlab');
   await mkdir(providerRoot, { recursive: true });
   const gitlabUserId = 4501;
+  const outsiderId = 4502;
+  const teamId = 7500;
+  let browserUserId = gitlabUserId;
   const gitlab = await startFakeGitLab({
     root: providerRoot,
     validTokens: () => null,
     oauth: {
-      browserUser: () => gitlabUserId,
-      users: [{
-        memberId: 'mem-workbench-settings',
-        userId: gitlabUserId,
-        username: 'workbench-settings',
-        name: 'Workbench Settings',
-        email: 'workbench-settings@example.test',
+      browserUser: () => browserUserId,
+      users: [gitlabUserId, outsiderId].map((userId) => ({
+        memberId: `mem-workbench-${userId}`,
+        userId,
+        username: `workbench-${userId}`,
+        name: `Workbench ${userId}`,
+        email: `workbench-${userId}@example.test`,
         scope: 'api read_user write_repository openid profile email',
-      }],
+      })),
     },
   });
 
   try {
+    gitlab.addGroup({ id: teamId, fullPath: 'workbench-team', members: { [gitlabUserId]: 40 } });
     const runtime = await startNativeGitLabRuntime(browser, testInfo, gitlab.url, { locale: 'zh-CN' });
     try {
       const { page } = runtime;
@@ -160,6 +166,35 @@ clusterTest('persists Workbench settings and previews an imported project throug
         await expect(canvas.getByText('2 页面 · 1 流转', { exact: true })).toBeVisible({ timeout: T.long });
         await expect(canvas.getByText('index.html → details.html（查看服务详情）', { exact: true })).toBeVisible();
       });
+      await clusterTest.step('read a team link with current workspace membership', async () => {
+        const team = items.find(({ workspaceId }) => workspaceId === `g${teamId}`);
+        if (!team) throw new Error('The authorized GitLab group was not listed in the workspace directory');
+        const teamHeaders = {
+          ...workspaceHeaders,
+          'x-od-workspace-id': team.workspaceId,
+          'x-od-workspace-member-id': team.workspaceMemberId,
+        };
+        const sharePath = await verifyTeamShare(page, testInfo, teamId, workspaceHeaders, teamHeaders);
+        const visitor = await browser.newContext({ baseURL: runtime.webUrl });
+        try {
+          const anonymous = await visitor.request.get(`/api${sharePath}`);
+          expect(anonymous.status(), await anonymous.text()).toBe(401);
+          const visitorPage = await visitor.newPage();
+          await visitorPage.goto(sharePath);
+          await expect(visitorPage.getByRole('link', { name: /^(登录|Sign in)$/u })).toBeVisible();
+
+          browserUserId = outsiderId;
+          await visitorPage.goto(`${AUTH_LOGIN_PATH}?next=${encodeURIComponent(sharePath)}`, { waitUntil: 'commit', timeout: T.xlong });
+          const outsider = await visitor.request.get('/api/auth/me');
+          expect(await outsider.json()).toMatchObject({ principal: { kind: 'user', hubUserId: String(outsiderId) } });
+          const denied = await visitor.request.get(`/api${sharePath}`);
+          expect(denied.status(), await denied.text()).toBe(403);
+          await expect(visitorPage.getByText(/你没有这个项目的访问权限|You do not have access to this project/)).toBeVisible();
+          await expect(visitorPage.locator('iframe')).toHaveCount(0);
+        } finally {
+          await visitor.close();
+        }
+      });
       expect(browserErrors).toEqual([]);
     } finally {
       await runtime.close();
@@ -168,6 +203,83 @@ clusterTest('persists Workbench settings and previews an imported project throug
     await gitlab.close();
   }
 });
+
+async function verifyTeamShare(page: Page, testInfo: TestInfo, teamId: number,
+  ownerHeaders: Record<string, string>, teamHeaders: Record<string, string>) {
+  const projectId = randomUUID();
+  const projectPath = `/api/projects/${projectId}`;
+  const created = await page.request.post('/api/projects', {
+    headers: ownerHeaders,
+    data: {
+      id: projectId, name: '团队分享验收', skillId: null, designSystemId: null,
+      gitlab: { namespace: { groupId: teamId }, slug: 'team-share' },
+    },
+  });
+  expect(created.status(), await created.text()).toBe(202);
+  await expect.poll(async () => {
+    const response = await page.request.get(`${projectPath}/gitlab/status`, { headers: teamHeaders });
+    if (!response.ok()) return response.status();
+    return ((await response.json()) as ProjectGitLabSetupStatus).scaffold?.state;
+  }, { timeout: T.xlong }).toBe('ready');
+
+  const draftText = '按团队归属筛选模型。';
+  const requirement = await page.request.post(`${projectPath}/requirements`, {
+    headers: teamHeaders,
+    data: { id: 'models', title: '模型管理', content: `# 模型管理\n\n## 验收标准\n${draftText}\n` },
+  });
+  expect(requirement.status(), await requirement.text()).toBe(201);
+  const pages = [['index.html', '模型列表'], ['details.html', '模型详情']] as const;
+  for (const [name, heading] of pages) {
+    const saved = await page.request.post(`${projectPath}/files`, {
+      headers: teamHeaders,
+      data: { name, content: `<!doctype html><meta charset="utf-8"><h1>${heading}</h1>` },
+    });
+    expect(saved.ok(), await saved.text()).toBeTruthy();
+  }
+  const pinText = '确认团队筛选入口。';
+  const replyText = '已核对列表筛选。';
+  const pinResponse = await page.request.post(`${projectPath}/pins`, {
+    headers: teamHeaders,
+    data: { reqId: 'models', screenId: 'index.html', layerLabel: '列表筛选', xPct: 20, yPct: 30, body: pinText },
+  });
+  expect(pinResponse.status(), await pinResponse.text()).toBe(201);
+  const { pin } = await pinResponse.json() as WorkbenchPinResponse;
+  const reply = await page.request.post(`${projectPath}/pins/${pin.id}/replies`, { headers: teamHeaders, data: { body: replyText } });
+  expect(reply.status(), await reply.text()).toBe(201);
+  const link = await page.request.post(`${projectPath}/share-links`, {
+    headers: teamHeaders, data: { reqId: 'models', access: 'team' },
+  });
+  expect(link.status(), await link.text()).toBe(201);
+  const { shareLink } = await link.json() as ShareLinkResponse;
+  await page.goto(shareLink.url);
+  const documentPane = page.getByRole('region', { name: '需求文档' });
+  const prototypePane = page.getByRole('region', { name: '原型预览' });
+  await expect(documentPane.getByText(draftText)).toBeVisible({ timeout: T.long });
+  const iframe = prototypePane.locator('iframe');
+  await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts');
+  await expect(iframe.contentFrame().getByRole('heading', { name: '模型列表' })).toBeVisible();
+  expect((await documentPane.boundingBox())?.x ?? 0).toBeLessThan((await prototypePane.boundingBox())?.x ?? 0);
+  const marker = prototypePane.getByRole('button', { name: `#${pin.pinNumber} 列表筛选` });
+  await marker.click();
+  const thread = prototypePane.getByRole('complementary', { name: '图钉批注' });
+  await expect(thread.getByText(pinText)).toBeVisible();
+  await expect(thread.getByText(replyText)).toBeVisible();
+  await expect(thread.getByRole('textbox')).toHaveCount(0);
+  await expect(thread.getByRole('button')).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath('workbench-team-share-zh-light-1440x900.png'), animations: 'disabled' });
+
+  await page.getByRole('button', { name: '切换原型页面' }).click();
+  await page.getByRole('option', { name: 'details.html' }).click();
+  await expect(iframe.contentFrame().getByRole('heading', { name: '模型详情' })).toBeVisible();
+  await expect(marker).toHaveCount(0);
+  await page.getByRole('button', { name: 'Switch to English' }).click();
+  await page.getByRole('button', { name: 'Dark mode' }).click();
+  await expect(page.getByRole('main')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.getByRole('region', { name: 'Requirement document' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Prototype preview' }).locator('iframe')).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath('workbench-team-share-en-dark-1440x900.png'), animations: 'disabled' });
+  return shareLink.url;
+}
 
 test('opens an imported HTML prototype from its project before a requirement exists', async ({ page }, testInfo) => {
   test.setTimeout(T.xlong);

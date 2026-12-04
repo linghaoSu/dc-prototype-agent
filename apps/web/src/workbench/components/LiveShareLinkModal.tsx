@@ -2,23 +2,25 @@ import { useEffect, useRef, useState } from 'react';
 import type { ShareLinkAccess, ShareLinkDto } from '@open-design/contracts';
 import { copyToClipboard } from '../../lib/copy-to-clipboard';
 import { createWorkbenchShareLink, listWorkbenchShareLinks, revokeWorkbenchShareLink } from '../../providers/workbench-share';
-import type { WorkbenchLocale } from '../types';
+import type { PrototypeScreen, WorkbenchLocale } from '../types';
 import { WorkbenchDropdown } from './WorkbenchDropdown';
 
 interface LiveShareLinkModalProps {
   projectId: string;
   reqId: string;
   screenId: string | undefined;
+  screens: readonly Pick<PrototypeScreen, 'id' | 'name'>[];
   title: string;
   locale: WorkbenchLocale;
   refreshKey: number;
   onClose: () => void;
 }
 
-export function LiveShareLinkModal({ projectId, reqId, screenId, title, locale, refreshKey, onClose }: LiveShareLinkModalProps) {
+export function LiveShareLinkModal({ projectId, reqId, screenId, screens, title, locale, refreshKey, onClose }: LiveShareLinkModalProps) {
   const isZh = locale === 'zh';
   const [links, setLinks] = useState<ShareLinkDto[] | null>(null);
   const [access, setAccess] = useState<ShareLinkAccess>('team');
+  const [selectedScreen, setSelectedScreen] = useState(screenId ?? '');
   const [days, setDays] = useState(7);
   const [activeId, setActiveId] = useState('');
   const [copied, setCopied] = useState(false);
@@ -27,6 +29,7 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, title, locale, 
   const mutation = useRef(false);
   const activeLink = links?.find((link) => link.id === activeId) ?? links?.[0];
   const shareUrl = activeLink ? `${window.location.origin}/share/${encodeURIComponent(activeLink.token)}` : '';
+  const screenLabel = isZh ? '分享的原型页面' : 'Prototype page to share';
   const accessLabel = isZh ? '访问权限' : 'Access';
   const expiryLabel = isZh ? '链接有效期' : 'Link expiry';
   const linksLabel = isZh ? '已创建的链接' : 'Existing links';
@@ -61,7 +64,7 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, title, locale, 
   function createLink() {
     void mutate(async () => {
       const { shareLink } = await createWorkbenchShareLink(projectId, {
-        reqId, ...(screenId ? { screenId } : {}), access, ttlHours: days * 24,
+        reqId, ...(selectedScreen ? { screenId: selectedScreen } : {}), access, ttlHours: days * 24,
       });
       setLinks((existing) => [shareLink, ...(existing ?? []).filter((item) => item.id !== shareLink.id)]);
       setActiveId(shareLink.id);
@@ -87,6 +90,16 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, title, locale, 
           </div>
           <button type="button" className="wb-btn wb-btn--ghost" onClick={onClose}>{isZh ? '关闭' : 'Close'}</button>
         </header>
+        {screens.length > 0 && (
+          <div className="wb-modal-field">
+            <span>{screenLabel}</span>
+            <WorkbenchDropdown ariaLabel={screenLabel} value={selectedScreen} onChange={setSelectedScreen} disabled={pending}
+              options={[
+                { value: '', label: isZh ? '全部页面' : 'All pages' },
+                ...screens.map((screen) => ({ value: screen.id, label: screen.name[locale] })),
+              ]} />
+          </div>
+        )}
         <div className="wb-modal-field">
           <span>{accessLabel}</span>
           <WorkbenchDropdown ariaLabel={accessLabel} value={access} onChange={(value) => setAccess(value === 'public' ? 'public' : 'team')}

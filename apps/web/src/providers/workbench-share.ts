@@ -9,7 +9,7 @@ import { readApiErrorPayload } from './api-error';
 const collectionPath = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/share-links`;
 
 export class WorkbenchShareError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(readonly status: number, message: string, readonly code?: string) {
     super(message);
   }
 }
@@ -17,7 +17,7 @@ export class WorkbenchShareError extends Error {
 async function read<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const error = await readApiErrorPayload(response);
-    throw new WorkbenchShareError(response.status, error.message ?? `HTTP ${response.status}`);
+    throw new WorkbenchShareError(response.status, error.message ?? `HTTP ${response.status}`, error.code);
   }
   return response.json() as Promise<T>;
 }
@@ -38,8 +38,9 @@ export async function revokeWorkbenchShareLink(projectId: string, id: string) {
   await read(await fetch(`${collectionPath(projectId)}/${encodeURIComponent(id)}`, { method: 'DELETE' }));
 }
 
-export async function resolveWorkbenchShareLink(token: string, signal: AbortSignal) {
-  return read<ShareLinkResolveResponse>(await fetch(`/api/share/${encodeURIComponent(token)}`, {
+export async function resolveWorkbenchShareLink(token: string, signal: AbortSignal, page?: string) {
+  const query = page === undefined ? '' : `?${new URLSearchParams({ screen: page })}`;
+  return read<ShareLinkResolveResponse>(await fetch(`/api/share/${encodeURIComponent(token)}${query}`, {
     signal, cache: 'no-store', referrerPolicy: 'no-referrer',
   }));
 }

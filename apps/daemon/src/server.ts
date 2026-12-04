@@ -1093,7 +1093,7 @@ import { createSpecSnapshotService, SpecSnapshotError } from './services/spec-sn
 import { createTerminalService } from './terminals.js';
 import { createBrowserSessionService } from './browser-sessions.js';
 import { registerSocialShareRoutes } from './routes/social-share.js';
-import { registerShareRoutes } from './routes/share.js';
+import { PUBLIC_SHARE_API_PATH_RE, registerShareRoutes } from './routes/share.js';
 import { registerOpenDesignPublicMetadataRoutes } from './routes/open-design-public-metadata.js';
 import { registerWhatsNewRoutes } from './routes/whats-new.js';
 import { registerMemoryRoutes } from './routes/memory.js';
@@ -2349,7 +2349,6 @@ const PUBLIC_GITLAB_API_READ_PATH_RE =
   /^\/public\/gitlab\/projects\/[A-Za-z0-9._-]+(?:\/versions\/[0-9a-f]{40})?(?:\/files\/.+)?$/u;
 /** The SPA shell is public for deep links; the public API still proves provider visibility. */
 const PUBLIC_PROJECT_SPA_PATH_RE = /^\/projects\/[A-Za-z0-9._-]+(?:\/.*)?$/u;
-const PUBLIC_SHARE_API_PATH_RE = /^\/share\/[A-Za-z0-9_-]{8,128}$/u;
 const PUBLIC_SHARE_SPA_PATH_RE = /^\/share\/[A-Za-z0-9_-]{8,128}(?:\/.*)?$/u;
 const RETIRED_PUBLIC_FILE_SHARE_PATH_RE = /^\/share\/files(?:\/|$)/u;
 const RETIRED_PUBLIC_FILE_PUBLISH_PATH_RE =
@@ -5472,6 +5471,7 @@ export async function startServer({
     requirementsDoc: requirementsDocService,
     authorizeProjectRequest,
     runActorForRequest: (req) => projectActorForRequest(req),
+    awaitGitLabCloneReady: (req, project) => gitlabWarm.ready(req, project),
     multiUser,
     isTeamAuthRequired: (req) =>
       apiTokenAuthEnabled
@@ -5487,7 +5487,10 @@ export async function startServer({
       const holder = principal.kind === 'user'
         ? { kind: 'user', hubUserId: principal.hubUserId, principal } as const
         : { kind: 'local' } as const;
-      const scope = projectPreviewScopes.mint(project.id, null, { actor, holder });
+      const workspace = principal.kind === 'user' ? workspaceResourceContextFromRequest(req) : null;
+      const scope = projectPreviewScopes.mint(project.id, workspace && workspace !== 'missing'
+        ? { workspaceId: workspace.workspaceId, workspaceMemberId: workspace.workspaceMemberId }
+        : null, { actor, holder });
       const encodedPage = page.split('/').map(encodeURIComponent).join('/');
       return `/api/projects/${encodeURIComponent(project.id)}/preview/${scope}/${encodedPage}`;
     },

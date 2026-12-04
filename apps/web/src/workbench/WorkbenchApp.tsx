@@ -3494,6 +3494,7 @@ function WorkbenchSurface({
           projectId={currentDetail.item.projectId}
           reqId={currentDetail.item.id}
           screenId={activeScreen?.projectId === currentDetail.item.projectId ? activeScreen.id : undefined}
+          screens={projectScreens}
           title={currentDetail.item.title[locale]}
           locale={locale}
           refreshKey={shareRefresh}

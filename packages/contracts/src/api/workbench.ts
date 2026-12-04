@@ -274,6 +274,9 @@ export interface ShareLinkResolveResponse {
   status: RequirementsStatusResponse | null;
   previewUrl: string | null;
   pages: string[];
+  /** Selected preview page. Team links may include pins for this requirement and page. */
+  selectedPage?: string;
+  pins?: WorkbenchPinDto[];
 }
 
 // ---- Workbench SSE Events (multiplexed onto /api/projects/:id/events) ----
