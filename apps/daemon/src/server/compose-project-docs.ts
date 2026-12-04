@@ -29,7 +29,7 @@ import {
 } from '../projects.js';
 import { registerProjectFlowRoutes } from '../routes/project-flow.js';
 import { registerDevHandoffRoutes } from '../routes/project/dev-handoff.js';
-import { notifyWorkbenchReviewReady } from '../routes/project/feishu-bot.js';
+import { notifyWorkbenchRequirementOutcome } from '../routes/project/feishu-bot.js';
 import { registerProjectSpecRoutes } from '../routes/project/spec.js';
 import { registerRequirementsDocRoutes } from '../routes/project/requirements.js';
 import { registerProjectWorkbenchRoutes } from '../routes/project/workbench.js';
@@ -316,11 +316,11 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
     ...(requirementsFeishu
       ? {
           feishuForRequest: (req, res) => createRequirementsFeishuDeps(req, res, requirementsFeishu),
-          notifyReviewReady: (req, projectId, result) => notifyWorkbenchReviewReady({
+          notifyRequirementOutcome: (req, context, result) => notifyWorkbenchRequirementOutcome({
             ...requirementsFeishu,
             db: host.db,
             emitProjectEvent: host.emitProjectEvent,
-          }, req, projectId, result),
+          }, req, context.projectId, result, () => requirementsDocService.pages(context)),
         }
       : {}),
   });

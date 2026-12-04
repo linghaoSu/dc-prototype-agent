@@ -10,12 +10,14 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { Express, Request, Response } from 'express';
 import {
+  requirementsPageLink,
   type FeishuBotConfigDto,
   type FeishuBotEventType,
   type FeishuNotificationDto,
   type FeishuNotificationListResponse,
   type IntegrationLocalizedText,
   type RequirementsConfirmResponse,
+  type RequirementsPagesResponse,
   type SendFeishuBotNotificationRequest,
   type SendFeishuBotNotificationResponse,
   type UpdateFeishuBotConfigRequest,
@@ -268,20 +270,47 @@ async function deliverNotification(
   return record(status, false, errCode, errCode);
 }
 
-export async function notifyWorkbenchReviewReady(
-  deps: FeishuBotDeliveryDeps, req: Request, projectId: string, result: RequirementsConfirmResponse,
+export async function notifyWorkbenchRequirementOutcome(
+  deps: FeishuBotDeliveryDeps,
+  req: Request,
+  projectId: string,
+  result: RequirementsConfirmResponse,
+  readPages: () => Promise<RequirementsPagesResponse>,
 ): Promise<void> {
   if (!deps.multiUser || result.outcome === 'pending') return;
   const config = toConfigDto(getFeishuBotConfig(deps.db, projectId), projectId);
-  if (!config.events.includes('review_ready') || !isEventEnabled(config, 'review_ready')) return;
   const { version, status } = result;
-  const titleI18n = { zh: `需求 v${version} · ${status.title}`, en: `Requirement v${version} · ${status.title}` };
-  const summaryI18n = result.outcome === 'in_review'
-    ? { zh: '需求版本已提交评审。', en: 'The requirement version was submitted for review.' }
-    : { zh: '需求版本已确认。', en: 'The requirement version was confirmed.' };
-  await deliverNotification(deps, req, null, projectId, {
-    eventType: 'review_ready', title: titleI18n.zh, titleI18n, body: summaryI18n.zh, summaryI18n,
-  });
+  const deliveries: Promise<unknown>[] = [];
+  if (config.events.includes('review_ready') && isEventEnabled(config, 'review_ready')) {
+    const titleI18n = { zh: `需求 v${version} · ${status.title}`, en: `Requirement v${version} · ${status.title}` };
+    const summaryI18n = result.outcome === 'in_review'
+      ? { zh: '需求版本已提交评审。', en: 'The requirement version was submitted for review.' }
+      : { zh: '需求版本已确认。', en: 'The requirement version was confirmed.' };
+    deliveries.push(deliverNotification(deps, req, null, projectId, {
+      eventType: 'review_ready', title: titleI18n.zh, titleI18n, body: summaryI18n.zh, summaryI18n,
+    }));
+  }
+  if (result.outcome === 'confirmed' && config.events.includes('prototype_outdated') && isEventEnabled(config, 'prototype_outdated')) {
+    deliveries.push(readPages().then(({ pages }) => {
+      const confirmed = status.versions.find((item) => item.version === version
+        && (item.state === 'current' || item.state === 'superseded'));
+      if (!confirmed) return;
+      const previous = status.versions.find((item) => item.version < version && item.state === 'superseded') ?? null;
+      const staleCount = pages.filter((page) => !page.archived
+        && requirementsPageLink(page.file, page.designedFrom, confirmed).state === 'stale'
+        && requirementsPageLink(page.file, page.designedFrom, previous).state !== 'stale').length;
+      if (staleCount === 0) return;
+      const titleI18n = { zh: `原型待更新 · ${status.title}`, en: `Prototypes need updates · ${status.title}` };
+      const summaryI18n = {
+        zh: `需求确认至 v${version} 后，有 ${staleCount} 个关联原型需要更新。`,
+        en: `${staleCount} linked prototype ${staleCount === 1 ? 'page needs' : 'pages need'} updates after confirmation of v${version}.`,
+      };
+      return deliverNotification(deps, req, null, projectId, {
+        eventType: 'prototype_outdated', title: titleI18n.zh, titleI18n, body: summaryI18n.zh, summaryI18n,
+      });
+    }));
+  }
+  await Promise.all(deliveries);
 }
 
 export function registerProjectFeishuBotRoutes(app: Express, deps: ProjectFeishuBotRouteDeps): void {

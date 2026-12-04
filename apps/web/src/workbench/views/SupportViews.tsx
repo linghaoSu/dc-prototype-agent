@@ -1042,13 +1042,14 @@ export function SettingsView({
                 </div>
                 <div style={{ fontSize: 12 }} className="wb-muted">
                   {isZh
-                    ? '当确认新版 PRD 导致关联原型漂移时自动提醒负责人'
-                    : 'Alert owner when confirmed PRD changes make linked screens outdated'}
+                    ? '确认新版 PRD 使关联原型过期时，推送到项目配置的飞书通知目标'
+                    : 'Notify the configured Feishu destination when confirmation makes linked prototypes outdated'}
                 </div>
               </div>
               <button
                 type="button"
                 role="switch"
+                aria-label={isZh ? '原型相对 PRD 过期提醒' : 'Notify on Prototype Outdated'}
                 aria-checked={botSettings.notifyOnPrototypeOutdated}
                 disabled={Boolean(liveBot && (!liveBot.config || liveBot.busy))}
                 className={`wb-switch ${botSettings.notifyOnPrototypeOutdated ? 'is-on' : ''}`}

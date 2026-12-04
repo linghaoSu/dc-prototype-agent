@@ -49,7 +49,7 @@ export interface RegisterRequirementsDocRoutesDeps extends ProjectCaptureRouteAu
   memberLevelForRequest?: (req: Request, project: { id: string; metadata?: Record<string, unknown> | null }) => Promise<number | null | undefined | 'no-identity'>;
   /** Request-bound Feishu Hub seam used when confirming a Feishu-backed requirement. */
   feishuForRequest?: (req: Request, res: Response, project: { id: string; metadata?: Record<string, unknown> | null }) => RequirementsFeishuDeps | Promise<RequirementsFeishuDeps | false | null> | null;
-  notifyReviewReady?: (req: Request, projectId: string, result: RequirementsConfirmResponse) => Promise<void>;
+  notifyRequirementOutcome?: (req: Request, context: RequirementsDocContext, result: RequirementsConfirmResponse) => Promise<void>;
 }
 
 const VERSION_RE = /^[1-9][0-9]{0,5}$/;
@@ -202,8 +202,8 @@ export function registerRequirementsDocRoutes(app: Express, ctx: RegisterRequire
     if (body.includeOtherChanges !== undefined && typeof body.includeOtherChanges !== 'boolean') return sendApiError(res, 400, 'BAD_REQUEST', 'includeOtherChanges must be a boolean');
     const result = await ctx.requirementsDoc.confirm(context, { mode: body.mode, expectedContentSha256: body.expectedContentSha256, ...(body.note !== undefined ? { note: body.note } : {}), ...(body.includeOtherChanges === true ? { includeOtherChanges: true } : {}) }, gitlab, feishu);
     res.json(result);
-    void ctx.notifyReviewReady?.(req, project.id, result).catch(() => {
-      console.warn('[requirements] Could not record Feishu review notification', { projectId: project.id, version: result.version });
+    void ctx.notifyRequirementOutcome?.(req, context, result).catch(() => {
+      console.warn('[requirements] Could not record a Feishu notification', { projectId: project.id, version: result.version });
     });
   }));
 

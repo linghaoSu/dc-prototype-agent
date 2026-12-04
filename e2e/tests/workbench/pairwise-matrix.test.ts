@@ -230,7 +230,7 @@ describe('[Tier 3] Pairwise Cross-Feature Matrix (F1–F18)', () => {
     });
   });
 
-  it('[Tier 3][Pair 10][F5×F8] Confirms a requirement and logs the enabled Feishu review notification result', async () => {
+  it('[Tier 3][Pair 10][F5×F8] Notifies Feishu about confirmed reviews and newly outdated prototypes', async () => {
     const deliveries: unknown[] = [];
     let deliveryUnavailable = false;
     await withToolsDevWorkbench({
@@ -280,6 +280,41 @@ describe('[Tier 3] Pairwise Cross-Feature Matrix (F1–F18)', () => {
       await confirm('bot-disabled', 'Notify Disabled');
       expect(await log()).toHaveLength(2);
       expect(deliveries).toHaveLength(2);
+
+      deliveryUnavailable = false;
+      const projectPath = `/api/projects/${project.id}`;
+      const requirementPath = `${projectPath}/requirements/bot-req`;
+      const alignPrototype = async (file: string) => {
+        const saved = await apiRequest(baseUrl, `${projectPath}/files`, {
+          headers: authHeaders, body: { name: file, content: '<h1>Prototype</h1>' },
+        });
+        expect(saved.ok, saved.text).toBe(true);
+        const aligned = await apiRequest(baseUrl, `${requirementPath}/pages/align`, { headers: authHeaders, body: { file } });
+        expect(aligned.status, aligned.text).toBe(200);
+      };
+      const confirmEdit = async (text: string) => {
+        const draft = await apiRequest(baseUrl, `${requirementPath}/draft`, {
+          method: 'PUT', headers: authHeaders, body: { content: `# Notify Req\n\n${text}` },
+        });
+        expect(draft.ok, draft.text).toBe(true);
+        return confirmDaemonRequirement(baseUrl, project.id, 'bot-req', authHeaders);
+      };
+
+      await alignPrototype('overview.html');
+      expect((await confirmEdit('Updated prototype requirement.')).status.current).toBe(2);
+      await expect.poll(log).toContainEqual(expect.objectContaining({
+        eventType: 'prototype_outdated', status: 'sent', body: '需求确认至 v2 后，有 1 个关联原型需要更新。',
+      }));
+
+      await alignPrototype('details.html');
+      expect((await confirmEdit('Changed the prototype requirement again.')).status.current).toBe(3);
+      await expect.poll(log).toContainEqual(expect.objectContaining({
+        eventType: 'prototype_outdated', status: 'sent', body: '需求确认至 v3 后，有 1 个关联原型需要更新。',
+      }));
+      expect(deliveries.slice(2)).toEqual([
+        expect.objectContaining({ chatId: 'oc_review', eventType: 'prototype_outdated', summary: expect.stringContaining('v2') }),
+        expect.objectContaining({ chatId: 'oc_review', eventType: 'prototype_outdated', summary: expect.stringContaining('v3') }),
+      ]);
     });
   });
 
