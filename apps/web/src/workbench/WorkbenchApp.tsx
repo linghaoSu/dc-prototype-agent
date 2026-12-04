@@ -1629,9 +1629,9 @@ export function WorkbenchApp({
       const userMsg: AiChatMessage = {
         id: `usr_batch_${Date.now().toString(36)}`,
         role: 'user',
-        author: isZh ? '林舟' : 'Lin Zhou',
+        author: skipRemoteHydration ? (isZh ? '林舟' : 'Lin Zhou') : (isZh ? '我' : 'You'),
         text: combinedPrompt,
-        createdAt: '2026-12-03',
+        createdAt: skipRemoteHydration ? '2026-12-03' : new Date().toISOString().slice(0, 10),
       };
       setChatByReq((prev) => ({
         ...prev,
@@ -1669,7 +1669,6 @@ export function WorkbenchApp({
 
       applyAiRequirementUpdate(
         activeReq,
-      activeChatKey,
         workingSections,
         isZh ? `批量处理 ${totalCount} 条疑问` : `Batch resolve ${totalCount} items`,
         learnedRule,
@@ -1705,6 +1704,7 @@ export function WorkbenchApp({
       comments,
       locale,
       activeReq,
+      activeChatKey,
       applyAiRequirementUpdate,
       skipRemoteHydration,
       dispatchLiveAiRun,
