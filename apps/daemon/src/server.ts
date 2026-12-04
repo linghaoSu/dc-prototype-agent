@@ -5457,6 +5457,7 @@ export async function startServer({
     } : null,
     requirementsFeishu: {
       multiUser,
+      publicOrigin: principalAuth?.publicOrigin ?? null,
       hubTargetFor: (req) => hubTargetFor(req),
       clearSessionCookie: (res) => {
         res.append('Set-Cookie', clearCookie(SESSION_COOKIE, '/', { secure: (principalAuth?.publicOrigin ?? '').startsWith('https:') }));

@@ -276,7 +276,7 @@ async function deliverNotification(
 }
 
 export async function notifyWorkbenchRequirementOutcome(
-  deps: FeishuBotDeliveryDeps,
+  deps: FeishuBotDeliveryDeps & { publicOrigin?: string | null },
   req: Request,
   projectId: string,
   result: RequirementsConfirmResponse,
@@ -285,6 +285,9 @@ export async function notifyWorkbenchRequirementOutcome(
   if (!deps.multiUser || result.outcome === 'pending') return;
   const config = toConfigDto(getFeishuBotConfig(deps.db, projectId), projectId);
   const { version, status } = result;
+  const comparePath = `/projects/${encodeURIComponent(projectId)}/req/${encodeURIComponent(status.reqId)}?mode=compare&version=${version}`;
+  const actionUrl = deps.publicOrigin ? new URL(comparePath, deps.publicOrigin).href : null;
+  const action = actionUrl ? { actionUrl } : {};
   const deliveries: Promise<unknown>[] = [];
   if (config.events.includes('review_ready') && isEventEnabled(config, 'review_ready')) {
     const titleI18n = { zh: `需求 v${version} · ${status.title}`, en: `Requirement v${version} · ${status.title}` };
@@ -293,6 +296,7 @@ export async function notifyWorkbenchRequirementOutcome(
       : { zh: '需求版本已确认。', en: 'The requirement version was confirmed.' };
     deliveries.push(deliverNotification(deps, req, null, projectId, {
       eventType: 'review_ready', title: titleI18n.zh, titleI18n, body: summaryI18n.zh, summaryI18n,
+      ...action,
     }));
   }
   if (result.outcome === 'confirmed' && config.events.includes('prototype_outdated') && isEventEnabled(config, 'prototype_outdated')) {
@@ -312,6 +316,7 @@ export async function notifyWorkbenchRequirementOutcome(
       };
       return deliverNotification(deps, req, null, projectId, {
         eventType: 'prototype_outdated', title: titleI18n.zh, titleI18n, body: summaryI18n.zh, summaryI18n,
+        ...action,
       });
     }));
   }

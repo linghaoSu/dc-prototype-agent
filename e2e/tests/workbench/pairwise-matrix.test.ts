@@ -264,8 +264,10 @@ describe('[Tier 3] Pairwise Cross-Feature Matrix (F1–F18)', () => {
       const confirmed = await confirm('bot-req', 'Notify Req');
       expect(confirmed.status.current).toBe(1);
       await expect.poll(log).toContainEqual(expect.objectContaining({ eventType: 'review_ready', status: 'sent' }));
+      const compareUrl = (version: number) => new URL(`/projects/${project.id}/req/bot-req?mode=compare&version=${version}`, baseUrl).href;
       expect(deliveries).toEqual([expect.objectContaining({
         channel: 'app', chatId: 'oc_review', eventType: 'review_ready', title: expect.stringContaining('Notify Req'),
+        actionUrl: compareUrl(1),
       })]);
       expect(hub?.core.requestLog).toContainEqual(expect.objectContaining({
         method: 'POST', path: '/api/v1/me/feishu/bot/notify', memberId: 'mem-wb-a',
@@ -312,8 +314,8 @@ describe('[Tier 3] Pairwise Cross-Feature Matrix (F1–F18)', () => {
         eventType: 'prototype_outdated', status: 'sent', body: '需求确认至 v3 后，有 1 个关联原型需要更新。',
       }));
       expect(deliveries.slice(2)).toEqual([
-        expect.objectContaining({ chatId: 'oc_review', eventType: 'prototype_outdated', summary: expect.stringContaining('v2') }),
-        expect.objectContaining({ chatId: 'oc_review', eventType: 'prototype_outdated', summary: expect.stringContaining('v3') }),
+        expect.objectContaining({ chatId: 'oc_review', eventType: 'prototype_outdated', summary: expect.stringContaining('v2'), actionUrl: compareUrl(2) }),
+        expect.objectContaining({ chatId: 'oc_review', eventType: 'prototype_outdated', summary: expect.stringContaining('v3'), actionUrl: compareUrl(3) }),
       ]);
     });
   });

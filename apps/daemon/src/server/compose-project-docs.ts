@@ -103,7 +103,7 @@ export interface ProjectDocsComposeContext {
     controlKeyForRequest: (req: unknown) => string | null;
   } | null;
   /** Document-first + Feishu: lazy per-request Hub adapter for confirming Feishu-backed requirements. */
-  requirementsFeishu?: FeishuTargetAuthDeps | null;
+  requirementsFeishu?: (FeishuTargetAuthDeps & { publicOrigin?: string | null }) | null;
 }
 
 export type ProjectDocsServices = Awaited<ReturnType<typeof composeProjectDocs>>;
