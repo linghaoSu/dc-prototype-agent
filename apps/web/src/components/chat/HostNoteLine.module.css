@@ -1,0 +1,20 @@
+/*
+ * 宿主说明行(#29)—— 和 `PauseLine` 同一形态:一行安静的灰字、一枚跟正文同色的 14px 图标。
+ * 它只在这一轮**没有执行记录可挂**时出现;有记录时同一句话是记录里的第一行 `note`。
+ */
+.line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: var(--chat-t-mini);
+  color: var(--chat-text-muted);
+  line-height: var(--chat-lh-row);
+}
+
+/* 图标不另染色,跟着上面那行 currentColor 走;对齐第一行文字 */
+.line svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 0.2em;
+}

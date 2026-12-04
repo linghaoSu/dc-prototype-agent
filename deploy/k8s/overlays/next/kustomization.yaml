@@ -1,0 +1,19 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Example isolated deployment overlay. Set endpoints, storage and digests for your site.
+namespace: design-loom-next
+resources:
+  - ../../base
+patches:
+  - path: environment.yaml
+# Use the three digest references from deployment-manifest.json.
+images:
+  - name: registry.example.test/ci/design-loom-daemon
+    newName: ghcr.io/linghaosu/dc-prototype-agent-daemon
+    newTag: unpublished
+  - name: registry.example.test/ci/design-loom-hub
+    newName: ghcr.io/linghaosu/dc-prototype-agent-hub
+    newTag: unpublished
+  - name: registry.example.test/ci/design-loom-agent
+    newName: ghcr.io/linghaosu/dc-prototype-agent-agent
+    newTag: unpublished

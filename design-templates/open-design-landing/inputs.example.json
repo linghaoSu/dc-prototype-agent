@@ -1,0 +1,774 @@
+{
+  "$schema": "./schema.ts",
+  "_doc": "Fictional Atelier Zero Studio worked example, not an advertisement or endorsement. Regenerate example.html using scripts/compose.ts. The legacy directory and skill id remain compatible.",
+  "brand": {
+    "name": "Atelier Zero",
+    "mark": "Ø",
+    "meta": {
+      "title": "Studio Nº 01",
+      "subtitle": "Berlin / Open / Earth"
+    },
+    "filed_under": "Design · Intelligence",
+    "tagline": "Design research, editorial systems, and thoughtful digital experiences.",
+    "description": "A fictional independent studio used to demonstrate the Atelier Zero editorial landing-page template.",
+    "locale": "en",
+    "edition": "Vol. 01 / Issue Nº 26",
+    "version": "Sample",
+    "license": "Apache-2.0",
+    "primary_url": "#work",
+    "primary_url_label": "Our work",
+    "download_url": "#method",
+    "download_url_label": "Our process",
+    "contact_email": "mailto:studio@example.invalid",
+    "location": "Berlin / Open / Earth",
+    "coordinates": "52.5200° N · 13.4050° E",
+    "year": "2026",
+    "year_roman": "MMXXVI",
+    "founded": "Est. MMXXVI",
+    "rails": {
+      "right": "Atelier Zero — fictional studio · Vol. 01",
+      "left": "Research · Systems · Editorial · Digital"
+    },
+    "languages": [
+      "EN",
+      "DE",
+      "中文",
+      "日本語"
+    ],
+    "status": "Fictional studio · sample"
+  },
+  "nav": [
+    {
+      "label": "Skills",
+      "href": "#work",
+      "count": "31"
+    },
+    {
+      "label": "Systems",
+      "href": "#work",
+      "count": "72"
+    },
+    {
+      "label": "Agents",
+      "href": "#agents",
+      "count": "12"
+    },
+    {
+      "label": "Labs",
+      "href": "#labs",
+      "count": "05"
+    },
+    {
+      "label": "Contact",
+      "href": "#contact"
+    }
+  ],
+  "rules": {
+    "about": {
+      "roman": "II.",
+      "meta": [
+        "About / Manifesto",
+        "•",
+        "Atelier Zero / Volume 01"
+      ],
+      "pagination": "002 / 008"
+    },
+    "capabilities": {
+      "roman": "III.",
+      "meta": [
+        "Capabilities · Skills · Systems",
+        "•",
+        "4 surfaces / 1 loop"
+      ],
+      "pagination": "003 / 008"
+    },
+    "labs": {
+      "roman": "IV.",
+      "meta": [
+        "Labs / Skills Catalog",
+        "•",
+        "05 of 31 ongoing"
+      ],
+      "pagination": "004 / 008"
+    },
+    "method": {
+      "roman": "V.",
+      "meta": [
+        "Method / Loop",
+        "•",
+        "04 stages, iterative"
+      ],
+      "pagination": "005 / 008"
+    },
+    "work": {
+      "roman": "VI.",
+      "meta": [
+        "Selected Work · 2026 Catalog",
+        "•",
+        "Edited by Atelier Zero"
+      ],
+      "pagination": "006 / 008"
+    },
+    "testimonial": {
+      "roman": "VII.",
+      "meta": [
+        "Collaborators / Lineage",
+        "•",
+        "Standing on shoulders"
+      ],
+      "pagination": "007 / 008"
+    },
+    "cta": {
+      "roman": "VIII.",
+      "meta": [
+        "Contact / Conversation",
+        "•",
+        "Three commands to ship"
+      ],
+      "pagination": "008 / 008"
+    }
+  },
+  "hero": {
+    "label": "Independent design studio · fictional sample",
+    "ix": "· Nº 01",
+    "headline": [
+      {
+        "text": "Designing "
+      },
+      {
+        "text": "intelligence",
+        "em": true
+      },
+      {
+        "text": " with skills, "
+      },
+      {
+        "text": "taste,",
+        "em": true
+      },
+      {
+        "text": " and "
+      },
+      {
+        "text": "code",
+        "em": true
+      },
+      {
+        "text": ".",
+        "dot": true
+      }
+    ],
+    "lead": "We shape research into thoughtful identities, digital experiences, and editorial systems. This fictional studio demonstrates the template; all sample projects, people, and numbers are illustrative.",
+    "primary": {
+      "label": "Explore our work",
+      "href": "#work"
+    },
+    "secondary": {
+      "label": "Our process",
+      "href": "#method"
+    },
+    "stats": [
+      {
+        "value": "08",
+        "label": "studies",
+        "sub": "illustrative",
+        "variant": "solid"
+      },
+      {
+        "value": "04",
+        "label": "disciplines",
+        "sub": "connected",
+        "variant": "dashed"
+      },
+      {
+        "value": "01",
+        "label": "studio",
+        "sub": "fictional",
+        "variant": "coral"
+      }
+    ],
+    "meta": "↳ &nbsp; A worked example, ready for your own brief",
+    "index": [
+      {
+        "num": "01",
+        "label": "Detect"
+      },
+      {
+        "num": "02",
+        "label": "Discover",
+        "active": true
+      },
+      {
+        "num": "03",
+        "label": "Direct"
+      },
+      {
+        "num": "04",
+        "label": "Deliver"
+      }
+    ],
+    "annotations": {
+      "tl": "FIG. 01 / OD-26",
+      "tr": "Plate Nº 08",
+      "bl": "SHA · a1b2c3d",
+      "br": "Composed in&nbsp;<span style='color:var(--coral);'>Atelier Zero</span>"
+    }
+  },
+  "about": {
+    "label": "About the studio",
+    "ix": "· Nº 02",
+    "headline": [
+      {
+        "text": "We treat "
+      },
+      {
+        "text": "your agent",
+        "em": true
+      },
+      {
+        "text": " as a creative "
+      },
+      {
+        "text": "collaborator,",
+        "em": true
+      },
+      {
+        "text": " not a black box"
+      },
+      {
+        "text": ".",
+        "dot": true
+      }
+    ],
+    "lead": "Our fictional practice connects research, visual identity, editorial design, and digital prototyping. Replace this sample copy with your own studio story before publishing.",
+    "cta_label": "Read our approach",
+    "cta_href": "#work",
+    "footer_text": "Research · Design · Engineering · Repeat",
+    "stamp_top": "Studio practice",
+    "stamp_bottom": "Est. MMXXVI",
+    "side_note": "From model behavior<br/>to visual taste, we<br/>prototype the full<br/>stack of creative<br/>systems.",
+    "caption": {
+      "bold": "Studies in form · perception · machine imagination.",
+      "rest": "(Atelier Zero, MMXXVI)"
+    }
+  },
+  "capabilities": {
+    "label": "Capabilities",
+    "ix": "· Nº 03",
+    "headline": [
+      {
+        "text": "Skills, systems, and surfaces "
+      },
+      {
+        "text": "for creative",
+        "em": true
+      },
+      {
+        "text": " intelligence"
+      },
+      {
+        "text": ".",
+        "dot": true
+      }
+    ],
+    "lead": "We blend human taste with whichever agent you already trust to ship interfaces, decks, and editorial pages that feel intentional, expressive, and alive.",
+    "ribbon": "<b>ATELIER ZERO</b> &nbsp;·&nbsp; CAPABILITIES MATRIX &nbsp;·&nbsp; OD/26",
+    "cards": [
+      {
+        "num": "01",
+        "tag": "Skills",
+        "icon_svg": "<circle cx='9' cy='9' r='5'/><path d='M14 14l5 5'/>",
+        "title": "Research\nand strategy",
+        "body": "Find the questions that shape a useful brief.",
+        "href": "#work"
+      },
+      {
+        "num": "02",
+        "tag": "Systems",
+        "icon_svg": "<rect x='3.5' y='3.5' width='8' height='8'/><rect x='12.5' y='3.5' width='8' height='8'/><rect x='3.5' y='12.5' width='8' height='8'/><rect x='12.5' y='12.5' width='8' height='8'/>",
+        "title": "Identity\nand systems",
+        "body": "Build a coherent language for type, color, and composition.",
+        "href": "#work"
+      },
+      {
+        "num": "03",
+        "tag": "Adapters",
+        "icon_svg": "<circle cx='8' cy='12' r='4.5'/><circle cx='16' cy='12' r='4.5'/>",
+        "title": "Editorial\nand stories",
+        "body": "Make complex ideas readable across formats.",
+        "href": "#work"
+      },
+      {
+        "num": "04",
+        "tag": "BYOK",
+        "icon_svg": "<path d='M5 8h14v8H5z'/><path d='M9 12h6M12 9v6'/>",
+        "title": "Digital\nand prototypes",
+        "body": "Test the transitions and details that make an experience usable.",
+        "href": "#work"
+      }
+    ]
+  },
+  "labs": {
+    "label": "Labs",
+    "ix": "· Nº 04",
+    "headline": [
+      {
+        "text": "A living archive of "
+      },
+      {
+        "text": "experiments",
+        "em": true
+      },
+      {
+        "text": " in skills, decks, and machine-made form"
+      },
+      {
+        "text": ".",
+        "dot": true
+      }
+    ],
+    "pills": [
+      {
+        "label": "All",
+        "count": "31",
+        "active": true
+      },
+      {
+        "label": "Prototype",
+        "count": "27"
+      },
+      {
+        "label": "Deck",
+        "count": "04"
+      },
+      {
+        "label": "Mobile",
+        "count": "03"
+      },
+      {
+        "label": "Office",
+        "count": "08"
+      }
+    ],
+    "meta": {
+      "ring": "05",
+      "bold": "Ongoing experiments",
+      "sub": "documenting ideas in flux<br/>building intelligence<br/>through making"
+    },
+    "cards": [
+      {
+        "badge": "Deck",
+        "num": "Nº 01",
+        "year": "2026",
+        "title": "Magazine Decks",
+        "body": "Editorial-grade slide decks with <code class='code-inline sm'>guizang-ppt</code>. Magazine layout, WebGL hero.",
+        "href": "#work"
+      },
+      {
+        "badge": "Media",
+        "num": "Nº 02",
+        "year": "2026",
+        "title": "Synthetic Matter",
+        "body": "Gpt-image-2 + Seedance + HyperFrames. Image, video, audio — same chat surface as code.",
+        "href": "#work"
+      },
+      {
+        "badge": "Loop",
+        "num": "Nº 03",
+        "year": "2026",
+        "title": "Prompt Choreography",
+        "body": "When unresolved choices would materially change the result, a focused question form keeps the next iteration on track.",
+        "href": "#work"
+      },
+      {
+        "badge": "Critique",
+        "num": "Nº 04",
+        "year": "2026",
+        "title": "Visual Reasoning",
+        "body": "5-dim self-critique gates every artifact: philosophy · hierarchy · execution · specificity · restraint.",
+        "href": "#work"
+      },
+      {
+        "badge": "Runtime",
+        "num": "Nº 05",
+        "year": "2026",
+        "title": "Soft Systems",
+        "body": "Sandboxed iframe preview. Streaming todos. Real-cwd filesystem. Adaptive loops between human and machine.",
+        "href": "#work"
+      }
+    ],
+    "progress": {
+      "total": 8,
+      "filled": 5
+    },
+    "foot": "05 / 31 SKILLS &nbsp;·&nbsp; <a class='library-link' href='#work' target='_blank' rel='noreferrer noopener' style='color:var(--coral);'>VIEW FULL LIBRARY →</a>"
+  },
+  "method": {
+    "label": "Method",
+    "ix": "· Nº 05",
+    "headline": [
+      {
+        "text": "From "
+      },
+      {
+        "text": "signals",
+        "em": true
+      },
+      {
+        "text": " to systems"
+      },
+      {
+        "text": ".",
+        "dot": true
+      }
+    ],
+    "right": "Every stage is iterative, visual, and research-driven — composable files, not opaque prompts.",
+    "steps": [
+      {
+        "num": "01",
+        "title": "Listen",
+        "body": "Read the brief and understand its audience."
+      },
+      {
+        "num": "02",
+        "title": "Discover",
+        "body": "Identify the constraints and meaningful opportunities."
+      },
+      {
+        "num": "03",
+        "title": "Explore",
+        "body": "Compare directions through concrete prototypes."
+      },
+      {
+        "num": "04",
+        "title": "Deliver",
+        "body": "Package the agreed design and its source files."
+      }
+    ],
+    "foot_left": "Skills inform everything. Files make it real.",
+    "foot_right_bold": "Atelier Zero · fictional studio",
+    "foot_right_rest": "Apache-2.0"
+  },
+  "work": {
+    "label": "Selected work",
+    "headline": [
+      {
+        "text": "Skills that turn briefs into "
+      },
+      {
+        "text": "memorable",
+        "em": true
+      },
+      {
+        "text": " shippable "
+      },
+      {
+        "text": "artifacts",
+        "em": true
+      },
+      {
+        "text": ".",
+        "dot": true
+      }
+    ],
+    "link_label": "View all 31 skills",
+    "link_href": "#work",
+    "cards": [
+      {
+        "small_label": "Featured skill",
+        "index": "01 / 31",
+        "title": "guizang-ppt",
+        "body": "Magazine-style web PPT for product launches and pitch decks. Bundled verbatim, original LICENSE preserved.",
+        "year": "2026 · DECK",
+        "tag": "DEFAULT"
+      },
+      {
+        "small_label": "Companion system",
+        "index": "04 / 72",
+        "title": "kami",
+        "body": "An editorial paper system. Warm parchment canvas, ink-blue accent, serif-led hierarchy — multilingual by design (EN · zh-CN · ja).",
+        "year": "2026 · PAPER",
+        "tag": "SYSTEM"
+      }
+    ]
+  },
+  "testimonial": {
+    "label": "Sample client perspective",
+    "ix": "· Nº 06",
+    "quote": [
+      {
+        "text": "Atelier Zero helped us turn vague "
+      },
+      {
+        "text": "AI ideas",
+        "em": true
+      },
+      {
+        "text": " into a visual system that felt "
+      },
+      {
+        "text": "sharp, believable,",
+        "em": true
+      },
+      {
+        "text": " and genuinely new."
+      }
+    ],
+    "author": {
+      "initial": "m",
+      "name": "Mina Kovac",
+      "title": "Fictional client · illustrative quote"
+    },
+    "partners_text": "Open-source references used by the original template; names do not imply endorsement.",
+    "partners": [
+      {
+        "glyph_svg": "<path d='M5 24L20 6L35 24M12 18h16'/>",
+        "name": "huashu-design",
+        "role": "Philosophy",
+        "href": "https://github.com/alchaincyf/huashu-design"
+      },
+      {
+        "glyph_svg": "<path d='M8 24L20 6L24 22L36 4'/>",
+        "name": "guizang-ppt",
+        "role": "Decks",
+        "href": "https://github.com/op7418/guizang-ppt-skill"
+      },
+      {
+        "glyph_svg": "<rect x='6' y='6' width='4' height='18'/><rect x='14' y='6' width='4' height='18'/><rect x='22' y='6' width='4' height='18'/><rect x='30' y='6' width='4' height='18'/>",
+        "name": "multica-ai",
+        "role": "Daemon",
+        "href": "https://github.com/multica-ai/multica"
+      },
+      {
+        "glyph_svg": "<circle cx='15' cy='15' r='9'/><path d='M15 6v18M6 15h18'/>",
+        "name": "open-codesign",
+        "role": "UX",
+        "href": "https://github.com/OpenCoworkAI/open-codesign"
+      },
+      {
+        "glyph_svg": "<path d='M5 8l9 7-9 7M20 24h18'/>",
+        "name": "Devin CLI",
+        "role": "Terminal",
+        "href": "https://devin.ai/terminal"
+      },
+      {
+        "glyph_svg": "<rect x='4' y='5' width='22' height='18'/><rect x='14' y='9' width='22' height='18'/>",
+        "name": "hyperframes",
+        "role": "Frames",
+        "href": "https://github.com/heygen-com/hyperframes"
+      }
+    ],
+    "read_more_label": "Read more stories",
+    "read_more_href": "#work"
+  },
+  "cta": {
+    "label": "Start a conversation",
+    "ix": "· Nº 07",
+    "headline": [
+      {
+        "text": "Let's build something "
+      },
+      {
+        "text": "open",
+        "em": true
+      },
+      {
+        "text": " and "
+      },
+      {
+        "text": "visually",
+        "em": true
+      },
+      {
+        "text": " unforgettable"
+      },
+      {
+        "text": ".",
+        "dot": true
+      }
+    ],
+    "lead": "Bring your own brief, replace the sample content, and turn this composition into a page for your practice.",
+    "primary": {
+      "label": "Explore the process",
+      "href": "#method"
+    },
+    "ribbon": "ATELIER ZERO &nbsp;·&nbsp; FIN."
+  },
+  "wire": {
+    "title": "From the field",
+    "cities": [
+      {
+        "name": "Berlin",
+        "coord": "52.52°N"
+      },
+      {
+        "name": "Tokyo",
+        "coord": "35.68°N"
+      },
+      {
+        "name": "Shanghai",
+        "coord": "31.23°N"
+      },
+      {
+        "name": "Beijing",
+        "coord": "39.90°N"
+      },
+      {
+        "name": "Taipei",
+        "coord": "25.03°N"
+      },
+      {
+        "name": "Singapore",
+        "coord": "1.35°N"
+      },
+      {
+        "name": "Bangalore",
+        "coord": "12.97°N"
+      },
+      {
+        "name": "Dubai",
+        "coord": "25.20°N"
+      },
+      {
+        "name": "Lagos",
+        "coord": "6.52°N"
+      },
+      {
+        "name": "Nairobi",
+        "coord": "1.29°S"
+      },
+      {
+        "name": "Cape Town",
+        "coord": "33.92°S"
+      },
+      {
+        "name": "Lisbon",
+        "coord": "38.72°N"
+      },
+      {
+        "name": "Madrid",
+        "coord": "40.42°N"
+      },
+      {
+        "name": "Paris",
+        "coord": "48.86°N"
+      },
+      {
+        "name": "London",
+        "coord": "51.51°N"
+      },
+      {
+        "name": "Amsterdam",
+        "coord": "52.37°N"
+      },
+      {
+        "name": "Stockholm",
+        "coord": "59.33°N"
+      },
+      {
+        "name": "Toronto",
+        "coord": "43.65°N"
+      },
+      {
+        "name": "New York",
+        "coord": "40.71°N"
+      },
+      {
+        "name": "San Francisco",
+        "coord": "37.77°N"
+      },
+      {
+        "name": "Mexico City",
+        "coord": "19.43°N"
+      },
+      {
+        "name": "São Paulo",
+        "coord": "23.55°S"
+      },
+      {
+        "name": "Sydney",
+        "coord": "33.87°S"
+      }
+    ],
+    "contributors": [
+      {
+        "handle": "tw93",
+        "role": "kami",
+        "href": "https://github.com/tw93"
+      },
+      {
+        "handle": "op7418",
+        "role": "guizang",
+        "href": "https://github.com/op7418"
+      },
+      {
+        "handle": "alchaincyf",
+        "role": "huashu",
+        "href": "https://github.com/alchaincyf"
+      },
+      {
+        "handle": "multica-ai",
+        "role": "daemon",
+        "href": "https://github.com/multica-ai"
+      },
+      {
+        "handle": "OpenCoworkAI",
+        "role": "codesign",
+        "href": "https://github.com/OpenCoworkAI"
+      }
+    ]
+  },
+  "footer": {
+    "brand_description": "Fictional studio sample. Original editorial template and assets adapted from OpenDesign under their existing license; third-party references remain attributed in the source.",
+    "brand_cta": {
+      "label": "Our process",
+      "href": "#method",
+      "meta": "Fictional sample"
+    },
+    "columns": [
+      {
+        "title": "Studio",
+        "links": [
+          {
+            "label": "About",
+            "href": "#about"
+          },
+          {
+            "label": "Process",
+            "href": "#method"
+          }
+        ]
+      },
+      {
+        "title": "Work",
+        "links": [
+          {
+            "label": "Projects",
+            "href": "#work"
+          },
+          {
+            "label": "Experiments",
+            "href": "#labs"
+          }
+        ]
+      }
+    ],
+    "mega": [
+      {
+        "text": "Atelier "
+      },
+      {
+        "text": "Zero",
+        "em": true
+      },
+      {
+        "text": "."
+      }
+    ]
+  },
+  "imagery": {
+    "strategy": "bring-your-own",
+    "assets_path": "./assets/",
+    "provider": "fal"
+  }
+}

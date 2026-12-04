@@ -1,0 +1,1100 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AgentIcon } from '../../components/AgentIcon';
+import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
+import type {
+  AgentConnectionStatus,
+  AgentProviderId,
+  AutomationRule,
+  FeishuGateSummary,
+  FeishuNotificationEvent,
+  LocalizedText,
+  MemoryEntry,
+  ProjectSummary,
+  PromotedDesignComponent,
+  WorkbenchLocale,
+} from '../types';
+
+export interface MemoryViewProps {
+  locale: WorkbenchLocale;
+  projects: ProjectSummary[];
+  selectedProjectId?: string;
+  memories: MemoryEntry[];
+  onAddMemory: (entry: {
+    projectId: string;
+    title: LocalizedText;
+    description: LocalizedText;
+  }) => void;
+  onDeleteMemory?: (id: string) => void;
+}
+
+export function MemoryView({
+  locale,
+  projects,
+  selectedProjectId,
+  memories,
+  onAddMemory,
+  onDeleteMemory,
+}: MemoryViewProps) {
+  const isZh = locale === 'zh';
+  const [projectFilter, setProjectFilter] = useState<string>(
+    selectedProjectId ?? 'all',
+  );
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'implicit_chat' | 'manual'>(
+    'all',
+  );
+  const [titleInput, setTitleInput] = useState('');
+  const [descInput, setDescInput] = useState('');
+  const [targetProjectId, setTargetProjectId] = useState<string>(
+    selectedProjectId ?? projects[0]?.id ?? '',
+  );
+
+  const projectById = useMemo(() => {
+    const map = new Map<string, ProjectSummary>();
+    for (const p of projects) {
+      map.set(p.id, p);
+    }
+    return map;
+  }, [projects]);
+
+  const filteredMemories = useMemo(() => {
+    return memories.filter((item) => {
+      if (projectFilter !== 'all' && item.projectId !== projectFilter) return false;
+      if (sourceFilter !== 'all' && item.source !== sourceFilter) return false;
+      return true;
+    });
+  }, [memories, projectFilter, sourceFilter]);
+
+  const handleAdd = () => {
+    const t = titleInput.trim();
+    const d = descInput.trim();
+    const pid = targetProjectId || projects[0]?.id || '';
+    if (!t || !d || !pid) return;
+    onAddMemory({
+      projectId: pid,
+      title: { zh: t, en: t },
+      description: { zh: d, en: d },
+    });
+    setTitleInput('');
+    setDescInput('');
+  };
+
+  return (
+    <div className="wb-page">
+      <header className="wb-page-header">
+        <div>
+          <h1 className="wb-page-title">
+            {isZh ? '项目记忆库' : 'Project Memory'}
+          </h1>
+          <p className="wb-home-subtitle" style={{ marginTop: 4 }}>
+            {isZh
+              ? '沉淀对话隐式偏好与显式产品规范，在需求拆解与原型生成时自动注入上下文。'
+              : 'Captures implicit chat preferences and explicit product rules for requirement & prototype generation.'}
+          </p>
+        </div>
+
+        <div className="wb-header-actions">
+          <WorkbenchDropdown
+            ariaLabel={isZh ? '筛选项目记忆' : 'Filter memory by project'}
+            size="sm"
+            value={projectFilter}
+            options={[
+              { value: 'all', label: isZh ? '全部项目' : 'All Projects' },
+              ...projects.map((proj) => ({ value: proj.id, label: proj.name[locale] })),
+            ]}
+            onChange={setProjectFilter}
+          />
+
+          <div className="wb-tabs">
+            {(['all', 'implicit_chat', 'manual'] as const).map((src) => (
+              <button
+                key={src}
+                type="button"
+                className={`wb-tab ${sourceFilter === src ? 'is-active' : ''}`}
+                onClick={() => setSourceFilter(src)}
+              >
+                {src === 'all'
+                  ? isZh
+                    ? '全部'
+                    : 'All'
+                  : src === 'implicit_chat'
+                    ? isZh
+                      ? '对话隐式沉淀'
+                      : 'Implicit Chat'
+                    : isZh
+                      ? '手动规范'
+                      : 'Manual'}
+              </button>
+            ))}
+          </div>
+        </div>
+      </header>
+
+      <div className="wb-panel-card">
+        <div className="wb-section-head">
+          <span className="wb-section-title">
+            {isZh ? '新增长期记忆条目' : 'Add Memory Rule'}
+          </span>
+          <WorkbenchDropdown
+            ariaLabel={isZh ? '选择记忆归属项目' : 'Target project for memory'}
+            size="sm"
+            align="right"
+            value={targetProjectId}
+            options={projects.map((proj) => ({ value: proj.id, label: proj.name[locale] }))}
+            onChange={setTargetProjectId}
+          />
+        </div>
+
+        <div className="wb-agent-fields">
+          <input
+            className="wb-input"
+            value={titleInput}
+            onChange={(event) => setTitleInput(event.target.value)}
+            placeholder={isZh ? '记忆标题（如：告警抽屉默认宽度 520px）' : 'Memory title'}
+          />
+          <input
+            className="wb-input"
+            value={descInput}
+            onChange={(event) => setDescInput(event.target.value)}
+            placeholder={
+              isZh
+                ? '详细约束或领域约定描述…'
+                : 'Constraint or domain convention detail…'
+            }
+          />
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            className="wb-btn-primary wb-btn-sm"
+            disabled={!titleInput.trim() || !descInput.trim() || !targetProjectId}
+            onClick={handleAdd}
+          >
+            {isZh ? '写入记忆库' : 'Save Memory'}
+          </button>
+        </div>
+      </div>
+
+      <div className="wb-list-card">
+        {filteredMemories.length === 0 ? (
+          <div style={{ padding: 24, textAlign: 'center', fontSize: 13 }} className="wb-muted">
+            {isZh ? '暂无匹配的记忆条目' : 'No matching memory entries'}
+          </div>
+        ) : (
+          filteredMemories.map((item) => {
+            const proj = projectById.get(item.projectId);
+            return (
+              <div key={item.id} className="wb-row-item" style={{ cursor: 'default' }}>
+                <div className="wb-row-main">
+                  <div className="wb-row-title">
+                    <span>{item.title[locale]}</span>
+                    <span
+                      className={`wb-badge ${
+                        item.source === 'implicit_chat' ? 'is-brand' : ''
+                      }`}
+                    >
+                      {item.source === 'implicit_chat'
+                        ? isZh
+                          ? '对话隐式沉淀'
+                          : 'Implicit Chat'
+                        : isZh
+                          ? '手动添加'
+                          : 'Manual'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                    {item.description[locale]}
+                  </div>
+                  <div className="wb-row-meta">
+                    <span>{proj ? proj.name[locale] : item.projectId}</span>
+                    <span>·</span>
+                    <span>{item.updatedAt}</span>
+                  </div>
+                </div>
+
+                {onDeleteMemory ? (
+                  <button
+                    type="button"
+                    className="wb-btn-ghost wb-btn-sm"
+                    onClick={() => onDeleteMemory(item.id)}
+                  >
+                    {isZh ? '移除' : 'Remove'}
+                  </button>
+                ) : null}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}
+
+export interface AutomationViewProps {
+  locale: WorkbenchLocale;
+  projects: ProjectSummary[];
+  selectedProjectId?: string;
+  rules: AutomationRule[];
+  onCreateRuleFromPrompt: (projectId: string, prompt: string) => void;
+  onToggleRule: (id: string) => void;
+  onRunRule?: (id: string) => void;
+  onDeleteRule?: (id: string) => void;
+}
+
+export function AutomationView({
+  locale,
+  projects,
+  selectedProjectId,
+  rules,
+  onCreateRuleFromPrompt,
+  onToggleRule,
+  onRunRule,
+  onDeleteRule,
+}: AutomationViewProps) {
+  const isZh = locale === 'zh';
+  const [promptInput, setPromptInput] = useState('');
+  const [targetProjectId, setTargetProjectId] = useState<string>(
+    selectedProjectId ?? projects[0]?.id ?? '',
+  );
+
+  const projectById = useMemo(() => {
+    const map = new Map<string, ProjectSummary>();
+    for (const p of projects) {
+      map.set(p.id, p);
+    }
+    return map;
+  }, [projects]);
+
+  const handleCreate = () => {
+    const trimmed = promptInput.trim();
+    const pid = targetProjectId || projects[0]?.id || '';
+    if (!trimmed || !pid) return;
+    onCreateRuleFromPrompt(pid, trimmed);
+    setPromptInput('');
+  };
+
+  return (
+    <div className="wb-page">
+      <header className="wb-page-header">
+        <div>
+          <h1 className="wb-page-title">
+            {isZh ? '需求与原型自动化' : 'Workflow Automation'}
+          </h1>
+          <p className="wb-home-subtitle" style={{ marginTop: 4 }}>
+            {isZh
+              ? '用自然语言配置飞书文档同步、原型漂移检测与版本确认后的自动通知规则。'
+              : 'Describe triggers in natural language to automate Feishu sync, prototype checks, and alerts.'}
+          </p>
+        </div>
+      </header>
+
+      <div className="wb-composer">
+        <div className="wb-composer-top">
+          <span className="wb-section-title">
+            {isZh ? '自然语言创建自动化规则' : 'Create Rule from Prompt'}
+          </span>
+          <WorkbenchDropdown
+            ariaLabel={isZh ? '自动化所属项目' : 'Automation target project'}
+            size="sm"
+            align="right"
+            value={targetProjectId}
+            options={projects.map((proj) => ({ value: proj.id, label: proj.name[locale] }))}
+            onChange={setTargetProjectId}
+          />
+        </div>
+
+        <textarea
+          className="wb-composer-textarea"
+          style={{ minHeight: 56 }}
+          value={promptInput}
+          onChange={(event) => setPromptInput(event.target.value)}
+          placeholder={
+            isZh
+              ? '例如：当需求确认锁定新版本时，自动检测关联原型是否漂移并向飞书群发送摘要…'
+              : 'e.g., When a requirement version is confirmed, check linked prototypes for drift and notify Feishu…'
+          }
+        />
+
+        <div className="wb-composer-actions">
+          <span className="wb-soft" style={{ fontSize: 12 }}>
+            {isZh
+              ? '支持触发器：版本确认 / 飞书评论 / 原型漂移 / 定时巡检'
+              : 'Triggers: Version Confirm / Feishu Comment / Drift / Schedule'}
+          </span>
+          <button
+            type="button"
+            className="wb-btn-primary wb-btn-sm"
+            disabled={!promptInput.trim() || !targetProjectId}
+            onClick={handleCreate}
+          >
+            {isZh ? '创建规则' : 'Create Rule'}
+          </button>
+        </div>
+      </div>
+
+      <div className="wb-list-card">
+        {rules.length === 0 ? (
+          <div style={{ padding: 24, textAlign: 'center', fontSize: 13 }} className="wb-muted">
+            {isZh ? '暂无自动化规则' : 'No automation rules yet'}
+          </div>
+        ) : (
+          rules.map((rule) => {
+            const proj = projectById.get(rule.projectId);
+            return (
+              <div key={rule.id} className="wb-row-item" style={{ cursor: 'default' }}>
+                <div className="wb-row-main">
+                  <div className="wb-row-title">
+                    <span>{rule.name[locale]}</span>
+                    <span className={`wb-badge ${rule.active ? 'is-success' : ''}`}>
+                      {rule.triggerLabel[locale]}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                    {rule.description[locale]}
+                  </div>
+                  <div className="wb-row-meta">
+                    <span>{proj ? proj.name[locale] : rule.projectId}</span>
+                    <span>·</span>
+                    <span>
+                      {rule.lastRunAt
+                        ? `${isZh ? '上次运行：' : 'Last run: '}${rule.lastRunAt}`
+                        : isZh
+                          ? '尚未运行'
+                          : 'Never run'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="wb-row-metrics">
+                  {onRunRule ? (
+                    <button
+                      type="button"
+                      className="wb-btn wb-btn-sm"
+                      onClick={() => onRunRule(rule.id)}
+                    >
+                      {isZh ? '立即运行' : 'Run Now'}
+                    </button>
+                  ) : null}
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={rule.active}
+                    aria-label={rule.name[locale]}
+                    className={`wb-switch ${rule.active ? 'is-on' : ''}`}
+                    onClick={() => onToggleRule(rule.id)}
+                  >
+                    <span className="wb-switch-thumb" />
+                  </button>
+
+                  {onDeleteRule ? (
+                    <button
+                      type="button"
+                      className="wb-btn-ghost wb-btn-sm"
+                      onClick={() => onDeleteRule(rule.id)}
+                    >
+                      {isZh ? '删除' : 'Delete'}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}
+
+export interface WorkbenchAgentConfig {
+  id: AgentProviderId;
+  name: string;
+  status: AgentConnectionStatus;
+  accountLabel?: string;
+  apiKeyMasked?: string;
+  loginFileName?: string;
+}
+
+export interface FeishuBotToggleConfig {
+  notifyOnReviewReady: boolean;
+  notifyOnPrototypeOutdated: boolean;
+  notifyOnCommentMention: boolean;
+  enableBotChatCommand: boolean;
+}
+
+export interface SettingsViewProps {
+  locale: WorkbenchLocale;
+  initialSection?: 'agents' | 'feishu' | 'design-system';
+  agents: WorkbenchAgentConfig[];
+  feishuGate: FeishuGateSummary;
+  botSettings: FeishuBotToggleConfig;
+  notifications?: readonly FeishuNotificationEvent[];
+  promotedComponents?: readonly PromotedDesignComponent[];
+  importedDesignSystems?: string[];
+  onConnectAgent?: (
+    id: AgentProviderId,
+    payload: { apiKey?: string; loginFileName?: string },
+  ) => void;
+  onReauthAgent?: (id: AgentProviderId) => void;
+  onDisconnectAgent?: (id: AgentProviderId) => void;
+  onFeishuQrBind?: () => void;
+  onFeishuGrantScopes?: () => void;
+  onFeishuDisconnect?: () => void;
+  onUpdateBotSettings?: (next: FeishuBotToggleConfig) => void;
+  onTriggerTestNotification?: () => void;
+  onImportDesignSystem?: (fileName: string) => void;
+  onResetLocalDraft?: () => void;
+}
+
+const ALLOWED_AGENT_IDS: readonly AgentProviderId[] = ['codex', 'claude', 'cursor'];
+
+const AGENT_DISPLAY_META: Record<
+  AgentProviderId,
+  { label: string; iconId: string; hintZh: string; hintEn: string }
+> = {
+  codex: {
+    label: 'Codex',
+    iconId: 'codex',
+    hintZh: '支持 API Key 或本地 Codex 登录态文件接入',
+    hintEn: 'Connect via API key or local Codex auth file',
+  },
+  claude: {
+    label: 'Claude',
+    iconId: 'claude',
+    hintZh: '支持 Anthropic API Key 或 Claude 登录凭证接入',
+    hintEn: 'Connect via Anthropic API key or Claude login file',
+  },
+  cursor: {
+    label: 'Cursor',
+    iconId: 'cursor-agent',
+    hintZh: '支持 Cursor Agent 登录凭证或令牌接入',
+    hintEn: 'Connect via Cursor Agent login credentials or token',
+  },
+};
+
+function agentStatusBadge(
+  status: AgentConnectionStatus,
+  isZh: boolean,
+): { label: string; className: string } {
+  switch (status) {
+    case 'connected':
+      return {
+        label: isZh ? '已连接' : 'Connected',
+        className: 'is-success',
+      };
+    case 'expired':
+      return {
+        label: isZh ? '凭证已过期' : 'Expired',
+        className: 'is-danger',
+      };
+    case 'unconnected':
+    default:
+      return {
+        label: isZh ? '未连接' : 'Unconnected',
+        className: '',
+      };
+  }
+}
+
+export function SettingsView({
+  locale,
+  initialSection = 'agents',
+  agents,
+  feishuGate,
+  botSettings,
+  notifications = [],
+  promotedComponents = [],
+  importedDesignSystems = [],
+  onConnectAgent,
+  onReauthAgent,
+  onDisconnectAgent,
+  onFeishuQrBind,
+  onFeishuGrantScopes,
+  onFeishuDisconnect,
+  onUpdateBotSettings,
+  onTriggerTestNotification,
+  onImportDesignSystem,
+  onResetLocalDraft,
+}: SettingsViewProps) {
+  const isZh = locale === 'zh';
+  const [section, setSection] = useState<'agents' | 'feishu' | 'design-system'>(
+    initialSection,
+  );
+  const [apiKeys, setApiKeys] = useState<Partial<Record<AgentProviderId, string>>>({});
+  const [loginFiles, setLoginFiles] = useState<Partial<Record<AgentProviderId, string>>>({});
+  const dsFileInputRef = useRef<HTMLInputElement | null>(null);
+  const agentFileInputRefs = useRef<Partial<Record<AgentProviderId, HTMLInputElement | null>>>({});
+
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection]);
+
+  const strictAgents = useMemo(() => {
+    const byId = new Map<AgentProviderId, WorkbenchAgentConfig>();
+    for (const item of agents) {
+      if (ALLOWED_AGENT_IDS.includes(item.id)) {
+        byId.set(item.id, item);
+      }
+    }
+    return ALLOWED_AGENT_IDS.map((id) => {
+      const existing = byId.get(id);
+      if (existing) return existing;
+      return {
+        id,
+        name: AGENT_DISPLAY_META[id].label,
+        status: 'unconnected' as const,
+      };
+    });
+  }, [agents]);
+
+  const toggleBotField = (key: keyof FeishuBotToggleConfig) => {
+    onUpdateBotSettings?.({
+      ...botSettings,
+      [key]: !botSettings[key],
+    });
+  };
+
+  return (
+    <div className="wb-page">
+      <header className="wb-page-header">
+        <div>
+          <h1 className="wb-page-title">
+            {isZh ? '工作台设置' : 'Workbench Settings'}
+          </h1>
+          <p className="wb-home-subtitle" style={{ marginTop: 4 }}>
+            {isZh
+              ? '管理 AI 代理连接、飞书账号与文档权限，以及团队默认设计体系。'
+              : 'Configure AI agents, Feishu binding & bot notifications, and team design system.'}
+          </p>
+        </div>
+
+        <div className="wb-tabs" role="tablist" aria-label={isZh ? '设置分类' : 'Settings sections'}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={section === 'agents'}
+            className={`wb-tab ${section === 'agents' ? 'is-active' : ''}`}
+            onClick={() => setSection('agents')}
+          >
+            {isZh ? 'AI 代理' : 'AI Agents'}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={section === 'feishu'}
+            className={`wb-tab ${section === 'feishu' ? 'is-active' : ''}`}
+            onClick={() => setSection('feishu')}
+          >
+            {isZh ? '飞书授权与机器人' : 'Feishu & Bot'}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={section === 'design-system'}
+            className={`wb-tab ${section === 'design-system' ? 'is-active' : ''}`}
+            onClick={() => setSection('design-system')}
+          >
+            {isZh ? '设计体系' : 'Design System'}
+          </button>
+        </div>
+      </header>
+
+      {section === 'agents' ? (
+        <section className="wb-settings-grid">
+          {strictAgents.map((agent) => {
+            const meta = AGENT_DISPLAY_META[agent.id];
+            const badge = agentStatusBadge(agent.status, isZh);
+            const apiKeyDraft = apiKeys[agent.id] ?? '';
+            const loginFileDraft = loginFiles[agent.id] ?? agent.loginFileName ?? '';
+
+            return (
+              <div key={agent.id} className="wb-agent-card">
+                <div className="wb-agent-head">
+                  <div className="wb-agent-identity">
+                    <AgentIcon id={meta.iconId} size={28} />
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-strong)' }}>
+                          {meta.label}
+                        </span>
+                        <span className={`wb-badge ${badge.className}`}>
+                          {badge.label}
+                        </span>
+                      </div>
+                      <div className="wb-muted" style={{ fontSize: 12 }}>
+                        {isZh ? meta.hintZh : meta.hintEn}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {agent.status === 'expired' ? (
+                      <button
+                        type="button"
+                        className="wb-btn-primary wb-btn-sm"
+                        onClick={() => onReauthAgent?.(agent.id)}
+                      >
+                        {isZh ? '重新授权' : 'Re-auth'}
+                      </button>
+                    ) : null}
+
+                    {agent.status === 'connected' ? (
+                      <>
+                        <button
+                          type="button"
+                          className="wb-btn wb-btn-sm"
+                          onClick={() => onReauthAgent?.(agent.id)}
+                        >
+                          {isZh ? '刷新连接' : 'Refresh'}
+                        </button>
+                        <button
+                          type="button"
+                          className="wb-btn-ghost wb-btn-sm"
+                          onClick={() => onDisconnectAgent?.(agent.id)}
+                        >
+                          {isZh ? '断开' : 'Disconnect'}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="wb-btn-primary wb-btn-sm"
+                        onClick={() =>
+                          onConnectAgent?.(agent.id, {
+                            apiKey: apiKeyDraft.trim() || undefined,
+                            loginFileName: loginFileDraft || undefined,
+                          })
+                        }
+                      >
+                        {isZh ? '连接代理' : 'Connect'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="wb-agent-fields">
+                  <label className="wb-field">
+                    <span className="wb-field-label">API Key</span>
+                    <input
+                      type="password"
+                      className="wb-input wb-mono"
+                      value={apiKeyDraft}
+                      placeholder={agent.apiKeyMasked ?? 'sk-••••••••••••••••'}
+                      onChange={(event) =>
+                        setApiKeys((prev) => ({
+                          ...prev,
+                          [agent.id]: event.target.value,
+                        }))
+                      }
+                    />
+                  </label>
+
+                  <div className="wb-field">
+                    <span className="wb-field-label">
+                      {isZh ? '登录凭证文件' : 'Login Credential File'}
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <input
+                        className="wb-input wb-mono"
+                        value={loginFileDraft}
+                        placeholder={isZh ? '未选择 auth.json' : 'No auth.json selected'}
+                        onChange={(event) =>
+                          setLoginFiles((prev) => ({
+                            ...prev,
+                            [agent.id]: event.target.value,
+                          }))
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="wb-btn"
+                        style={{ flexShrink: 0 }}
+                        onClick={() => agentFileInputRefs.current[agent.id]?.click()}
+                      >
+                        {isZh ? '选择文件' : 'Browse'}
+                      </button>
+                      <input
+                        ref={(node) => {
+                          agentFileInputRefs.current[agent.id] = node;
+                        }}
+                        type="file"
+                        hidden
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          if (file) {
+                            setLoginFiles((prev) => ({
+                              ...prev,
+                              [agent.id]: file.name,
+                            }));
+                          }
+                          event.target.value = '';
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      ) : null}
+
+      {section === 'feishu' ? (
+        <section className="wb-settings-grid">
+          <div className="wb-feishu-steps">
+            <div className="wb-card">
+              <div className="wb-section-head">
+                <span className="wb-section-title">
+                  {isZh ? '步骤 1：飞书扫码绑定账号' : 'Step 1: Feishu QR Account Bind'}
+                </span>
+                <span
+                  className={`wb-badge ${feishuGate.step >= 1 ? 'is-success' : 'is-warning'}`}
+                >
+                  {feishuGate.step >= 1
+                    ? isZh
+                      ? '已绑定'
+                      : 'Bound'
+                    : isZh
+                      ? '待扫码'
+                      : 'Pending QR'}
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                <div className="wb-qr-box">
+                  {feishuGate.step >= 1 ? 'QR OK' : 'FEISHU QR'}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                    {feishuGate.accountName
+                      ? isZh
+                        ? `当前绑定账号：${feishuGate.accountName}`
+                        : `Bound account: ${feishuGate.accountName}`
+                      : isZh
+                        ? '使用飞书移动端扫码登录，以个人身份读取和回写团队需求文档。'
+                        : 'Scan with Feishu mobile to bind your identity for doc sync.'}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {feishuGate.step === 0 ? (
+                      <button
+                        type="button"
+                        className="wb-btn-primary wb-btn-sm"
+                        onClick={() => onFeishuQrBind?.()}
+                      >
+                        {isZh ? '完成扫码绑定' : 'Complete QR Bind'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="wb-btn wb-btn-sm"
+                        onClick={() => onFeishuDisconnect?.()}
+                      >
+                        {isZh ? '解除绑定' : 'Unbind'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="wb-card">
+              <div className="wb-section-head">
+                <span className="wb-section-title">
+                  {isZh ? '步骤 2：飞书文档读写授权' : 'Step 2: Document Scope Authorization'}
+                </span>
+                <span
+                  className={`wb-badge ${
+                    feishuGate.allowedWrite && feishuGate.allowedConfirm
+                      ? 'is-success'
+                      : 'is-danger'
+                  }`}
+                >
+                  {feishuGate.allowedWrite && feishuGate.allowedConfirm
+                    ? isZh
+                      ? '权限完整'
+                      : 'Authorized'
+                    : isZh
+                      ? '缺少权限'
+                      : 'Scope Needed'}
+                </span>
+              </div>
+
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                {feishuGate.reauthReason
+                  ? feishuGate.reauthReason
+                  : feishuGate.missingScopes.length > 0
+                    ? `${isZh ? '待授予权限：' : 'Missing scopes: '}${feishuGate.missingScopes.join(', ')}`
+                    : isZh
+                      ? '已具备写入飞书文档、锁定版本快照与读取评论权限。'
+                      : 'Granted write, version confirm, and comment read scopes.'}
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="wb-btn-primary wb-btn-sm"
+                  disabled={feishuGate.step === 0}
+                  onClick={() => onFeishuGrantScopes?.()}
+                >
+                  {feishuGate.allowedWrite
+                    ? isZh
+                      ? '重新校验文档权限'
+                      : 'Re-verify Doc Scopes'
+                    : isZh
+                      ? '授予文档读写权限'
+                      : 'Grant Doc Scopes'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="wb-card">
+            <div className="wb-section-head">
+              <span className="wb-section-title">
+                {isZh ? '飞书应用内机器人通知与指令' : 'In-Product Feishu Bot Notifications & Chat'}
+              </span>
+              <span className="wb-badge">
+                {isZh ? '应用内消息通道' : 'Feishu Bot'}
+              </span>
+            </div>
+
+            <div className="wb-toggle-row">
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-strong)' }}>
+                  {isZh ? '需求进入评审时推送飞书卡片' : 'Notify Feishu on Review Ready'}
+                </div>
+                <div style={{ fontSize: 12 }} className="wb-muted">
+                  {isZh
+                    ? '向对应项目飞书群发送结构化评审摘要与对比链接'
+                    : 'Post review summary and compare link to project Feishu chat'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={botSettings.notifyOnReviewReady}
+                className={`wb-switch ${botSettings.notifyOnReviewReady ? 'is-on' : ''}`}
+                onClick={() => toggleBotField('notifyOnReviewReady')}
+              >
+                <span className="wb-switch-thumb" />
+              </button>
+            </div>
+
+            <div className="wb-toggle-row">
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-strong)' }}>
+                  {isZh ? '原型相对 PRD 过期提醒' : 'Notify on Prototype Outdated'}
+                </div>
+                <div style={{ fontSize: 12 }} className="wb-muted">
+                  {isZh
+                    ? '当确认新版 PRD 导致关联原型漂移时自动提醒负责人'
+                    : 'Alert owner when confirmed PRD changes make linked screens outdated'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={botSettings.notifyOnPrototypeOutdated}
+                className={`wb-switch ${botSettings.notifyOnPrototypeOutdated ? 'is-on' : ''}`}
+                onClick={() => toggleBotField('notifyOnPrototypeOutdated')}
+              >
+                <span className="wb-switch-thumb" />
+              </button>
+            </div>
+
+            <div className="wb-toggle-row">
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-strong)' }}>
+                  {isZh ? '飞书文档新评论同步提醒' : 'Notify on Feishu Doc Comments'}
+                </div>
+                <div style={{ fontSize: 12 }} className="wb-muted">
+                  {isZh
+                    ? '文档中出现 @ 提及或新批注时同步回工作台'
+                    : 'Mirror @mentions and new Feishu doc comments into the workbench'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={botSettings.notifyOnCommentMention}
+                className={`wb-switch ${botSettings.notifyOnCommentMention ? 'is-on' : ''}`}
+                onClick={() => toggleBotField('notifyOnCommentMention')}
+              >
+                <span className="wb-switch-thumb" />
+              </button>
+            </div>
+
+            <div className="wb-toggle-row">
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-strong)' }}>
+                  {isZh ? '启用飞书机器人对话入库' : 'Enable Feishu Bot Chat Intake'}
+                </div>
+                <div style={{ fontSize: 12 }} className="wb-muted">
+                  {isZh
+                    ? '在飞书群聊中 @OpenDesign 机器人即可直接发起需求梳理'
+                    : 'Mention @OpenDesign in Feishu chat to start conversational intake'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={botSettings.enableBotChatCommand}
+                className={`wb-switch ${botSettings.enableBotChatCommand ? 'is-on' : ''}`}
+                onClick={() => toggleBotField('enableBotChatCommand')}
+              >
+                <span className="wb-switch-thumb" />
+              </button>
+            </div>
+
+            <div className="wb-section-head" style={{ marginTop: 8 }}>
+              <span className="wb-section-title" style={{ fontSize: 12 }}>
+                {isZh ? '最近飞书通知投递记录' : 'Recent Feishu Notification Log'}
+              </span>
+              {onTriggerTestNotification ? (
+                <button
+                  type="button"
+                  className="wb-btn wb-btn-sm"
+                  onClick={onTriggerTestNotification}
+                >
+                  {isZh ? '发送测试通知' : 'Send Test Notification'}
+                </button>
+              ) : null}
+            </div>
+
+            {notifications.length > 0 ? (
+              <div className="wb-notify-list" data-testid="wb-feishu-notify-log">
+                {notifications.slice(0, 5).map((item) => (
+                  <div key={item.id} className="wb-notify-item">
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <strong style={{ fontSize: 12, color: 'var(--text-strong)' }}>
+                        {item.title[locale]}
+                      </strong>
+                      <span className="wb-muted" style={{ fontSize: 11 }}>
+                        {item.summary[locale]}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span className={`wb-badge ${item.status === 'sent' ? 'is-success' : ''}`}>
+                        {item.status === 'sent'
+                          ? isZh
+                            ? '已投递'
+                            : 'Sent'
+                          : isZh
+                            ? '开关已关闭'
+                            : 'Disabled'}
+                      </span>
+                      <span className="wb-soft" style={{ fontSize: 11 }}>
+                        {item.createdAt}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <span className="wb-muted" style={{ fontSize: 12 }}>
+                {isZh
+                  ? '暂无通知记录；当需求进入评审或原型漂移时自动记录投递结果。'
+                  : 'No notifications yet; events appear when review or drift alerts fire.'}
+              </span>
+            )}
+          </div>
+        </section>
+      ) : null}
+
+      {section === 'design-system' ? (
+        <section className="wb-settings-grid">
+          <div className="wb-ds-plain-row">
+            <span className="wb-ds-plain-text">
+              {isZh ? '团队默认设计体系：dce6' : 'Team Default Design System: dce6'}
+            </span>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button
+                type="button"
+                className="wb-btn"
+                onClick={() => dsFileInputRef.current?.click()}
+              >
+                {isZh ? '导入设计体系' : 'Import Design System'}
+              </button>
+              <input
+                ref={dsFileInputRef}
+                type="file"
+                accept=".json,.md,.css,.zip"
+                hidden
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) {
+                    onImportDesignSystem?.(file.name);
+                  }
+                  event.target.value = '';
+                }}
+              />
+            </div>
+          </div>
+
+          {promotedComponents.length > 0 ? (
+            <div className="wb-panel-card" data-testid="wb-dce6-promoted-list">
+              <span className="wb-section-title">
+                {isZh ? '已沉淀至 dce6 的组件库' : 'Promoted Components in dce6'}
+              </span>
+              <div className="wb-notify-list">
+                {promotedComponents.map((comp) => (
+                  <div key={comp.id} className="wb-notify-item">
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <strong style={{ fontSize: 13, color: 'var(--text-strong)' }}>
+                        {comp.name[locale]}
+                      </strong>
+                      <span className="wb-muted" style={{ fontSize: 11 }}>
+                        {isZh ? `来源页面：${comp.sourceScreenId}` : `Source: ${comp.sourceScreenId}`} · density:{comp.override.density} · radius:{comp.override.radius} · emphasis:{comp.override.emphasis}
+                      </span>
+                    </div>
+                    <span className="wb-badge is-success">dce6</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {importedDesignSystems.length > 0 ? (
+            <div className="wb-panel-card">
+              <span className="wb-section-title">
+                {isZh ? '已导入设计体系包' : 'Imported Design Systems'}
+              </span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {importedDesignSystems.map((name) => (
+                  <span key={name} className="wb-badge">
+                    {name}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {onResetLocalDraft ? (
+        <div className="wb-panel-card" style={{ marginTop: 16 }}>
+          <div className="wb-section-head">
+            <div>
+              <span className="wb-section-title" style={{ display: 'block' }}>
+                {isZh ? '本地工作台草稿缓存' : 'Local Workbench Draft Storage'}
+              </span>
+              <span className="wb-muted" style={{ fontSize: 12 }}>
+                {isZh
+                  ? '需求改动、检查点、批注与团队组件库会自动保存在当前浏览器中。'
+                  : 'Draft edits, checkpoints, pins, and dce6 library updates are automatically persisted locally.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="wb-btn wb-btn-sm"
+              onClick={onResetLocalDraft}
+            >
+              {isZh ? '重置本地草稿' : 'Reset Local Draft'}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

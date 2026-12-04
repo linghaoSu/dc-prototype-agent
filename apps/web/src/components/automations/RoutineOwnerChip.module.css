@@ -1,0 +1,52 @@
+/* F13b P6 · owner chip inside an automation row / settings card. */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pill {
+  gap: 6px;
+}
+
+.avatar,
+.initial {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.avatar {
+  object-fit: cover;
+}
+
+.initial {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: currentColor;
+  color: var(--bg);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.failure {
+  font-size: 12px;
+  color: var(--red);
+}

@@ -1,0 +1,456 @@
+import type { ReactElement } from 'react';
+import { useMemo, useState } from 'react';
+import type {
+  FeishuCommentItem,
+  FeishuGateSummary,
+  LocalizedText,
+  PrdCompletenessResult,
+  PrototypeScreen,
+  RequirementItem,
+  RequirementSection,
+  SmartReferenceItem,
+  SmartReferenceScope,
+  VersionSelector,
+  WorkbenchLocale,
+} from '../types';
+
+export type PrdCheckKey = PrdCompletenessResult['missingChecks'][number]['key'];
+
+export interface DocumentStageProps {
+  locale?: WorkbenchLocale;
+  requirement: RequirementItem;
+  version: VersionSelector;
+  completeness: PrdCompletenessResult;
+  linkedScreens: readonly PrototypeScreen[];
+  smartReferences?: readonly SmartReferenceItem[];
+  selectedReferenceIds?: readonly string[];
+  comments: readonly FeishuCommentItem[];
+  feishuGate?: FeishuGateSummary | null;
+  highlightedSectionId?: string | null;
+  activeCommentId?: string | null;
+  onAiCompletePrd?: (missingKeys: PrdCheckKey[]) => void;
+  onToggleReference?: (refId: string) => void;
+  onOpenCompare?: () => void;
+  onSelectPrototypeScreen?: (screenId: string) => void;
+  onOpenFeishuDoc?: (url: string) => void;
+  onSelectComment?: (commentId: string, sectionId?: string) => void;
+  onFocusSection?: (sectionId: string) => void;
+  className?: string;
+}
+
+function pickText(text: LocalizedText, locale: WorkbenchLocale): string {
+  return locale === 'en' ? text.en : text.zh;
+}
+
+function resolveSectionsForVersion(
+  requirement: RequirementItem,
+  version: VersionSelector,
+): { sections: readonly RequirementSection[]; snapshotFound: boolean } {
+  if (version === 'draft') {
+    return { sections: requirement.draftSections, snapshotFound: true };
+  }
+  const snapshot = requirement.versions.find((v) => v.version === version);
+  if (!snapshot) {
+    return { sections: [], snapshotFound: false };
+  }
+  return { sections: snapshot.sections, snapshotFound: true };
+}
+
+/**
+ * Read-only Feishu requirement document renderer for the `document` workspace stage.
+ * Never renders a local editable Markdown editor; edits go through AI chat or Feishu.
+ */
+export function DocumentStage({
+  locale = 'zh',
+  requirement,
+  version,
+  completeness,
+  linkedScreens,
+  smartReferences = [],
+  selectedReferenceIds = [],
+  comments,
+  feishuGate = null,
+  highlightedSectionId = null,
+  activeCommentId = null,
+  onAiCompletePrd,
+  onToggleReference,
+  onOpenCompare,
+  onSelectPrototypeScreen,
+  onOpenFeishuDoc,
+  onSelectComment,
+  onFocusSection,
+  className,
+}: DocumentStageProps): ReactElement {
+  const [refScopeFilter, setRefScopeFilter] = useState<'all' | SmartReferenceScope>('all');
+
+  const visibleSmartRefs = useMemo(() => {
+    if (refScopeFilter === 'all') return smartReferences;
+    return smartReferences.filter((item) => item.sourceScope === refScopeFilter);
+  }, [smartReferences, refScopeFilter]);
+
+  const { sections, snapshotFound } = useMemo(
+    () => resolveSectionsForVersion(requirement, version),
+    [requirement, version],
+  );
+
+  const commentsBySection = useMemo(() => {
+    const map = new Map<string, FeishuCommentItem[]>();
+    for (const comment of comments) {
+      if (!comment.sectionId) {
+        continue;
+      }
+      const list = map.get(comment.sectionId) ?? [];
+      list.push(comment);
+      map.set(comment.sectionId, list);
+    }
+    return map;
+  }, [comments]);
+
+  const unanchoredComments = useMemo(() => {
+    const sectionIds = new Set(sections.map((s) => s.id));
+    return comments.filter((c) => !c.sectionId || !sectionIds.has(c.sectionId));
+  }, [comments, sections]);
+
+  const missingKeys = useMemo(
+    () => completeness.missingChecks.map((check) => check.key),
+    [completeness.missingChecks],
+  );
+
+  const missingLabels = completeness.missingChecks
+    .map((check) => pickText(check.label, locale))
+    .join(locale === 'en' ? ', ' : '、');
+
+  const isBound = Boolean(requirement.feishuDocToken);
+  const docTitle = requirement.feishuTitle || pickText(requirement.title, locale);
+
+  return (
+    <article
+      className={['wb-document-stage', className].filter(Boolean).join(' ')}
+      aria-label={locale === 'en' ? 'Feishu requirement document' : '飞书需求文档'}
+    >
+      <header className="wb-doc-header">
+        <div className="wb-doc-title-row">
+          <div className="wb-doc-title-group">
+            <h2 className="wb-doc-title">{docTitle}</h2>
+            <span className="wb-doc-version-pill">
+              {version === 'draft'
+                ? locale === 'en'
+                  ? 'Current Draft (Read-only mirror)'
+                  : '当前草稿（只读镜像）'
+                : locale === 'en'
+                  ? `Locked Baseline v${version}`
+                  : `锁定基线 v${version}`}
+            </span>
+          </div>
+
+          <div className="wb-doc-actions">
+            <span
+              className={['wb-feishu-badge', isBound ? 'is-bound' : 'is-unbound'].join(' ')}
+              title={requirement.feishuDocToken ?? undefined}
+            >
+              {isBound
+                ? locale === 'en'
+                  ? `Feishu Bound · ${requirement.feishuDocToken}`
+                  : `已绑定飞书文档 · ${requirement.feishuDocToken}`
+                : locale === 'en'
+                  ? 'Feishu Unbound'
+                  : '未绑定飞书文档'}
+              {feishuGate?.accountName ? ` (${feishuGate.accountName})` : ''}
+            </span>
+
+            {requirement.feishuUrl ? (
+              <a
+                className="wb-feishu-open-link"
+                href={requirement.feishuUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => onOpenFeishuDoc?.(requirement.feishuUrl as string)}
+              >
+                {locale === 'en' ? 'Open in Feishu' : '在飞书中打开'}
+              </a>
+            ) : (
+              <span className="wb-feishu-open-link is-disabled" aria-disabled="true">
+                {locale === 'en' ? 'Open in Feishu' : '在飞书中打开'}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="wb-doc-status-strip">
+          <div
+            className={[
+              'wb-completeness-pill',
+              completeness.passed ? 'is-passed' : 'is-incomplete',
+            ].join(' ')}
+          >
+            <span className="wb-completeness-score">
+              {locale === 'en'
+                ? `PRD Completeness ${completeness.score}%`
+                : `PRD 完整度 ${completeness.score}%`}
+            </span>
+            {completeness.missingChecks.length > 0 && (
+              <span className="wb-completeness-missing">
+                {locale === 'en' ? `Missing: ${missingLabels}` : `缺少：${missingLabels}`}
+              </span>
+            )}
+            {(!completeness.passed || completeness.missingChecks.length > 0) && (
+              <button
+                type="button"
+                className="wb-btn-ai-inline"
+                onClick={() => onAiCompletePrd?.(missingKeys)}
+              >
+                {locale === 'en' ? 'Complete with AI' : '让 AI 补全'}
+              </button>
+            )}
+          </div>
+
+          <div
+            className="wb-doc-proto-chips"
+            role="group"
+            aria-label={locale === 'en' ? 'Linked prototypes' : '关联原型'}
+          >
+            <button
+              type="button"
+              className="wb-chip wb-chip-compare"
+              onClick={() => onOpenCompare?.()}
+            >
+              {locale === 'en' ? 'Open Compare' : '进入图文对照'}
+            </button>
+            {linkedScreens.map((screen) => (
+              <button
+                key={screen.id}
+                type="button"
+                className={[
+                  'wb-chip wb-chip-screen',
+                  screen.status === 'outdated' ? 'is-outdated' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                onClick={() => onSelectPrototypeScreen?.(screen.id)}
+              >
+                <span>{pickText(screen.name, locale)}</span>
+                {screen.status === 'outdated' && (
+                  <span className="wb-status-pill is-outdated">
+                    {locale === 'en' ? 'outdated' : '待同步'}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      </header>
+
+      <div className="wb-doc-sections">
+        {!snapshotFound ? (
+          <div className="wb-doc-empty">
+            {locale === 'en'
+              ? `Version v${version} snapshot was not found.`
+              : `未找到版本 v${version} 的文档快照。`}
+          </div>
+        ) : sections.length === 0 ? (
+          <div className="wb-doc-empty">
+            {locale === 'en'
+              ? 'No requirement sections in this document yet.'
+              : '当前需求文档暂无章节内容。'}
+          </div>
+        ) : (
+          sections.map((section) => {
+            const sectionComments = commentsBySection.get(section.id) ?? [];
+            const activeComments = sectionComments.filter((c) => !c.resolved);
+            const hasActiveComments = activeComments.length > 0;
+            const isHighlighted = highlightedSectionId === section.id;
+
+            const sectionClasses = [
+              'wb-doc-section',
+              hasActiveComments ? 'has-comments' : '',
+              isHighlighted ? 'is-highlighted' : '',
+            ]
+              .filter(Boolean)
+              .join(' ');
+
+            const paragraphs = pickText(section.body, locale)
+              .split('\n')
+              .map((line) => line.trim())
+              .filter((line) => line.length > 0);
+
+            return (
+              <section
+                key={section.id}
+                className={sectionClasses}
+                data-section-id={section.id}
+                onClick={() => onFocusSection?.(section.id)}
+              >
+                <div className="wb-doc-section-head">
+                  <button
+                    type="button"
+                    className="wb-doc-section-title-btn"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onFocusSection?.(section.id);
+                    }}
+                  >
+                    <span className="wb-doc-section-key">{section.key}</span>
+                    <span className="wb-doc-section-title">{pickText(section.title, locale)}</span>
+                  </button>
+                  {hasActiveComments && (
+                    <span className="wb-badge-count">
+                      {locale === 'en'
+                        ? `${activeComments.length} open`
+                        : `${activeComments.length} 条未解决评论`}
+                    </span>
+                  )}
+                </div>
+
+                <div className="wb-doc-section-body">
+                  {paragraphs.map((paragraph, idx) => (
+                    <p key={`${section.id}-p-${idx}`} className="wb-doc-paragraph">
+                      {paragraph}
+                    </p>
+                  ))}
+                </div>
+
+                {section.keywords && section.keywords.length > 0 && (
+                  <div className="wb-doc-section-keywords">
+                    {section.keywords.map((kw) => (
+                      <span key={kw} className="wb-doc-keyword-tag">
+                        {kw}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {sectionComments.length > 0 && (
+                  <div className="wb-doc-comment-anchors">
+                    {sectionComments.map((comment) => (
+                      <button
+                        key={comment.id}
+                        type="button"
+                        className={[
+                          'wb-doc-comment-anchor',
+                          comment.resolved ? 'is-resolved' : 'is-open',
+                          activeCommentId === comment.id ? 'is-active' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onSelectComment?.(comment.id, section.id);
+                        }}
+                      >
+                        <span className="wb-doc-comment-author">{comment.author}</span>
+                        <span className="wb-doc-comment-snippet">
+                          {comment.quote || comment.body}
+                        </span>
+                        {comment.replies.length > 0 && (
+                          <span className="wb-doc-comment-replies">
+                            {comment.replies.length}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })
+        )}
+
+        {unanchoredComments.length > 0 && (
+          <div className="wb-doc-unanchored-comments">
+            <div className="wb-doc-unanchored-title">
+              {locale === 'en' ? 'Document Comments' : '文档级飞书评论'}
+            </div>
+            <div className="wb-doc-comment-anchors">
+              {unanchoredComments.map((comment) => (
+                <button
+                  key={comment.id}
+                  type="button"
+                  className={[
+                    'wb-doc-comment-anchor',
+                    comment.resolved ? 'is-resolved' : 'is-open',
+                    activeCommentId === comment.id ? 'is-active' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  onClick={() => onSelectComment?.(comment.id, comment.sectionId)}
+                >
+                  <span className="wb-doc-comment-author">{comment.author}</span>
+                  <span className="wb-doc-comment-snippet">{comment.quote || comment.body}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {smartReferences.length > 0 && (
+          <div className="wb-doc-refs-box" data-testid="wb-doc-smart-refs">
+            <div className="wb-section-head">
+              <span className="wb-section-title">
+                {locale === 'en'
+                  ? 'Smart Prototype & Cross-Project References'
+                  : '智能原型参考与跨项目样板索引'}
+              </span>
+              <div className="wb-ref-scope-tabs" role="tablist">
+                {(
+                  [
+                    { key: 'all', zh: '全部', en: 'All' },
+                    { key: 'current_project', zh: '本项目', en: 'Project' },
+                    { key: 'cross_project', zh: '跨项目', en: 'Cross-project' },
+                    { key: 'team_template', zh: '样板库', en: 'Templates' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={refScopeFilter === item.key}
+                    className={`wb-btn wb-btn-sm ${refScopeFilter === item.key ? 'wb-btn-primary' : ''}`}
+                    onClick={() => setRefScopeFilter(item.key)}
+                  >
+                    {locale === 'en' ? item.en : item.zh}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="wb-ref-grid">
+              {visibleSmartRefs.map((ref) => {
+                const isSelected = selectedReferenceIds.includes(ref.id) || ref.selected;
+                return (
+                  <button
+                    key={ref.id}
+                    type="button"
+                    className={`wb-ref-card ${isSelected ? 'is-selected' : ''}`}
+                    onClick={() => onToggleReference?.(ref.id)}
+                  >
+                    <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <strong style={{ fontSize: 12, color: 'var(--text-strong)' }}>
+                        {pickText(ref.title, locale)}
+                      </strong>
+                      <span className={`wb-badge ${isSelected ? 'is-brand' : ''}`}>
+                        {ref.sourceScope === 'cross_project'
+                          ? locale === 'en'
+                            ? `Cross · ${ref.sourceProjectName?.en ?? ''}`
+                            : `跨项目 · ${ref.sourceProjectName?.zh ?? ''}`
+                          : ref.sourceScope === 'current_project'
+                            ? locale === 'en'
+                              ? 'Project'
+                              : '本项目'
+                            : locale === 'en'
+                              ? 'dce6'
+                              : 'dce6 样板'}
+                      </span>
+                    </div>
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      {pickText(ref.matchReason, locale)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}

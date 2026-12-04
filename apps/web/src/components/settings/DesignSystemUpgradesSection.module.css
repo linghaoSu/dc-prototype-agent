@@ -1,0 +1,152 @@
+/* F14h · Settings → Workspace → Design systems (bulk upgrade). Same rhythm as
+   the publishing-policy block: 16/600 title, 13 muted hint, white 1px card.
+   CSS Module, no new global classes. */
+
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.hint {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.card {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-elevated, #fff);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.table {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.4fr) 90px minmax(140px, 1.2fr) minmax(180px, 1.4fr);
+  gap: 6px 12px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.th {
+  color: var(--text-muted);
+  font-weight: 500;
+  font-size: 12px;
+}
+
+.project {
+  font-weight: 500;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.version {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.impact {
+  color: var(--text-strong);
+}
+
+.impact[data-impact='needs-regeneration'] {
+  color: var(--warning, #b45309);
+}
+
+.status {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  color: var(--text-muted);
+}
+
+/* F16: the Team version card's version list (DesignSystemVersionsList). */
+.versionList {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.versionList .warning {
+  display: inline;
+  margin-top: 0;
+}
+
+/* F16: a dependent pinned to a version withdrawn in GitLab. */
+.warning {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--amber);
+  white-space: normal;
+}
+
+.note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bg-subtle, #f6f7f9);
+}
+
+.progress {
+  font-size: 12px;
+  color: var(--text-muted);
+}

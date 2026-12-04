@@ -1,0 +1,65 @@
+import { execFileSync } from 'node:child_process';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { FLOW_INTERNAL_ACCESS, writeProjectFile, installGitLabCloneResolver, __resetGitLabCloneResolverForTests } from '../../src/projects.js';
+import { createProjectHistoryService } from '../../src/services/project-history/index.js';
+import { createOwnLineService } from '../../src/services/gitlab/own-line.js';
+import { cloneRootFor } from '../../src/services/gitlab/clone.js';
+import { createFixture, gitAvailable, type Fixture } from './helpers.js';
+import { scaffoldHarness, type ScaffoldHarness } from '../gitlab/helpers.js';
+
+const image = `od-flow/images/${'a'.repeat(64)}.png`;
+let fx: Fixture | null = null, h: ScaffoldHarness | null = null;
+afterEach(async () => { __resetGitLabCloneResolverForTests(); await fx?.cleanup(); fx = null; if (h) { await h.gitlab.close(); h.db.close(); await rm(h.dataDir, { recursive: true, force: true }); h = null; } });
+describe.skipIf(!gitAvailable())('Flow trusted history boundary', () => {
+  it('ordinary edit/Run and JSON-like options cannot record protected Flow files; the trusted writer records the exact selected pair', async () => {
+    fx = await createFixture(); const project = { id: 'p1' };
+    await fx.write('p1', 'index.html', '<h1>Entry</h1>');
+    await fx.service.commitRun({ project, runId: 'initial', paths: ['index.html'] });
+    const initial = fx.git('p1', ['rev-parse', 'main']);
+    await writeProjectFile(fx.projectsDir, 'p1', 'od-flow/flow.json', '{"version":1}', { [FLOW_INTERNAL_ACCESS]: true });
+    await writeProjectFile(fx.projectsDir, 'p1', image, Buffer.from('png'), { [FLOW_INTERNAL_ACCESS]: true });
+    await fx.write('p1', 'unrelated.html', '<h1>Dirty unrelated</h1>');
+    expect((await fx.service.commitRun({ project, runId: 'ordinary', paths: ['od-flow/flow.json', image], [FLOW_INTERNAL_ACCESS]: true } as never)).kind).not.toBe('committed');
+    expect((await fx.service.commitNow({ project, path: 'od-flow/flow.json', extraPaths: [image], FLOW_INTERNAL_ACCESS: true } as never)).kind).not.toBe('committed');
+    expect(fx.git('p1', ['rev-parse', 'main'])).toBe(initial);
+    const trusted = await fx.service.commitNow({ project, path: 'od-flow/flow.json', extraPaths: [image], label: 'Capture prototype graph', [FLOW_INTERNAL_ACCESS]: true });
+    expect(trusted.kind).toBe('committed');
+    expect(fx.git('p1', ['diff-tree', '-r', '--name-only', '--no-commit-id', 'main']).split('\n').sort()).toEqual(['od-flow/flow.json', image].sort());
+    expect(fx.git('p1', ['show', 'main:od-flow/flow.json'])).toBe('{"version":1}');
+    expect(fx.git('p1', ['show', `main:${image}`])).toBe('png');
+    expect(fx.git('p1', ['ls-tree', '-r', '--name-only', 'main'])).not.toContain('unrelated.html');
+  });
+  it('the internal capability does not allow arbitrary internal trees, traversal, or symlink files', async () => {
+    fx = await createFixture(); const project = { id: 'p1' };
+    await fx.write('p1', 'index.html', '<h1>Entry</h1>'); await fx.service.commitRun({ project, runId: 'initial', paths: ['index.html'] });
+    await fx.write('p1', 'od-flow/arbitrary.txt', 'must not be recorded');
+    await fx.write('p1', '.file-versions/private.json', 'must not be recorded');
+    const outside = path.join(fx.dataDir, 'outside.png'); await writeFile(outside, 'private');
+    await mkdir(path.join(fx.projectsDir, 'p1', 'od-flow/images'), { recursive: true });
+    await symlink(outside, path.join(fx.projectsDir, 'p1', image));
+    const before = fx.git('p1', ['rev-parse', 'main']);
+    const result = await fx.service.commitNow({ project, path: 'od-flow/arbitrary.txt', extraPaths: ['od-flow/../index.html', '.file-versions/private.json', image], [FLOW_INTERNAL_ACCESS]: true });
+    expect(result.kind).not.toBe('committed'); expect(fx.git('p1', ['rev-parse', 'main'])).toBe(before);
+  });
+  it('uses the existing GitLab requester own line and leaves main and the other user clone unchanged', async () => {
+    h = await scaffoldHarness(); h.insertGitLabProject('p1', { namespaceKind: 'group', groupId: 100 });
+    await h.scaffold.start(h.actorU, 'p1', { namespace: { groupId: 100 }, slug: 'p1', templateFiles: [{ name: 'index.html', content: '<h1>Entry</h1>' }] }); await h.scaffold.settle('p1');
+    const project = h.project('p1'), dataDir = h.dataDir; installGitLabCloneResolver((id, actor) => cloneRootFor(dataDir, actor!.hubUserId, id).root);
+    const ownLine = createOwnLineService({ db: h.db, git: h.git, remote: h.remote, clones: h.clones, emit: () => {}, log: () => {} });
+    const history = await createProjectHistoryService({ projectsDir: path.join(dataDir, 'projects'), dataDir, multiUser: true, hasActiveRun: () => false, coalesceMs: 0, log: () => {}, gitlab: { isScaffoldReady: () => true, ownRepo: (actor, p) => ownLine.ownRepo(actor, h!.project(p.id)) } });
+    const repo = await ownLine.ownRepo(h.actorU, project), g = (args: string[]) => execFileSync('git', args, { cwd: repo.root, env: { ...process.env, GIT_DIR: repo.gitDir }, encoding: 'utf8' }).trim();
+    const main = g(['rev-parse', 'refs/heads/main']);
+    await mkdir(path.join(repo.root, 'od-flow/images'), { recursive: true });
+    await writeProjectFile(path.join(dataDir, 'projects'), 'p1', 'od-flow/flow.json', '{"version":1}', { actor: h.actorU, [FLOW_INTERNAL_ACCESS]: true }, project.metadata);
+    await writeProjectFile(path.join(dataDir, 'projects'), 'p1', image, Buffer.from('png'), { actor: h.actorU, [FLOW_INTERNAL_ACCESS]: true }, project.metadata);
+    const result = await history.commitNow({ project, actor: h.actorU, path: 'od-flow/flow.json', extraPaths: [image], [FLOW_INTERNAL_ACCESS]: true });
+    expect(result.kind).toBe('committed');
+    expect(g(['rev-parse', 'refs/heads/main'])).toBe(main);
+    expect(g(['show', 'refs/heads/od/42-user-u/main:od-flow/flow.json'])).toBe('{"version":1}');
+    expect(g(['log', '-1', '--format=%B', 'refs/heads/od/42-user-u/main'])).toContain('OD-Actor: user-u');
+    const { readProjectFile } = await import('../../src/projects.js');
+    await expect(readProjectFile(path.join(dataDir, 'projects'), 'p1', 'od-flow/flow.json', project.metadata, { actor: h.actorV, [FLOW_INTERNAL_ACCESS]: true })).rejects.toThrow();
+  });
+});

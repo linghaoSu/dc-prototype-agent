@@ -1,0 +1,4 @@
+.body { display: grid; gap: 10px; font-size: 13px; line-height: 1.5; }
+.counts { margin: 0; padding: 10px; border-radius: 6px; background: var(--bg-subtle); }
+.muted { color: var(--text-muted); font-size: 12px; }
+.error { color: var(--red, #b42318); margin: 0; }

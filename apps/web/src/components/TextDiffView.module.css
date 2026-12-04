@@ -1,0 +1,12 @@
+/* F14f D-h / B17 — the collapsible unified text diff under a compare. */
+.root { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: 12px; min-width: 0; }
+.summary { cursor: pointer; padding: 6px 10px; display: flex; align-items: center; gap: 8px; color: var(--text); user-select: none; }
+.counts { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.notice { margin: 0; padding: 10px; color: var(--text-muted); }
+.body { max-height: 420px; overflow: auto; border-top: 1px solid var(--border); }
+.code { margin: 0; font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; line-height: 1.5; white-space: pre; }
+.hunk { display: block; padding: 2px 10px; color: var(--text-muted); background: var(--bg-subtle, #f6f7f9); }
+.line { display: block; padding: 0 10px; }
+.line[data-kind="add"] { background: color-mix(in srgb, var(--green, #1a7f37) 12%, transparent); }
+.line[data-kind="del"] { background: color-mix(in srgb, var(--red, #b42318) 12%, transparent); }
+.mark { display: inline-block; width: 1.5ch; color: var(--text-muted); user-select: none; }

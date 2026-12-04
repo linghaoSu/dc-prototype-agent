@@ -1,0 +1,639 @@
+# Base placeholders: every per-environment value below is deliberately
+# unusable (an invalid namespace, *.invalid origins, unset volume names, no
+# NodePort), so `kubectl apply -k deploy/k8s/base` fails validation instead of
+# creating or rolling any environment. overlays/next replaces all of them.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: UNSET_BY_OVERLAY
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: design-loom-daemon
+automountServiceAccountToken: true
+imagePullSecrets:
+  - name: design-loom-registry
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: design-loom-agent
+automountServiceAccountToken: false
+imagePullSecrets:
+  - name: design-loom-registry
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: design-loom-hub
+automountServiceAccountToken: false
+imagePullSecrets:
+  - name: design-loom-registry
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: design-loom-execution
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create, get, list, delete]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [create, get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: design-loom-execution
+subjects:
+  # No namespace here: each overlay's namespace transformer fills in its own,
+  # so a Role can never be bound to the other environment's daemon.
+  - kind: ServiceAccount
+    name: design-loom-daemon
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: design-loom-execution
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: daemon-data
+spec:
+  storageClassName: ""
+  volumeName: unset-by-overlay-daemon
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hub-data-v2
+spec:
+  storageClassName: ""
+  volumeName: unset-by-overlay-hub
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: design-loom-daemon-config
+data:
+  NODE_ENV: production
+  NODE_OPTIONS: --max-old-space-size=1024
+  OD_BIND_HOST: 0.0.0.0
+  OD_PORT: "7456"
+  OD_DATA_DIR: /app/.od
+  OD_MULTI_USER: "1"
+  OD_LOGIN_FILES: "on"
+  OD_HUB_URL: http://hub.origin.invalid
+  OD_PUBLIC_ORIGIN: http://daemon.origin.invalid
+  OD_PUBLIC_BASE_URL: http://daemon.origin.invalid
+  OD_ALLOWED_ORIGINS: http://daemon.origin.invalid
+  OD_MULTI_USER_ALLOW_INSECURE_HUB_URL: "1"
+  OD_MULTI_USER_ALLOW_INSECURE_ORIGIN: "1"
+  OD_EXECUTION_ISOLATION: kubernetes
+  OD_K8S_DATA_PVC: daemon-data
+  # Shared deadline for the startup canary + probe Pods (cold agent-image pull).
+  # Keep it at most half the daemon startupProbe budget below: 240 s + 240 s < 600 s.
+  OD_K8S_PREFLIGHT_TIMEOUT_MS: "240000"
+  OD_K8S_IMAGE_PULL_SECRET: design-loom-registry
+  OD_AGENT_IMAGE: registry.example.test/ci/design-loom-agent:unpublished
+  OD_AGENT_UID: "1001"
+  OD_AGENT_GID: "1001"
+  OD_AGENT_IMAGE_PROVIDES_RESOURCES: "1"
+  OD_ISOLATION_SUBJECT_SCOPE: project
+  OD_ISOLATION_DAEMON_URL: http://design-loom-daemon:7456
+  # Agent Pods reach provider APIs only through the in-namespace egress gateway.
+  OD_AGENT_HTTPS_PROXY: http://design-loom-egress:3128
+  # Name intranet model hosts exactly: not every agent runtime honours CIDR entries in NO_PROXY.
+  OD_AGENT_NO_PROXY: 10.22.0.8
+  # Provider runtime (Copilot / custom gateways, specs/current/provider-runtime.md §部署):
+  # the daemon itself exchanges GitHub tokens, reads model catalogs and relays
+  # Copilot traffic through the same egress gateway (github.com, api.github.com,
+  # *.githubcopilot.com must be in EGRESS_ALLOWED_HOSTS below). Agent Pods reach
+  # the Copilot proxy at OD_ISOLATION_DAEMON_URL/provider-proxy/copilot (already
+  # NO_PROXY for them). Custom gateways are dialled directly by the agent CLI:
+  # add their hostname to EGRESS_ALLOWED_HOSTS, or for an intranet gateway to
+  # OD_AGENT_NO_PROXY (agents) and OD_PROVIDER_NO_PROXY (daemon catalog reads),
+  # and an ipBlock for it in the design-loom-agent-egress NetworkPolicy below.
+  OD_PROVIDER_HTTPS_PROXY: http://design-loom-egress:3128
+  OD_PROVIDER_NO_PROXY: 10.22.0.8
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: design-loom-hub-config
+data:
+  NODE_ENV: production
+  NODE_OPTIONS: --max-old-space-size=256
+  OD_HUB_HOST: 0.0.0.0
+  OD_HUB_PORT: "18790"
+  OD_HUB_DATA_DIR: /data
+  GITLAB_URL: https://gitlab.example.test
+  GITLAB_WORKSPACE_GROUP_MODE: include-subgroups
+  HUB_PUBLIC_URL: http://hub.origin.invalid
+  HUB_CONSOLE_URL: http://hub.origin.invalid
+  HUB_ALLOWED_DAEMON_REDIRECTS: http://daemon.origin.invalid
+  HUB_ALLOW_INSECURE_DAEMON_REDIRECTS: "1"
+  HUB_REQUIRE_TOKEN_ENC_KEY: "1"
+  # docs/next/feishu.md §8. QR linking (Feishu's app-registration flow) needs
+  # no setup. The optional self-built-app method turns on when the optional
+  # Secret design-loom-hub-feishu (FEISHU_APP_ID, FEISHU_APP_SECRET) exists; its
+  # redirect URL must equal the one registered in the Feishu console. The hub
+  # reaches Feishu only through its own egress gateway (GitLab traffic stays
+  # direct), authenticated with the token from Secret design-loom-hub-egress-auth:
+  # without that Secret every Feishu method reports egress_credential_missing.
+  FEISHU_REDIRECT_URI: http://daemon.origin.invalid/api/user/feishu/callback
+  FEISHU_HTTPS_PROXY: http://design-loom-hub-egress:3128
+  FEISHU_PROXY_AUTH_REQUIRED: "1"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: design-loom-daemon
+spec:
+  type: NodePort
+  selector:
+    app: design-loom-daemon
+  ports:
+    - name: http
+      port: 7456
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: design-loom-hub
+spec:
+  type: NodePort
+  selector:
+    app: design-loom-hub
+  ports:
+    - name: http
+      port: 18790
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: design-loom-daemon
+spec:
+  serviceName: design-loom-daemon
+  replicas: 1
+  selector:
+    matchLabels:
+      app: design-loom-daemon
+  template:
+    metadata:
+      labels:
+        app: design-loom-daemon
+    spec:
+      serviceAccountName: design-loom-daemon
+      automountServiceAccountToken: true
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: daemon
+          image: registry.example.test/ci/design-loom-daemon:unpublished
+          ports:
+            - name: http
+              containerPort: 7456
+          envFrom:
+            - configMapRef:
+                name: design-loom-daemon-config
+            - secretRef:
+                name: design-loom-daemon-env
+          env:
+            - name: OD_K8S_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: OD_K8S_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: OD_K8S_DAEMON_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: OD_K8S_DAEMON_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            # Catalogue scans and file listings are fs-bound; a page open
+            # fires dozens of them at once and libuv's default pool of 4
+            # serialises them behind each other.
+            - name: UV_THREADPOOL_SIZE
+              value: "16"
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: "4"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /app/.od
+            - name: tmp
+              mountPath: /tmp
+          # The daemon listens only after its execution-isolation preflight,
+          # whose canary/probe Pods may wait for a cold agent-image pull for up
+          # to OD_K8S_PREFLIGHT_TIMEOUT_MS (240000 in the ConfigMap). This budget
+          # (120 x 5 s = 600 s) is at least twice that, leaving room for daemon
+          # boot before preflight, the exec checks and the listen after it
+          # (240 s + 240 s < 600 s). The startup log names the canary's Pod state.
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            timeoutSeconds: 5
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            timeoutSeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            timeoutSeconds: 5
+            periodSeconds: 30
+            failureThreshold: 3
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: daemon-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: design-loom-hub
+spec:
+  serviceName: design-loom-hub
+  replicas: 1
+  selector:
+    matchLabels:
+      app: design-loom-hub
+  template:
+    metadata:
+      labels:
+        app: design-loom-hub
+    spec:
+      serviceAccountName: design-loom-hub
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: hub
+          image: registry.example.test/ci/design-loom-hub:unpublished
+          ports:
+            - name: http
+              containerPort: 18790
+          envFrom:
+            - configMapRef:
+                name: design-loom-hub-config
+            - secretRef:
+                name: design-loom-hub-env
+            # Optional: absent = only QR linking (docs/next/feishu.md).
+            - secretRef:
+                name: design-loom-hub-feishu
+                optional: true
+          env:
+            # Shared with design-loom-hub-egress only (Proxy-Authorization). This
+            # cluster does not enforce NetworkPolicy, so this token — not the
+            # network — is what keeps agent Pods off the Feishu gateway.
+            # Optional: absent = Feishu reports egress_credential_missing.
+            - name: FEISHU_PROXY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: design-loom-hub-egress-auth
+                  key: token
+                  optional: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+            failureThreshold: 3
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: hub-data-v2
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: design-loom-agent-ingress
+spec:
+  podSelector:
+    matchExpressions:
+      - key: design-loom.io/role
+        operator: In
+        values: [subject, probe, login, canary, helper]
+  policyTypes: [Ingress]
+  ingress: []
+---
+# Agent Pods may reach only the daemon (`od` CLI, MCP, Copilot proxy), the
+# egress gateway below, cluster DNS, and the intranet model hosts named in
+# OD_AGENT_NO_PROXY (keep the two lists in step). In particular they never
+# reach GitLab: a GitLab URL that resolves to an intranet address would
+# otherwise bypass the gateway, and every GitLab read is the daemon's, with the
+# requester's own token (specs/current/agent-gitlab-access.md §5, Q7).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: design-loom-agent-egress
+spec:
+  podSelector:
+    matchExpressions:
+      - key: design-loom.io/role
+        operator: In
+        values: [subject, probe, login, canary, helper]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: design-loom-daemon
+      ports:
+        - protocol: TCP
+          port: 7456
+    - to:
+        - podSelector:
+            matchLabels:
+              app: design-loom-egress
+      ports:
+        - protocol: TCP
+          port: 3128
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 10.22.0.8/32
+---
+# Agent egress: a CONNECT proxy that relays allow-listed :443 hosts through the
+# site SOCKS5 exit (Secret design-loom-egress-upstream, key socks-url, value
+# socks5h://user:pass@192.0.2.130:10808 — provided separately like every
+# other secret). Agent Pods only ever see http://design-loom-egress:3128.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: design-loom-egress
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: design-loom-egress
+  template:
+    metadata:
+      labels:
+        app: design-loom-egress
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: registry.example.test/ci/design-loom-daemon:unpublished
+          command: [node, /egress-code/egress-gateway.ts]
+          env:
+            - name: EGRESS_SOCKS_URL_FILE
+              value: /egress/socks-url
+            - name: EGRESS_ALLOWED_HOSTS
+              # GitHub + Copilot hosts serve the daemon's provider runtime (token exchange,
+              # catalogs, the Copilot pass-through upstream); exact names only. An enterprise
+              # seat whose endpoints.api is another *.githubcopilot.com host must be added here.
+              # platform.claude.com: Claude Code's OAuth token exchange/refresh (CLI 2.1.310).
+              # api2/api3.cursor.sh: the Cursor CLI's API and metrics (CLI 2026.11.17); its browser
+              # login page cursor.com is opened by the user, not the Pod. repo42.cursor.sh (Cursor's
+              # codebase indexing) is left out on purpose: runs pass --disable-indexing.
+              # Feishu hosts are deliberately NOT here: they go through design-loom-hub-egress,
+              # which agent Pods cannot reach (docs/next/feishu.md §8).
+              value: chatgpt.com,api.openai.com,auth.openai.com,ab.chatgpt.com,api.anthropic.com,statsig.anthropic.com,registry.npmjs.org,registry.npmmirror.com,github.com,api.github.com,api.githubcopilot.com,api.individual.githubcopilot.com,api.business.githubcopilot.com,api.enterprise.githubcopilot.com,platform.claude.com,api2.cursor.sh,api3.cursor.sh
+          ports:
+            - name: connect
+              containerPort: 3128
+          readinessProbe:
+            tcpSocket:
+              port: 3128
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: "1", memory: 256Mi }
+          volumeMounts:
+            - name: code
+              mountPath: /egress-code
+              readOnly: true
+            - name: upstream
+              mountPath: /egress
+              readOnly: true
+      volumes:
+        - name: code
+          configMap:
+            name: design-loom-egress-code
+        - name: upstream
+          secret:
+            secretName: design-loom-egress-upstream
+            defaultMode: 0440
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: design-loom-egress
+spec:
+  selector:
+    app: design-loom-egress
+  ports:
+    - name: connect
+      port: 3128
+      targetPort: 3128
+---
+# Hub egress (docs/next/feishu.md §8): the same gateway code and SOCKS exit,
+# with an allow-list of Feishu hosts only. This cluster's network plugin does
+# NOT enforce NetworkPolicy, so the gateway demands a shared token
+# (Proxy-Authorization; Secret design-loom-hub-egress-auth, mounted only here
+# and into the Hub) and refuses every CONNECT when the Secret is absent. The
+# NetworkPolicy below stays as defence in depth for a cluster that enforces it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: design-loom-hub-egress
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: design-loom-hub-egress
+  template:
+    metadata:
+      labels:
+        app: design-loom-hub-egress
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: registry.example.test/ci/design-loom-daemon:unpublished
+          command: [node, /egress-code/egress-gateway.ts]
+          env:
+            - name: EGRESS_SOCKS_URL_FILE
+              value: /egress/socks-url
+            - name: EGRESS_ALLOWED_HOSTS
+              # Feishu only (docs/next/feishu.md §1c): app registration and token exchange
+              # (accounts.feishu.cn), registration polls for Lark tenants (accounts.larksuite.com)
+              # and the Feishu API (open.feishu.cn).
+              value: accounts.feishu.cn,accounts.larksuite.com,open.feishu.cn
+            - name: EGRESS_REQUIRE_PROXY_AUTH
+              value: "1"
+            - name: EGRESS_PROXY_AUTH_FILE
+              value: /egress-auth/token
+          ports:
+            - name: connect
+              containerPort: 3128
+          readinessProbe:
+            tcpSocket:
+              port: 3128
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: "1", memory: 256Mi }
+          volumeMounts:
+            - name: code
+              mountPath: /egress-code
+              readOnly: true
+            - name: upstream
+              mountPath: /egress
+              readOnly: true
+            - name: auth
+              mountPath: /egress-auth
+              readOnly: true
+      volumes:
+        - name: code
+          configMap:
+            name: design-loom-egress-code
+        - name: upstream
+          secret:
+            secretName: design-loom-egress-upstream
+            defaultMode: 0440
+        # Optional: absent → the gateway refuses every CONNECT (fail closed).
+        - name: auth
+          secret:
+            secretName: design-loom-hub-egress-auth
+            optional: true
+            defaultMode: 0440
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: design-loom-hub-egress
+spec:
+  selector:
+    app: design-loom-hub-egress
+  ports:
+    - name: connect
+      port: 3128
+      targetPort: 3128
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: design-loom-hub-egress-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app: design-loom-hub-egress
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: design-loom-hub
+      ports:
+        - protocol: TCP
+          port: 3128

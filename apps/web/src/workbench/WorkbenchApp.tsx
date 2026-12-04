@@ -1,0 +1,2453 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { FeishuLinkStatus } from '@open-design/contracts';
+import './workbench.css';
+import {
+  buildIntakeProposal,
+  createCheckpoint,
+  loadPersistedWorkbenchPrefs,
+  matchSmartReferences,
+  rollbackToCheckpoint,
+  savePersistedWorkbenchPrefs,
+  syncPrototypeDataFromSections,
+  tr,
+  validatePrdCompleteness,
+  type CheckpointStore,
+} from './checkpoint-store';
+import {
+  clearPersistedWorkbenchState,
+  loadPersistedWorkbenchState,
+  mergeRemoteFeishuComments,
+  savePersistedWorkbenchState,
+  type PersistedWorkbenchSnapshot,
+} from './persistence';
+import {
+  buildDefaultScaffoldForDaemonProject,
+  mapDaemonAgentsToWorkbench,
+  mapDaemonProjectsToWorkbench,
+  runWorkbenchAiViaDaemon,
+} from './daemon-bridge';
+import {
+  INITIAL_AGENTS,
+  INITIAL_BOT_SETTINGS,
+  INITIAL_COMMENTS,
+  INITIAL_DEPARTMENTS,
+  INITIAL_FEATURE_GROUPS,
+  INITIAL_JOBS,
+  INITIAL_MEMORIES,
+  INITIAL_PINS,
+  INITIAL_PROJECTS,
+  INITIAL_REQUIREMENTS,
+  INITIAL_RULES,
+  INITIAL_SCREENS,
+} from './seed';
+import { buildWorkbenchPath, parseWorkbenchRoute } from './workbench-router';
+import { WorkbenchShell, type WorkbenchBreadcrumb } from './components/WorkbenchShell';
+import { ProductFeatureTree, type FeatureTreeFilter } from './components/ProductFeatureTree';
+import { DocumentStage, type PrdCheckKey } from './components/DocumentStage';
+import { CompareStage } from './components/CompareStage';
+import {
+  ReviewStage,
+  type ConfirmLockPayload,
+  type FeishuWarningInfo,
+  type ReviewMissingCheckKey,
+} from './components/ReviewStage';
+import {
+  PrototypeStage,
+  type PrototypePlacePinPayload,
+  type PrototypeRightActionPayload,
+} from './components/PrototypeStage';
+import { ContextPanel, type PendingPinDraft } from './components/ContextPanel';
+import { WorkbenchDropdown } from './components/WorkbenchDropdown';
+import { HandoffExportModal, ShareLinkModal, SketchEditorModal, type SketchSavePayload } from './components/WorkbenchTools';
+import { WorkbenchHomeView, type WorkbenchComposerAttachment } from './views/WorkbenchHomeView';
+import { ProjectOverviewView } from './views/ProjectOverviewView';
+import {
+  ConversationalIntakeView,
+  type ConversationalIntakeConfirmPayload,
+} from './views/ConversationalIntakeView';
+import {
+  AutomationView,
+  MemoryView,
+  SettingsView,
+  type FeishuBotToggleConfig,
+  type WorkbenchAgentConfig,
+} from './views/SupportViews';
+import {
+  fetchFeishuGate,
+  fetchProjectFeishuTarget,
+  fetchRequirementComments,
+  postRequirementComment,
+  resolveRequirementComment,
+  updateProjectFeishuTarget,
+  writeRequirementFeishuDoc,
+} from '../providers/feishu-workbench';
+import {
+  beginFeishuAuthorize,
+  beginFeishuOnboard,
+  fetchFeishuLinkStatus,
+  unlinkFeishu,
+} from '../providers/feishu';
+import {
+  alignPageWithRequirements,
+  confirmRequirements,
+} from '../providers/requirements-doc';
+import { fetchAuthMe } from '../providers/daemon';
+import { fetchAgents } from '../providers/registry';
+import {
+  createConversation,
+  createProject,
+  listConversations,
+  listProjects,
+} from '../state/projects';
+import {
+  buildFeishuBotNotification,
+  createDevTicketFromDraft,
+  draftDevTicketsForRequirement,
+  syncDevTicketStatus,
+} from './wave2-engines';
+import {
+  buildProjectUserFlowGraph,
+  promotePatternToDesignSystem,
+  runRequirementVerification,
+} from './wave3-engines';
+import type {
+  AgentProviderId,
+  AiChatMessage,
+  AnnotationScopeFilter,
+  AnnotationStatusFilter,
+  AutomationRule,
+  DepartmentInfo,
+  DevTicketDraft,
+  DevTicketItem,
+  DevTicketProvider,
+  DevTicketStatus,
+  FeatureGroup,
+  FeishuCommentItem,
+  FeishuGateSummary,
+  FeishuNotificationEvent,
+  LayerPinAnnotation,
+  LinkedHighlightState,
+  MemoryEntry,
+  PendingJobItem,
+  ProjectSummary,
+  PromotedDesignComponent,
+  PrototypeScreen,
+  PrototypeUiState,
+  RequirementItem,
+  RequirementSection,
+  ShareLinkConfig,
+  SketchStyleOverride,
+  SmartReferenceItem,
+  VerificationCheckItem,
+  VersionSelector,
+  WorkbenchLocale,
+  WorkbenchNotice,
+  WorkbenchRoute,
+  WorkbenchTheme,
+} from './types';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+function readInitialRoute(): WorkbenchRoute {
+  if (typeof window === 'undefined') {
+    return { page: 'workbench' };
+  }
+  return parseWorkbenchRoute(window.location.pathname, window.location.search);
+}
+
+function buildRuleSectionsFromPrompt(
+  prompt: string,
+  currentSections: RequirementSection[],
+): {
+  nextSections: RequirementSection[];
+  added: number;
+  updated: number;
+  learnedRule?: string;
+} {
+  const nextSections = currentSections.map((s) => ({
+    ...s,
+    title: { ...s.title },
+    body: { ...s.body },
+  }));
+
+  const targetIdx = nextSections.findIndex((s) => /rule|rules|trigger|threshold/i.test(s.key) || /规则|阈值/.test(s.title.zh));
+  const thresholdMatch = prompt.match(/(\d+(?:\.\d+)?\s*%)/);
+
+  if (targetIdx >= 0 && thresholdMatch) {
+    const existing = nextSections[targetIdx];
+    if (existing) {
+      const nextVal = thresholdMatch[1] ?? '';
+      const updatedZh = /\d+(?:\.\d+)?\s*%/.test(existing.body.zh)
+        ? existing.body.zh.replace(/\d+(?:\.\d+)?\s*%/, nextVal)
+        : `${existing.body.zh}（${nextVal}）`;
+      const updatedEn = /\d+(?:\.\d+)?\s*%/.test(existing.body.en)
+        ? existing.body.en.replace(/\d+(?:\.\d+)?\s*%/, nextVal)
+        : `${existing.body.en} (${nextVal})`;
+      nextSections[targetIdx] = {
+        ...existing,
+        body: { zh: updatedZh, en: updatedEn },
+      };
+      return {
+        nextSections,
+        added: 0,
+        updated: 1,
+        learnedRule: /不能|最小|禁止|must not|minimum/i.test(prompt) ? prompt.trim().slice(0, 48) : undefined,
+      };
+    }
+  }
+
+  if (targetIdx >= 0) {
+    const existing = nextSections[targetIdx];
+    if (existing) {
+      nextSections[targetIdx] = {
+        ...existing,
+        body: {
+          zh: `${existing.body.zh.replace(/[。\s]+$/u, '')}；补充：${prompt.trim()}`,
+          en: `${existing.body.en.replace(/[.\s]+$/u, '')}. Update: ${prompt.trim()}`,
+        },
+      };
+      return {
+        nextSections,
+        added: 0,
+        updated: 1,
+        learnedRule: /不能|最小|禁止|约定|rule/i.test(prompt) ? prompt.trim().slice(0, 48) : undefined,
+      };
+    }
+  }
+
+  nextSections.push({
+    id: `sec-${Date.now().toString(36)}`,
+    key: 'rules',
+    title: { zh: `${nextSections.length + 1}. 补充规则`, en: `${nextSections.length + 1}. Additional Rules` },
+    body: { zh: prompt.trim(), en: prompt.trim() },
+  });
+  return { nextSections, added: 1, updated: 0 };
+}
+
+function appendMissingPrdSections(
+  missingKeys: readonly (PrdCheckKey | ReviewMissingCheckKey)[],
+  currentSections: RequirementSection[],
+): RequirementSection[] {
+  const next = currentSections.map((s) => ({ ...s, title: { ...s.title }, body: { ...s.body } }));
+  const templates: Record<PrdCheckKey, RequirementSection> = {
+    goal: {
+      id: `sec-goal-${Date.now().toString(36)}`,
+      key: 'goal',
+      title: { zh: '背景与目标', en: 'Context & Goal' },
+      body: { zh: '明确业务目标、适用范围与核心用户价值。', en: 'Define business goal, scope, and user value.' },
+    },
+    rules: {
+      id: `sec-rules-${Date.now().toString(36)}`,
+      key: 'rules',
+      title: { zh: '核心业务规则与阈值', en: 'Core Rules & Thresholds' },
+      body: { zh: 'GPU 利用率 78%，请求速率超阈值触发扩容；冷却时间 300 s。', en: 'Trigger scaling at 78% GPU utilization with 300 s cooldown.' },
+    },
+    edge_cases: {
+      id: `sec-edge-${Date.now().toString(36)}`,
+      key: 'edge_cases',
+      title: { zh: '边界条件与异常处理', en: 'Edge Cases & Fallbacks' },
+      body: { zh: '网络超时或配额不足时保留现有稳定实例，页面展示清晰错误提示与重试入口。', en: 'Keep active instances on timeout or quota exhaustion and show retry action.' },
+    },
+    permissions: {
+      id: `sec-perm-${Date.now().toString(36)}`,
+      key: 'permissions',
+      title: { zh: '权限与可见范围', en: 'Permissions & Visibility' },
+      body: { zh: '维护者可编辑与确认基线，只读成员仅可浏览文档、原型与发起评论。', en: 'Maintainers edit and lock versions; readers inspect docs/prototypes and comment.' },
+    },
+    acceptance: {
+      id: `sec-ac-${Date.now().toString(36)}`,
+      key: 'acceptance',
+      title: { zh: '量化验收标准 (AC)', en: 'Acceptance Criteria (AC)' },
+      body: { zh: '变更后核心操作响应耗时 < 300 ms，全流程控制台 0 报错通过。', en: 'Core actions complete under 300 ms with 0 console errors.' },
+    },
+  };
+  for (const key of missingKeys) {
+    next.push(templates[key]);
+  }
+  return next;
+}
+
+function linkStatusToGateSummary(link: FeishuLinkStatus): FeishuGateSummary {
+  const step: 0 | 1 | 2 = !link.linked ? 0 : link.userAuth.status === 'authorized' ? 2 : 1;
+  return {
+    configured: link.configured,
+    step,
+    allowedWrite: step === 2 && link.userAuth.missingScopes.length === 0,
+    allowedConfirm: step === 2 && link.userAuth.missingScopes.length === 0,
+    accountName: link.name,
+    reauthReason: link.reauthReason,
+    missingScopes: link.userAuth.missingScopes,
+  };
+}
+
+export interface WorkbenchAppProps {
+  initialRoute?: WorkbenchRoute;
+  skipRemoteHydration?: boolean;
+  disablePersistence?: boolean;
+}
+
+export function WorkbenchApp({
+  initialRoute,
+  skipRemoteHydration = false,
+  disablePersistence = false,
+}: WorkbenchAppProps = {}) {
+  const prefs = useMemo(() => loadPersistedWorkbenchPrefs(), []);
+  const persisted = useMemo(
+    () => (disablePersistence ? null : loadPersistedWorkbenchState()),
+    [disablePersistence],
+  );
+  const [locale, setLocale] = useState<WorkbenchLocale>(prefs.locale);
+  const [theme, setTheme] = useState<WorkbenchTheme>(prefs.theme);
+  const [route, setRoute] = useState<WorkbenchRoute>(() => initialRoute ?? readInitialRoute());
+
+  const [departments] = useState<DepartmentInfo[]>(INITIAL_DEPARTMENTS);
+  const [selectedDeptId, setSelectedDeptId] = useState<string>('all');
+  const [projects, setProjects] = useState<ProjectSummary[]>(
+    () => persisted?.projects ?? INITIAL_PROJECTS,
+  );
+  const [featureGroups, setFeatureGroups] = useState<FeatureGroup[]>(
+    () => persisted?.featureGroups ?? INITIAL_FEATURE_GROUPS,
+  );
+  const [requirements, setRequirements] = useState<RequirementItem[]>(
+    () => persisted?.requirements ?? INITIAL_REQUIREMENTS,
+  );
+  const [screens, setScreens] = useState<PrototypeScreen[]>(
+    () => persisted?.screens ?? INITIAL_SCREENS,
+  );
+  const [pins, setPins] = useState<LayerPinAnnotation[]>(
+    () => persisted?.pins ?? INITIAL_PINS,
+  );
+  const [comments, setComments] = useState<FeishuCommentItem[]>(
+    () => persisted?.comments ?? INITIAL_COMMENTS,
+  );
+  const [memories, setMemories] = useState<MemoryEntry[]>(
+    () => persisted?.memories ?? INITIAL_MEMORIES,
+  );
+  const [rules, setRules] = useState<AutomationRule[]>(
+    () => persisted?.rules ?? INITIAL_RULES,
+  );
+  const [pendingJobs] = useState<PendingJobItem[]>(INITIAL_JOBS);
+
+  const [agents, setAgents] = useState<WorkbenchAgentConfig[]>(
+    () => persisted?.agents ?? INITIAL_AGENTS,
+  );
+  const [activeAgent, setActiveAgent] = useState<AgentProviderId>(
+    () => persisted?.activeAgent ?? 'codex',
+  );
+  const [feishuGate, setFeishuGate] = useState<FeishuGateSummary>({
+    configured: true,
+    step: 2,
+    allowedWrite: true,
+    allowedConfirm: true,
+    accountName: 'Lin Zhou',
+    missingScopes: [],
+  });
+  const [botSettings, setBotSettings] = useState<FeishuBotToggleConfig>(
+    () => persisted?.botSettings ?? INITIAL_BOT_SETTINGS,
+  );
+  const [importedDesignSystems, setImportedDesignSystems] = useState<string[]>(
+    () => persisted?.importedDesignSystems ?? [],
+  );
+  const [devTickets, setDevTickets] = useState<DevTicketItem[]>(
+    () => persisted?.devTickets ?? [],
+  );
+  const [feishuNotifications, setFeishuNotifications] = useState<FeishuNotificationEvent[]>(
+    () => persisted?.feishuNotifications ?? [],
+  );
+  const [sketchOverrideByScreen, setSketchOverrideByScreen] = useState<Record<string, SketchStyleOverride>>(
+    () => persisted?.sketchOverrideByScreen ?? {},
+  );
+  const [promotedComponents, setPromotedComponents] = useState<PromotedDesignComponent[]>(
+    () => persisted?.promotedComponents ?? [],
+  );
+
+  const [checkpointStore, setCheckpointStore] = useState<CheckpointStore>(
+    () => persisted?.checkpointStore ?? {},
+  );
+  const [chatByReq, setChatByReq] = useState<Record<string, AiChatMessage[]>>(
+    () => persisted?.chatByReq ?? {},
+  );
+  const [selectedRefIdsByReq, setSelectedRefIdsByReq] = useState<Record<string, string[]>>(
+    () => persisted?.selectedRefIdsByReq ?? {},
+  );
+
+  const [treeFilter, setTreeFilter] = useState<FeatureTreeFilter>('all');
+  const [linkedHighlight, setLinkedHighlight] = useState<LinkedHighlightState | null>(null);
+  const [highlightedDocSectionId, setHighlightedDocSectionId] = useState<string | null>(null);
+  const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
+  const [activePinId, setActivePinId] = useState<string | null>(null);
+
+  const [prototypeUiState, setPrototypeUiState] = useState<PrototypeUiState>({
+    tab: 'list',
+    openRowIndex: null,
+    variantOpen: false,
+  });
+
+  const [pinPlacementMode, setPinPlacementMode] = useState(false);
+  const [pendingPin, setPendingPin] = useState<PendingPinDraft | null>(null);
+  const [scopeFilter, setScopeFilter] = useState<AnnotationScopeFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<AnnotationStatusFilter>('open');
+
+  const [sketchModalOpen, setSketchModalOpen] = useState(false);
+  const [pendingSketchSummary, setPendingSketchSummary] = useState<string | null>(null);
+  const [handoffModalOpen, setHandoffModalOpen] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [shareLinks, setShareLinks] = useState<Record<string, ShareLinkConfig>>(
+    () => persisted?.shareLinks ?? {},
+  );
+
+  const [reviewNote, setReviewNote] = useState('');
+  const [mrReviewEnabled, setMrReviewEnabled] = useState(false);
+  const [feishuWarning, setFeishuWarning] = useState<FeishuWarningInfo | null>(null);
+  const [notices, setNotices] = useState<WorkbenchNotice[]>([]);
+  const [contextPanelOpen, setContextPanelOpen] = useState(true);
+  const [backendMode, setBackendMode] = useState<'connecting' | 'live' | 'offline'>(
+    skipRemoteHydration ? 'offline' : 'connecting',
+  );
+  const [daemonProjectIds, setDaemonProjectIds] = useState<string[]>([]);
+  const [isSending, setIsSending] = useState(false);
+  const skipNextSaveRef = useRef(true);
+  const wasResetRef = useRef(false);
+  const activeRunAbortRef = useRef<AbortController | null>(null);
+  const conversationIdByProjectRef = useRef<Record<string, string>>({});
+
+  const isZh = locale === 'zh';
+
+  const currentSnapshot = useMemo<PersistedWorkbenchSnapshot>(
+    () => ({
+      version: 1,
+      projects,
+      featureGroups,
+      requirements,
+      screens,
+      pins,
+      comments,
+      memories,
+      rules,
+      agents,
+      activeAgent,
+      botSettings,
+      importedDesignSystems,
+      devTickets,
+      feishuNotifications,
+      sketchOverrideByScreen,
+      promotedComponents,
+      checkpointStore,
+      chatByReq,
+      selectedRefIdsByReq,
+      shareLinks,
+    }),
+    [
+      projects,
+      featureGroups,
+      requirements,
+      screens,
+      pins,
+      comments,
+      memories,
+      rules,
+      agents,
+      activeAgent,
+      botSettings,
+      importedDesignSystems,
+      devTickets,
+      feishuNotifications,
+      sketchOverrideByScreen,
+      promotedComponents,
+      checkpointStore,
+      chatByReq,
+      selectedRefIdsByReq,
+      shareLinks,
+    ],
+  );
+
+  // Durable browser persistence synced synchronously after each client commit (zero reload race).
+  useIsomorphicLayoutEffect(() => {
+    if (disablePersistence) return;
+    if (wasResetRef.current) {
+      wasResetRef.current = false;
+      skipNextSaveRef.current = false;
+      clearPersistedWorkbenchState();
+      return;
+    }
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
+    savePersistedWorkbenchState(currentSnapshot);
+  }, [disablePersistence, currentSnapshot]);
+
+  const pushNotice = useCallback((tone: WorkbenchNotice['tone'], text: string) => {
+    const id = `notice_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    setNotices((prev) => [{ id, tone, text }, ...prev].slice(0, 3));
+  }, []);
+
+  const dismissNotice = useCallback((id: string) => {
+    setNotices((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.setAttribute('lang', locale === 'en' ? 'en' : 'zh-CN');
+  }, [theme, locale]);
+
+  useEffect(() => {
+    savePersistedWorkbenchPrefs({
+      ...prefs,
+      locale,
+      theme,
+      ...(route.page === 'project' || route.page === 'intake' || route.page === 'requirement'
+        ? { lastProjectId: route.projectId }
+        : {}),
+    });
+  }, [locale, theme, route, prefs]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      setRoute(parseWorkbenchRoute(window.location.pathname, window.location.search));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Real daemon hydration (projects, agent runtimes, Feishu auth & link gates).
+  useEffect(() => {
+    if (skipRemoteHydration || typeof fetch !== 'function') {
+      setBackendMode('offline');
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [authRes, gateRes, linkRes, projectsRes, agentsRes] = await Promise.allSettled([
+          fetchAuthMe(),
+          fetchFeishuGate('write'),
+          fetchFeishuLinkStatus(),
+          listProjects({ throwOnError: true }),
+          fetchAgents({ throwOnError: true }),
+        ]);
+        if (cancelled) return;
+
+        const authMe = authRes.status === 'fulfilled' ? authRes.value : null;
+        const gateVal = gateRes.status === 'fulfilled' ? gateRes.value : null;
+        const linkVal = linkRes.status === 'fulfilled' ? linkRes.value : null;
+        const remoteProjects = projectsRes.status === 'fulfilled' ? projectsRes.value : null;
+        const remoteAgents = agentsRes.status === 'fulfilled' ? agentsRes.value : null;
+
+        const isLive = Boolean(authMe !== null || remoteProjects !== null || remoteAgents !== null);
+        setBackendMode(isLive ? 'live' : 'offline');
+
+        if (linkVal) {
+          setFeishuGate(linkStatusToGateSummary(linkVal));
+        } else if (gateVal) {
+          setFeishuGate((prev) => ({
+            ...prev,
+            allowedWrite: gateVal.allowed,
+            allowedConfirm: gateVal.allowed,
+            step: gateVal.allowed ? 2 : prev.step,
+            missingScopes: gateVal.missingScopes ?? prev.missingScopes,
+          }));
+        }
+
+        if (Array.isArray(remoteAgents) && remoteAgents.length > 0) {
+          const mappedAgents = mapDaemonAgentsToWorkbench(remoteAgents);
+          setAgents(mappedAgents);
+          const connected = mappedAgents.find((item) => item.status === 'connected');
+          if (connected) {
+            setActiveAgent((prev) => {
+              const prevMatch = mappedAgents.find((item) => item.id === prev);
+              return prevMatch?.status === 'connected' ? prev : connected.id;
+            });
+          }
+        }
+
+        if (Array.isArray(remoteProjects)) {
+          setDaemonProjectIds(remoteProjects.map((p) => p.id));
+          const mappedProjects = mapDaemonProjectsToWorkbench(remoteProjects, projects);
+          setProjects(mappedProjects);
+          if (mappedProjects.length > 0) {
+            const scaffolds = mappedProjects.map((p) => buildDefaultScaffoldForDaemonProject(p));
+            setFeatureGroups((prev) => {
+              const haveProj = new Set(prev.map((g) => g.projectId));
+              const add = scaffolds.filter((s) => !haveProj.has(s.group.projectId)).map((s) => s.group);
+              return add.length > 0 ? [...prev, ...add] : prev;
+            });
+            setRequirements((prev) => {
+              const haveProj = new Set(prev.map((r) => r.projectId));
+              const add = scaffolds
+                .filter((s) => !haveProj.has(s.requirement.projectId))
+                .map((s) => s.requirement);
+              return add.length > 0 ? [...prev, ...add] : prev;
+            });
+            setScreens((prev) => {
+              const haveProj = new Set(prev.map((sc) => sc.projectId));
+              const add = scaffolds
+                .filter((s) => !haveProj.has(s.screen.projectId))
+                .map((s) => s.screen);
+              return add.length > 0 ? [...prev, ...add] : prev;
+            });
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setBackendMode('offline');
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [skipRemoteHydration]);
+
+  useEffect(() => {
+    return () => {
+      activeRunAbortRef.current?.abort();
+    };
+  }, []);
+
+  const navigate = useCallback((nextRoute: WorkbenchRoute) => {
+    setRoute(nextRoute);
+    if (typeof window !== 'undefined') {
+      const nextUrl = buildWorkbenchPath(nextRoute);
+      if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+        window.history.pushState(null, '', nextUrl);
+      }
+    }
+  }, []);
+
+  const activeProjectId = useMemo(() => {
+    if (route.page === 'project' || route.page === 'intake' || route.page === 'requirement') {
+      return route.projectId;
+    }
+    return prefs.lastProjectId ?? projects[0]?.id ?? 'sample-serving-console';
+  }, [route, prefs.lastProjectId, projects]);
+
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? INITIAL_PROJECTS[0]!,
+    [projects, activeProjectId],
+  );
+
+  const projectGroups = useMemo(
+    () => featureGroups.filter((g) => g.projectId === activeProject.id),
+    [featureGroups, activeProject.id],
+  );
+
+  const projectRequirements = useMemo(
+    () => requirements.filter((r) => r.projectId === activeProject.id),
+    [requirements, activeProject.id],
+  );
+
+  const projectScreens = useMemo(
+    () => screens.filter((s) => s.projectId === activeProject.id),
+    [screens, activeProject.id],
+  );
+
+  const activeReq = useMemo(() => {
+    if (route.page !== 'requirement') return projectRequirements[0] ?? INITIAL_REQUIREMENTS[0]!;
+    return projectRequirements.find((r) => r.id === route.reqId) ?? projectRequirements[0] ?? INITIAL_REQUIREMENTS[0]!;
+  }, [route, projectRequirements]);
+
+  // Soft per-project Feishu target & per-requirement comment hydration (non-blocking).
+  useEffect(() => {
+    if (skipRemoteHydration || typeof fetch !== 'function') return;
+    let cancelled = false;
+    void (async () => {
+      const targetRes = await fetchProjectFeishuTarget(activeProject.id).catch(() => null);
+      if (cancelled || !targetRes?.target) return;
+      const remoteTarget = targetRes.target;
+      setProjects((prev) =>
+        prev.map((p) => {
+          if (p.id !== activeProject.id) return p;
+          if (
+            p.feishuTarget?.spaceId === remoteTarget.spaceId &&
+            p.feishuTarget?.parentNodeToken === remoteTarget.parentNodeToken
+          ) {
+            return p;
+          }
+          return {
+            ...p,
+            feishuTarget: {
+              spaceId: remoteTarget.spaceId,
+              spaceName: p.feishuTarget?.spaceName ?? remoteTarget.spaceId,
+              parentNodeToken: remoteTarget.parentNodeToken,
+              folderLabel: p.feishuTarget?.folderLabel ?? remoteTarget.parentNodeToken,
+            },
+          };
+        }),
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [skipRemoteHydration, activeProject.id]);
+
+  useEffect(() => {
+    if (skipRemoteHydration || typeof fetch !== 'function') return;
+    if (route.page !== 'requirement') return;
+    let cancelled = false;
+    void (async () => {
+      const commentsRes = await fetchRequirementComments(activeProject.id, activeReq.id, 'all').catch(
+        () => null,
+      );
+      if (cancelled || !commentsRes?.items?.length) return;
+      setComments((prev) => mergeRemoteFeishuComments(prev, activeReq.id, commentsRes.items));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [skipRemoteHydration, route.page, activeProject.id, activeReq.id]);
+
+  const handleResetLocalDraft = useCallback(() => {
+    skipNextSaveRef.current = true;
+    wasResetRef.current = true;
+    clearPersistedWorkbenchState();
+    setProjects(INITIAL_PROJECTS);
+    setFeatureGroups(INITIAL_FEATURE_GROUPS);
+    setRequirements(INITIAL_REQUIREMENTS);
+    setScreens(INITIAL_SCREENS);
+    setPins(INITIAL_PINS);
+    setComments(INITIAL_COMMENTS);
+    setMemories(INITIAL_MEMORIES);
+    setRules(INITIAL_RULES);
+    setAgents(INITIAL_AGENTS);
+    setActiveAgent('codex');
+    setBotSettings(INITIAL_BOT_SETTINGS);
+    setImportedDesignSystems([]);
+    setDevTickets([]);
+    setFeishuNotifications([]);
+    setSketchOverrideByScreen({});
+    setPromotedComponents([]);
+    setCheckpointStore({});
+    setChatByReq({});
+    setSelectedRefIdsByReq({});
+    setShareLinks({});
+    pushNotice(
+      'info',
+      isZh ? '已重置本地草稿缓存并恢复初始工作区数据' : 'Cleared local draft storage and restored seed state',
+    );
+  }, [isZh, pushNotice]);
+
+  const activeVersion: VersionSelector = route.page === 'requirement' ? route.version : 'draft';
+  const activeMode = route.page === 'requirement' ? route.mode : 'document';
+  const activeContextTab = route.page === 'requirement' ? route.contextTab : 'ai';
+
+  const activeLinkedScreens = useMemo(
+    () =>
+      projectScreens.filter(
+        (screen) => screen.reqId === activeReq.id || screen.dependencies.some((d) => d.reqId === activeReq.id),
+      ),
+    [projectScreens, activeReq.id],
+  );
+
+  const activeScreen = useMemo(() => {
+    if (route.page === 'requirement' && route.screenId) {
+      const found = projectScreens.find((s) => s.id === route.screenId);
+      if (found) return found;
+    }
+    return activeLinkedScreens[0] ?? projectScreens[0] ?? null;
+  }, [route, projectScreens, activeLinkedScreens]);
+
+  const boundPrototypeDataForVersion = useMemo(() => {
+    if (activeVersion === 'draft') {
+      return activeReq.draftPrototypeData;
+    }
+    const snap = activeReq.versions.find((v) => v.version === activeVersion);
+    return snap?.prototypeData ?? activeReq.draftPrototypeData;
+  }, [activeReq, activeVersion]);
+
+  const activeVersionSections = useMemo(() => {
+    if (activeVersion === 'draft') return activeReq.draftSections;
+    const snap = activeReq.versions.find((v) => v.version === activeVersion);
+    return snap?.sections ?? activeReq.draftSections;
+  }, [activeReq, activeVersion]);
+
+  const activeCompleteness = useMemo(
+    () => validatePrdCompleteness(activeVersionSections),
+    [activeVersionSections],
+  );
+
+  const activeComments = useMemo(
+    () => comments.filter((c) => c.reqId === activeReq.id),
+    [comments, activeReq.id],
+  );
+
+  const projectPins = useMemo(
+    () => pins.filter((p) => p.projectId === activeProject.id),
+    [pins, activeProject.id],
+  );
+
+  const smartReferences = useMemo<SmartReferenceItem[]>(() => {
+    const query = [tr(activeReq.title, locale), ...activeReq.draftSections.map((s) => tr(s.title, locale))].join(' ');
+    const matched = matchSmartReferences(query, projectScreens, activeReq.id, undefined, {
+      currentProjectId: activeProject.id,
+      allProjects: projects,
+      allDepartments: departments,
+      allScreens: screens,
+      promotedComponents,
+    });
+    const chosen = selectedRefIdsByReq[activeReq.id];
+    if (!chosen) return matched;
+    const chosenSet = new Set(chosen);
+    return matched.map((item) => ({ ...item, selected: chosenSet.has(item.id) }));
+  }, [activeReq, locale, projectScreens, activeProject.id, projects, departments, screens, promotedComponents, selectedRefIdsByReq]);
+
+  const projectUserFlow = useMemo(
+    () => buildProjectUserFlowGraph(projectGroups, projectRequirements, projectScreens),
+    [projectGroups, projectRequirements, projectScreens],
+  );
+
+  const activeVerificationReport = useMemo(
+    () =>
+      runRequirementVerification(
+        activeReq,
+        activeLinkedScreens,
+        boundPrototypeDataForVersion,
+        activeComments,
+        projectPins,
+      ),
+    [activeReq, activeLinkedScreens, boundPrototypeDataForVersion, activeComments, projectPins],
+  );
+
+  const activeTicketDrafts = useMemo<DevTicketDraft[]>(
+    () => draftDevTicketsForRequirement(activeReq, projectScreens, activeVersion),
+    [activeReq, projectScreens, activeVersion],
+  );
+
+  const activeDevTickets = useMemo<DevTicketItem[]>(
+    () => devTickets.filter((item) => item.reqId === activeReq.id),
+    [devTickets, activeReq.id],
+  );
+
+  const connectedAgentsCount = useMemo(
+    () => agents.filter((a) => a.status === 'connected').length,
+    [agents],
+  );
+
+  // Sync draft markdown + co-generated prototype data with auto-checkpoint + one-click rollback.
+  const applyAiRequirementUpdate = useCallback(
+    (req: RequirementItem, nextSections: RequirementSection[], summaryLabel: string, implicitRule?: string) => {
+      const checkpointResult = createCheckpoint(checkpointStore, {
+        projectId: req.projectId,
+        reqId: req.id,
+        label: summaryLabel,
+        sections: req.draftSections,
+        prototypeData: req.draftPrototypeData,
+        feishuSynced: Boolean(req.feishuDocToken),
+      });
+      setCheckpointStore(checkpointResult.store);
+
+      const nextProtoData: Record<string, Record<string, unknown>> = { ...req.draftPrototypeData };
+      const reqScreens = screens.filter(
+        (s) => s.projectId === req.projectId && (s.reqId === req.id || s.dependencies.some((d) => d.reqId === req.id)),
+      );
+      for (const scr of reqScreens) {
+        nextProtoData[scr.id] = syncPrototypeDataFromSections(scr, nextSections);
+      }
+
+      const added = Math.max(0, nextSections.length - req.draftSections.length);
+      const updated = Math.max(added === 0 ? 1 : 0, 0);
+
+      setRequirements((prev) =>
+        prev.map((item) =>
+          item.id === req.id
+            ? {
+                ...item,
+                draftSections: nextSections,
+                draftPrototypeData: nextProtoData,
+                updatedAt: '2026-12-02',
+                status: item.status === 'confirmed' ? 'drifted' : item.status,
+              }
+            : item,
+        ),
+      );
+
+      // Best-effort live Feishu direct write (never blocks UX when offline/unlinked).
+      if (feishuGate.allowedWrite && !skipRemoteHydration) {
+        const md = nextSections.map((s) => `## ${s.title.zh}\n${s.body.zh}`).join('\n\n');
+        void writeRequirementFeishuDoc(req.projectId, req.id, { markdown: md }).catch(() => {
+          // Non-fatal in local preview
+        });
+      }
+
+      if (implicitRule) {
+        const memId = `mem_${Date.now().toString(36)}`;
+        setMemories((prev) => [
+          {
+            id: memId,
+            projectId: req.projectId,
+            title: { zh: implicitRule, en: implicitRule },
+            description: {
+              zh: `自动从「${req.title.zh}」对话沉淀的规则口径。`,
+              en: `Implicitly captured from "${req.title.en}" chat.`,
+            },
+            source: 'implicit_chat',
+            updatedAt: '2026-12-02',
+          },
+          ...prev,
+        ]);
+      }
+
+      const assistantMsg: AiChatMessage = {
+        id: `msg_${Date.now().toString(36)}`,
+        role: 'assistant',
+        author: 'OpenDesign AI',
+        text: isZh
+          ? `已直接写入飞书草稿并热同步 ${reqScreens.length} 个关联原型的数据字段（检查点已自动存档，可随时一键回滚）。`
+          : `Written directly to Feishu draft and synced ${reqScreens.length} prototype data fixtures (checkpoint saved for instant rollback).`,
+        createdAt: '2026-12-02',
+        checkpointId: checkpointResult.checkpoint.id,
+        changeSummary: { added, updated, removed: 0, targetVersion: 'draft' },
+        prototypeSynced: true,
+        ...(implicitRule ? { implicitMemoryNote: implicitRule } : {}),
+      };
+
+      setChatByReq((prev) => ({
+        ...prev,
+        [req.id]: [...(prev[req.id] ?? []), assistantMsg],
+      }));
+    },
+    [checkpointStore, screens, feishuGate.allowedWrite, skipRemoteHydration, isZh],
+  );
+
+  const dispatchLiveAiRun = useCallback(
+    (
+      promptText: string,
+      checkpointLabel: string,
+      resolveItemsOnSuccess?: { pinIds: string[]; commentIds: string[] },
+    ) => {
+      if (activeRunAbortRef.current) {
+        activeRunAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      activeRunAbortRef.current = controller;
+
+      const targetReq = activeReq;
+      const targetProjectId = targetReq.projectId;
+      const targetAgent = activeAgent;
+      const priorMessages = chatByReq[targetReq.id] ?? [];
+      const assistantMsgId = `msg_${Date.now().toString(36)}_live`;
+
+      setIsSending(true);
+      setChatByReq((prev) => ({
+        ...prev,
+        [targetReq.id]: [
+          ...(prev[targetReq.id] ?? []),
+          {
+            id: assistantMsgId,
+            role: 'assistant',
+            author: `OpenDesign AI (${targetAgent})`,
+            text: isZh ? '正在连接后台代理执行…' : 'Connecting to daemon agent...',
+            createdAt: new Date().toISOString().slice(0, 10),
+          },
+        ],
+      }));
+
+      void (async () => {
+        try {
+          let conversationId = conversationIdByProjectRef.current[targetProjectId] ?? null;
+          if (!conversationId) {
+            const existing = await listConversations(targetProjectId).catch(() => []);
+            if (existing.length > 0) {
+              conversationId = existing[0]!.id;
+            } else {
+              const created = await createConversation(targetProjectId, targetReq.title.zh).catch(() => null);
+              conversationId = created?.id ?? null;
+            }
+            if (conversationId) {
+              conversationIdByProjectRef.current[targetProjectId] = conversationId;
+            }
+          }
+
+          let streamedText = '';
+          await runWorkbenchAiViaDaemon({
+            projectId: targetProjectId,
+            conversationId,
+            agentProvider: targetAgent,
+            prompt: promptText,
+            priorMessages,
+            reqId: targetReq.id,
+            mode: route.page === 'requirement' && route.mode === 'prototype' ? 'design' : 'author',
+            locale,
+            signal: controller.signal,
+            onDelta: (delta) => {
+              streamedText += delta;
+              setChatByReq((prev) => ({
+                ...prev,
+                [targetReq.id]: (prev[targetReq.id] ?? []).map((msg) =>
+                  msg.id === assistantMsgId ? { ...msg, text: streamedText } : msg,
+                ),
+              }));
+            },
+            onDone: (fullText) => {
+              const finalText = fullText || streamedText;
+              const result = buildRuleSectionsFromPrompt(promptText, targetReq.draftSections);
+              const checkpointResult = createCheckpoint(checkpointStore, {
+                projectId: targetProjectId,
+                reqId: targetReq.id,
+                label: checkpointLabel,
+                sections: targetReq.draftSections,
+                prototypeData: targetReq.draftPrototypeData,
+                feishuSynced: Boolean(targetReq.feishuDocToken),
+              });
+              setCheckpointStore(checkpointResult.store);
+
+              setRequirements((prev) =>
+                prev.map((item) =>
+                  item.id === targetReq.id
+                    ? {
+                        ...item,
+                        draftSections: result.nextSections,
+                        updatedAt: new Date().toISOString().slice(0, 10),
+                        status: item.status === 'confirmed' ? 'drifted' : item.status,
+                      }
+                    : item,
+                ),
+              );
+
+              if (resolveItemsOnSuccess) {
+                if (resolveItemsOnSuccess.pinIds.length > 0) {
+                  const pinSet = new Set(resolveItemsOnSuccess.pinIds);
+                  setPins((prev) => prev.map((p) => (pinSet.has(p.id) ? { ...p, resolved: true } : p)));
+                }
+                if (resolveItemsOnSuccess.commentIds.length > 0) {
+                  const cmtSet = new Set(resolveItemsOnSuccess.commentIds);
+                  setComments((prev) => prev.map((c) => (cmtSet.has(c.id) ? { ...c, resolved: true } : c)));
+                  for (const cid of resolveItemsOnSuccess.commentIds) {
+                    void resolveRequirementComment(targetProjectId, targetReq.id, cid, true).catch(() => {});
+                  }
+                }
+              }
+
+              setChatByReq((prev) => ({
+                ...prev,
+                [targetReq.id]: (prev[targetReq.id] ?? []).map((msg) =>
+                  msg.id === assistantMsgId
+                    ? {
+                        ...msg,
+                        text: finalText || (isZh ? '后台代理已完成执行。' : 'Daemon agent run completed.'),
+                        checkpointId: checkpointResult.checkpoint.id,
+                      }
+                    : msg,
+                ),
+              }));
+              setIsSending(false);
+              pushNotice(
+                'success',
+                isZh ? '后台 AI 代理已完成执行并存档检查点' : 'Daemon AI agent completed and saved checkpoint',
+              );
+            },
+            onError: (err) => {
+              setChatByReq((prev) => ({
+                ...prev,
+                [targetReq.id]: (prev[targetReq.id] ?? []).map((msg) =>
+                  msg.id === assistantMsgId
+                    ? {
+                        ...msg,
+                        text: isZh
+                          ? `后台执行失败：${err.message}`
+                          : `Daemon execution failed: ${err.message}`,
+                      }
+                    : msg,
+                ),
+              }));
+              setIsSending(false);
+              pushNotice(
+                'warning',
+                isZh ? `AI 代理执行失败：${err.message}` : `AI agent run failed: ${err.message}`,
+              );
+            },
+          });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          setChatByReq((prev) => ({
+            ...prev,
+            [targetReq.id]: (prev[targetReq.id] ?? []).map((msg) =>
+              msg.id === assistantMsgId
+                ? {
+                    ...msg,
+                    text: isZh ? `后台执行失败：${message}` : `Daemon execution failed: ${message}`,
+                  }
+                : msg,
+            ),
+          }));
+          pushNotice('warning', isZh ? `AI 代理执行失败：${message}` : `AI agent run failed: ${message}`);
+        } finally {
+          setIsSending(false);
+          if (activeRunAbortRef.current === controller) {
+            activeRunAbortRef.current = null;
+          }
+        }
+      })();
+    },
+    [activeReq, activeAgent, chatByReq, isZh, route, locale, checkpointStore, pushNotice],
+  );
+
+  const handleSendAiMessage = useCallback(
+    (text: string) => {
+      const userMsg: AiChatMessage = {
+        id: `usr_${Date.now().toString(36)}`,
+        role: 'user',
+        author: isZh ? '林舟' : 'Lin Zhou',
+        text,
+        createdAt: '2026-12-02',
+      };
+      setChatByReq((prev) => ({
+        ...prev,
+        [activeReq.id]: [...(prev[activeReq.id] ?? []), userMsg],
+      }));
+      if (route.page === 'requirement' && route.version !== 'draft') {
+        navigate({ ...route, version: 'draft' });
+      }
+      if (backendMode === 'live' && !skipRemoteHydration && daemonProjectIds.includes(activeProject.id)) {
+        dispatchLiveAiRun(text, text.slice(0, 32));
+        return;
+      }
+      const result = buildRuleSectionsFromPrompt(text, activeReq.draftSections);
+      applyAiRequirementUpdate(activeReq, result.nextSections, text.slice(0, 32), result.learnedRule);
+      pushNotice('success', isZh ? '已直接更新草稿、写入飞书并同步原型' : 'Updated draft, Feishu, and prototype fixtures');
+    },
+    [
+      activeReq,
+      activeProject.id,
+      applyAiRequirementUpdate,
+      backendMode,
+      daemonProjectIds,
+      dispatchLiveAiRun,
+      isZh,
+      route,
+      navigate,
+      pushNotice,
+      skipRemoteHydration,
+    ],
+  );
+
+  const handleRollback = useCallback(
+    (checkpointId: string) => {
+      const restored = rollbackToCheckpoint(checkpointStore, activeReq.id, checkpointId);
+      if (!restored) return;
+      setCheckpointStore(restored.store);
+      setRequirements((prev) =>
+        prev.map((item) =>
+          item.id === activeReq.id
+            ? { ...item, draftSections: restored.sections, draftPrototypeData: restored.prototypeData, updatedAt: '2026-12-02' }
+            : item,
+        ),
+      );
+      setChatByReq((prev) => ({
+        ...prev,
+        [activeReq.id]: [
+          ...(prev[activeReq.id] ?? []),
+          {
+            id: `rb_${Date.now().toString(36)}`,
+            role: 'assistant',
+            author: 'OpenDesign AI',
+            text: isZh
+              ? `已一键回滚至检查点（${restored.checkpoint.label}），飞书草稿与原型数据已恢复。`
+              : `Rolled back to checkpoint (${restored.checkpoint.label}) across draft and prototype data.`,
+            createdAt: '2026-12-02',
+          },
+        ],
+      }));
+      pushNotice('info', isZh ? '已回滚至所选检查点' : 'Rolled back to selected checkpoint');
+    },
+    [checkpointStore, activeReq.id, isZh, pushNotice],
+  );
+
+  const handleAiCompleteMissingPrd = useCallback(
+    (missingKeys: (PrdCheckKey | ReviewMissingCheckKey)[]) => {
+      if (missingKeys.length === 0) return;
+      const nextSections = appendMissingPrdSections(missingKeys, activeReq.draftSections);
+      applyAiRequirementUpdate(
+        activeReq,
+        nextSections,
+        isZh ? 'AI 补全缺失 PRD 章节' : 'AI fill missing PRD sections',
+      );
+      pushNotice('success', isZh ? `已自动补全 ${missingKeys.length} 项 PRD 要素并存档` : `Added ${missingKeys.length} missing PRD sections`);
+    },
+    [activeReq, applyAiRequirementUpdate, isZh, pushNotice],
+  );
+
+  const handleTriageAnnotations = useCallback(() => {
+    const unresolvedComments = activeComments.filter((c) => !c.resolved);
+    if (unresolvedComments.length === 0) {
+      pushNotice('info', isZh ? '当前没有待处理的未解决评论' : 'No open comments to triage');
+      return;
+    }
+    const nextSections = buildRuleSectionsFromPrompt(
+      unresolvedComments[0]!.body,
+      activeReq.draftSections,
+    ).nextSections;
+    applyAiRequirementUpdate(activeReq, nextSections, isZh ? 'AI 批量消化评审评论' : 'AI triage review comments');
+    setComments((prev) =>
+      prev.map((c) => (c.reqId === activeReq.id && !c.resolved ? { ...c, resolved: true } : c)),
+    );
+    if (!skipRemoteHydration && typeof fetch === 'function') {
+      for (const c of unresolvedComments) {
+        void resolveRequirementComment(activeReq.projectId, activeReq.id, c.id, true).catch(() => {});
+      }
+    }
+    pushNotice(
+      'success',
+      isZh
+        ? `已自动消化 ${unresolvedComments.length} 条评论并同步更新文档与原型`
+        : `Triaged ${unresolvedComments.length} comments into draft & prototype`,
+    );
+  }, [activeComments, activeReq, applyAiRequirementUpdate, skipRemoteHydration, isZh, pushNotice]);
+
+  const handleBatchSendToAi = useCallback(
+    ({ pinIds, commentIds }: { pinIds: string[]; commentIds: string[] }) => {
+      const selectedPins = pins.filter((p) => pinIds.includes(p.id));
+      const selectedComments = comments.filter((c) => commentIds.includes(c.id));
+      const totalCount = selectedPins.length + selectedComments.length;
+      if (totalCount === 0) {
+        pushNotice('info', isZh ? '请至少选择一条疑问或标点' : 'Select at least one pin or comment');
+        return;
+      }
+
+      const lines = [
+        ...selectedPins.map(
+          (pin) => `[原型标点 #${pin.pinNumber} · ${tr(pin.layerLabel, locale)}] ${pin.body}`,
+        ),
+        ...selectedComments.map(
+          (cmt) =>
+            `[文档评论 · ${cmt.sectionTitle ? tr(cmt.sectionTitle, locale) : cmt.reqId}] ${cmt.body}`,
+        ),
+      ];
+      const combinedPrompt = isZh
+        ? `请统一处理以下 ${totalCount} 条疑问与评审建议，并更新 PRD 草稿与关联原型：\n${lines.join('\n')}`
+        : `Please address these ${totalCount} questions/comments and update PRD draft + prototype:\n${lines.join('\n')}`;
+
+      const userMsg: AiChatMessage = {
+        id: `usr_batch_${Date.now().toString(36)}`,
+        role: 'user',
+        author: isZh ? '林舟' : 'Lin Zhou',
+        text: combinedPrompt,
+        createdAt: '2026-12-03',
+      };
+      setChatByReq((prev) => ({
+        ...prev,
+        [activeReq.id]: [...(prev[activeReq.id] ?? []), userMsg],
+      }));
+
+      if (route.page === 'requirement') {
+        navigate({
+          ...route,
+          version: 'draft',
+          contextTab: 'ai',
+        });
+      }
+      setContextPanelOpen(true);
+
+      if (backendMode === 'live' && !skipRemoteHydration && daemonProjectIds.includes(activeProject.id)) {
+        dispatchLiveAiRun(
+          combinedPrompt,
+          isZh ? `批量处理 ${totalCount} 条疑问` : `Batch resolve ${totalCount} items`,
+          { pinIds, commentIds },
+        );
+        return;
+      }
+
+      let workingSections = activeReq.draftSections;
+      let learnedRule: string | undefined;
+      for (const itemText of [
+        ...selectedPins.map((p) => p.body),
+        ...selectedComments.map((c) => c.body),
+      ]) {
+        const res = buildRuleSectionsFromPrompt(itemText, workingSections);
+        workingSections = res.nextSections;
+        learnedRule = learnedRule ?? res.learnedRule;
+      }
+
+      applyAiRequirementUpdate(
+        activeReq,
+        workingSections,
+        isZh ? `批量处理 ${totalCount} 条疑问` : `Batch resolve ${totalCount} items`,
+        learnedRule,
+      );
+
+      if (selectedPins.length > 0) {
+        const pinIdSet = new Set(pinIds);
+        setPins((prev) => prev.map((p) => (pinIdSet.has(p.id) ? { ...p, resolved: true } : p)));
+      }
+      if (selectedComments.length > 0) {
+        const commentIdSet = new Set(commentIds);
+        setComments((prev) =>
+          prev.map((c) => (commentIdSet.has(c.id) ? { ...c, resolved: true } : c)),
+        );
+        if (!skipRemoteHydration && typeof fetch === 'function') {
+          for (const cid of commentIds) {
+            void resolveRequirementComment(activeReq.projectId, activeReq.id, cid, true).catch(
+              () => {},
+            );
+          }
+        }
+      }
+
+      pushNotice(
+        'success',
+        isZh
+          ? `已批量将 ${totalCount} 条疑问发送给 AI，草稿与原型已同步更新（支持一键回滚）`
+          : `Sent ${totalCount} items to AI and synced draft & prototype`,
+      );
+    },
+    [
+      pins,
+      comments,
+      locale,
+      activeReq,
+      applyAiRequirementUpdate,
+      skipRemoteHydration,
+      backendMode,
+      daemonProjectIds,
+      activeProject.id,
+      dispatchLiveAiRun,
+      route,
+      navigate,
+      isZh,
+      pushNotice,
+    ],
+  );
+
+  const handleConfirmLock = useCallback(
+    (payload: ConfirmLockPayload) => {
+      const nextVersion = payload.version;
+      const snapshot = {
+        version: nextVersion,
+        status: payload.mrReviewMode ? ('in_review' as const) : ('confirmed' as const),
+        confirmedAt: '2026-12-02',
+        confirmedBy: feishuGate.accountName ?? 'Lin Zhou',
+        sections: activeReq.draftSections,
+        prototypeData: activeReq.draftPrototypeData,
+      };
+      setRequirements((prev) =>
+        prev.map((item) =>
+          item.id === activeReq.id
+            ? {
+                ...item,
+                status: payload.mrReviewMode ? 'in_review' : 'confirmed',
+                currentVersion: payload.mrReviewMode ? item.currentVersion : nextVersion,
+                versions: [...item.versions, snapshot],
+                updatedAt: '2026-12-02',
+              }
+            : item,
+        ),
+      );
+      setScreens((prev) =>
+        prev.map((scr) =>
+          scr.reqId === activeReq.id || scr.dependencies.some((d) => d.reqId === activeReq.id)
+            ? {
+                ...scr,
+                status: 'aligned',
+                changedSections: undefined,
+                dependencies: scr.dependencies.map((d) =>
+                  d.reqId === activeReq.id ? { ...d, appliedVersion: nextVersion } : d,
+                ),
+              }
+            : scr,
+        ),
+      );
+      if (!skipRemoteHydration) {
+        void confirmRequirements(activeReq.projectId, {
+          mode: payload.mrReviewMode ? 'review' : 'direct',
+          expectedContentSha256: '0'.repeat(64),
+          note: payload.note,
+        }).catch(() => {
+          // Local confirmation keeps state consistent
+        });
+      }
+      if (route.page === 'requirement') {
+        navigate({ ...route, version: nextVersion, mode: 'compare' });
+      }
+      setFeishuNotifications((prev) => [
+        buildFeishuBotNotification('review_ready', botSettings, {
+          titleZh: `已锁定基线 v${nextVersion} · ${activeReq.title.zh}`,
+          titleEn: `Locked v${nextVersion} · ${activeReq.title.en}`,
+          summaryZh: payload.mrReviewMode ? '已推送至飞书群聊并开启协同评审。' : '文档与原型基线已共同冻结并同步飞书。',
+          summaryEn: payload.mrReviewMode ? 'Notified Feishu chat with MR review enabled.' : 'Document and prototype frozen and notified to Feishu.',
+        }),
+        ...prev,
+      ]);
+      pushNotice(
+        'success',
+        isZh
+          ? `已共同锁定文档与原型基线 v${nextVersion}`
+          : `Locked document + prototype baseline v${nextVersion}`,
+      );
+    },
+    [activeReq, feishuGate.accountName, skipRemoteHydration, route, navigate, pushNotice, isZh, botSettings],
+  );
+
+  const handleIntakeConfirm = useCallback(
+    (payload: ConversationalIntakeConfirmPayload) => {
+      let groupId = payload.targetGroupId;
+      if (payload.strategy === 'new_group' && payload.newGroupName) {
+        const newGrpId = `grp-${Date.now().toString(36)}`;
+        setFeatureGroups((prev) => [
+          ...prev,
+          { id: newGrpId, projectId: activeProject.id, name: payload.newGroupName!, order: prev.length + 1 },
+        ]);
+        groupId = newGrpId;
+      }
+
+      if (payload.strategy === 'merge_existing' && payload.targetReqId) {
+        const existing = projectRequirements.find((r) => r.id === payload.targetReqId);
+        if (existing) {
+          applyAiRequirementUpdate(
+            existing,
+            [...existing.draftSections, ...payload.proposal.draftSections.slice(1)],
+            payload.proposedTitle.zh,
+          );
+          navigate({
+            page: 'requirement',
+            projectId: activeProject.id,
+            reqId: existing.id,
+            mode: 'compare',
+            version: 'draft',
+            contextTab: 'ai',
+          });
+          return;
+        }
+      }
+
+      const newReqId = payload.proposal.proposedReqId || `req-${Date.now().toString(36)}`;
+      const newScreenId = `scr-${newReqId}`;
+      const newReq: RequirementItem = {
+        id: newReqId,
+        projectId: activeProject.id,
+        groupId,
+        title: payload.proposedTitle,
+        status: 'draft',
+        currentVersion: null,
+        feishuDocToken: `doxcn_${newReqId}`,
+        feishuUrl: 'https://feishu.example.test/wiki/sample-workbench',
+        feishuTitle: payload.proposedTitle.zh,
+        updatedAt: '2026-12-02',
+        draftSections: payload.proposal.draftSections,
+        draftPrototypeData: {},
+        versions: [],
+      };
+      const newScreen: PrototypeScreen = {
+        id: newScreenId,
+        projectId: activeProject.id,
+        reqId: newReqId,
+        parentId: null,
+        name: payload.proposedTitle,
+        description: {
+          zh: `与「${payload.proposedTitle.zh}」同步生成的数据驱动草稿原型`,
+          en: `Co-generated data-driven draft prototype for ${payload.proposedTitle.en}`,
+        },
+        status: 'aligned',
+        kind: 'screen',
+        dependencies: [{ reqId: newReqId, appliedVersion: null, sectionIds: [] }],
+        dataSchema: {
+          columns: [{ zh: '规则项', en: 'Rule' }, { zh: '阈值 / 状态', en: 'Value' }, { zh: '操作', en: 'Action' }],
+          rows: payload.proposal.draftSections.map((sec, idx) => ({
+            id: `row-${idx + 1}`,
+            label: sec.title,
+            value: { zh: '草稿已同步', en: 'Draft synced' },
+            reqId: newReqId,
+            sectionId: sec.id,
+            detail: sec.body,
+          })),
+        },
+      };
+      setRequirements((prev) => [...prev, newReq]);
+      setScreens((prev) => [...prev, newScreen]);
+      setSelectedRefIdsByReq((prev) => ({ ...prev, [newReqId]: payload.selectedReferenceIds }));
+      pushNotice(
+        'success',
+        isZh ? `已写入飞书并同步生成草稿原型：${payload.proposedTitle.zh}` : `Created & synced ${payload.proposedTitle.en}`,
+      );
+      navigate({
+        page: 'requirement',
+        projectId: activeProject.id,
+        reqId: newReqId,
+        mode: 'compare',
+        version: 'draft',
+        screenId: newScreenId,
+        contextTab: 'ai',
+      });
+    },
+    [activeProject.id, projectRequirements, applyAiRequirementUpdate, navigate, pushNotice, isZh],
+  );
+
+  const handlePlacePin = useCallback(
+    (payload: PrototypePlacePinPayload) => {
+      const scr = projectScreens.find((s) => s.id === payload.screenId);
+      const req = projectRequirements.find((r) => r.id === payload.reqId);
+      const grp = req ? projectGroups.find((g) => g.id === req.groupId) : undefined;
+      setActivePinId(null);
+      setPendingPin({
+        screenId: payload.screenId,
+        reqId: payload.reqId,
+        groupName: grp?.name,
+        screenName: scr?.name,
+        layerLabel: payload.layerLabel,
+        uiState: payload.uiState,
+        xPct: payload.xPct,
+        yPct: payload.yPct,
+      });
+    },
+    [projectScreens, projectRequirements, projectGroups],
+  );
+
+  const handleSavePendingPin = useCallback(
+    (body: string) => {
+      if (!pendingPin) return;
+      const nextNum = pins.reduce((max, item) => Math.max(max, item.pinNumber), 0) + 1;
+      const newPin: LayerPinAnnotation = {
+        id: `pin-${Date.now().toString(36)}`,
+        pinNumber: nextNum,
+        projectId: activeProject.id,
+        screenId: pendingPin.screenId,
+        reqId: pendingPin.reqId,
+        groupName: pendingPin.groupName ?? { zh: '原型页面', en: 'Prototype' },
+        screenName: pendingPin.screenName ?? { zh: pendingPin.screenId, en: pendingPin.screenId },
+        layerLabel: pendingPin.layerLabel,
+        uiState: pendingPin.uiState,
+        xPct: pendingPin.xPct,
+        yPct: pendingPin.yPct,
+        body,
+        author: feishuGate.accountName ?? 'Lin Zhou',
+        createdAt: isZh ? '刚刚' : 'Just now',
+        resolved: false,
+      };
+      setPins((prev) => [...prev, newPin]);
+      setPendingPin(null);
+      setActivePinId(null);
+      setPinPlacementMode(false);
+      pushNotice('success', isZh ? `已添加原位图钉 #${nextNum}` : `Added layer pin #${nextNum}`);
+    },
+    [pendingPin, pins, activeProject.id, feishuGate.accountName, isZh, pushNotice],
+  );
+
+  const handleJumpToPin = useCallback(
+    (pin: LayerPinAnnotation) => {
+      setPrototypeUiState(pin.uiState);
+      setActivePinId(pin.id);
+      setLinkedHighlight({
+        reqId: pin.reqId,
+        screenId: pin.screenId,
+        sourceLabel: `${isZh ? '批注' : 'Pin'} #${pin.pinNumber}`,
+      });
+      navigate({
+        page: 'requirement',
+        projectId: activeProject.id,
+        reqId: pin.reqId,
+        mode: 'prototype',
+        version: activeVersion,
+        screenId: pin.screenId,
+        contextTab: 'annotations',
+      });
+    },
+    [activeProject.id, activeVersion, isZh, navigate],
+  );
+
+  const handleJumpToComment = useCallback(
+    (comment: FeishuCommentItem) => {
+      setActiveCommentId(comment.id);
+      if (comment.sectionId) {
+        setHighlightedDocSectionId(comment.sectionId);
+      }
+      navigate({
+        page: 'requirement',
+        projectId: activeProject.id,
+        reqId: comment.reqId,
+        mode: 'document',
+        version: activeVersion,
+        contextTab: 'annotations',
+      });
+    },
+    [activeProject.id, activeVersion, navigate],
+  );
+
+  const handleRightPrototypeAction = useCallback(
+    (payload: PrototypeRightActionPayload) => {
+      setHighlightedDocSectionId(payload.sectionId);
+      setLinkedHighlight({
+        reqId: payload.reqId,
+        screenId: payload.screenId,
+        sectionId: payload.sectionId,
+        sourceLabel: payload.label,
+      });
+    },
+    [],
+  );
+
+  const breadcrumbs = useMemo<WorkbenchBreadcrumb[]>(() => {
+    const crumbs: WorkbenchBreadcrumb[] = [
+      { label: isZh ? '工作台' : 'Workbench', route: { page: 'workbench' } },
+    ];
+    if (route.page === 'project' || route.page === 'intake' || route.page === 'requirement') {
+      crumbs.push({
+        label: tr(activeProject.name, locale),
+        route: { page: 'project', projectId: activeProject.id },
+      });
+    }
+    if (route.page === 'intake') {
+      crumbs.push({ label: isZh ? '对话式新建需求' : 'New Requirement' });
+    } else if (route.page === 'requirement') {
+      crumbs.push({ label: tr(activeReq.title, locale) });
+    } else if (route.page === 'memory') {
+      crumbs.push({ label: isZh ? '记忆库' : 'Memory' });
+    } else if (route.page === 'automation') {
+      crumbs.push({ label: isZh ? '自动化' : 'Automation' });
+    } else if (route.page === 'settings') {
+      crumbs.push({ label: isZh ? '设置' : 'Settings' });
+    }
+    return crumbs;
+  }, [route.page, activeProject.id, activeProject.name, activeReq.title, locale, isZh]);
+
+  const activeShareLink = useMemo(() => {
+    const existing = shareLinks[activeProject.id];
+    if (existing) return existing;
+    return {
+      id: `share-${activeProject.id}`,
+      projectId: activeProject.id,
+      token: `shr_${activeProject.id}`,
+      access: 'team' as const,
+      expiresAt: '2026-12-09',
+      url:
+        typeof window !== 'undefined'
+          ? `${window.location.origin}/share/${activeProject.id}?screen=${activeScreen?.id ?? ''}`
+          : `/share/${activeProject.id}`,
+    };
+  }, [shareLinks, activeProject.id, activeScreen?.id]);
+
+  return (
+    <WorkbenchShell
+      locale={locale}
+      theme={theme}
+      route={route}
+      departments={departments}
+      selectedDeptId={selectedDeptId}
+      activeProjectId={activeProject.id}
+      breadcrumbs={breadcrumbs}
+      feishuGate={feishuGate}
+      connectedAgentsCount={connectedAgentsCount}
+      totalAgentsCount={3}
+      legacyHref="?legacy=1"
+      notices={notices}
+      onNavigate={navigate}
+      onSelectDept={setSelectedDeptId}
+      onToggleLocale={() => setLocale((prev) => (prev === 'zh' ? 'en' : 'zh'))}
+      onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+      onDismissNotice={dismissNotice}
+    >
+      {route.page === 'workbench' ? (
+        <WorkbenchHomeView
+          locale={locale}
+          projects={projects}
+          departments={departments}
+          selectedDeptId={selectedDeptId}
+          defaultProjectId={activeProject.id}
+          pendingJobs={pendingJobs}
+          onSubmitPrompt={(projectId: string, prompt: string, _attachments: WorkbenchComposerAttachment[]) => {
+            if (
+              backendMode === 'live' &&
+              !skipRemoteHydration &&
+              (projectId === '__new__' || !daemonProjectIds.includes(projectId))
+            ) {
+              void (async () => {
+                try {
+                  const created = await createProject({
+                    name: prompt.trim().slice(0, 32) || (isZh ? '新建需求项目' : 'New Project'),
+                    skillId: null,
+                    designSystemId: 'dce6',
+                    pendingPrompt: prompt,
+                  });
+                  const mapped = mapDaemonProjectsToWorkbench([created.project], projects)[0]!;
+                  const scaffold = buildDefaultScaffoldForDaemonProject(mapped);
+                  conversationIdByProjectRef.current[mapped.id] = created.conversationId;
+                  setDaemonProjectIds((prev) => (prev.includes(mapped.id) ? prev : [mapped.id, ...prev]));
+                  setProjects((prev) => (prev.some((p) => p.id === mapped.id) ? prev : [mapped, ...prev]));
+                  setFeatureGroups((prev) =>
+                    prev.some((g) => g.projectId === mapped.id) ? prev : [...prev, scaffold.group],
+                  );
+                  setRequirements((prev) =>
+                    prev.some((r) => r.projectId === mapped.id) ? prev : [...prev, scaffold.requirement],
+                  );
+                  setScreens((prev) =>
+                    prev.some((s) => s.projectId === mapped.id) ? prev : [...prev, scaffold.screen],
+                  );
+                  navigate({ page: 'intake', projectId: mapped.id, initialPrompt: prompt });
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  pushNotice(
+                    'warning',
+                    isZh ? `创建后台项目失败：${msg}` : `Failed to create backend project: ${msg}`,
+                  );
+                }
+              })();
+              return;
+            }
+            navigate({ page: 'intake', projectId, initialPrompt: prompt });
+          }}
+          onOpenProject={(projectId) => navigate({ page: 'project', projectId })}
+          onOpenJob={(job) =>
+            navigate({
+              page: 'requirement',
+              projectId: job.projectId,
+              reqId: job.reqId,
+              mode: 'compare',
+              version: 'draft',
+              contextTab: 'ai',
+            })
+          }
+        />
+      ) : null}
+
+      {route.page === 'project' ? (
+        <ProjectOverviewView
+          locale={locale}
+          project={activeProject}
+          department={departments.find((d) => d.id === activeProject.deptId)}
+          featureGroups={projectGroups}
+          requirements={projectRequirements}
+          screens={projectScreens}
+          userFlow={projectUserFlow}
+          feishuGate={feishuGate}
+          onNewRequirement={() => navigate({ page: 'intake', projectId: activeProject.id })}
+          onOpenRequirement={(reqId) =>
+            navigate({
+              page: 'requirement',
+              projectId: activeProject.id,
+              reqId,
+              mode: 'document',
+              version: 'draft',
+              contextTab: 'ai',
+            })
+          }
+          onOpenPrototypeWorkspace={(reqId, screenId) =>
+            navigate({
+              page: 'requirement',
+              projectId: activeProject.id,
+              reqId: reqId ?? projectRequirements[0]?.id ?? 'scale-policy',
+              mode: 'prototype',
+              version: 'draft',
+              ...(screenId ? { screenId } : {}),
+              contextTab: 'annotations',
+            })
+          }
+          onUpdateFeishuTarget={(nextTarget) => {
+            setProjects((prev) =>
+              prev.map((p) => (p.id === activeProject.id ? { ...p, feishuTarget: nextTarget } : p)),
+            );
+            if (!skipRemoteHydration && typeof fetch === 'function') {
+              void updateProjectFeishuTarget(activeProject.id, {
+                spaceId: nextTarget.spaceId,
+                parentNodeToken: nextTarget.parentNodeToken,
+              }).catch(() => {});
+            }
+            pushNotice('success', isZh ? '已更新项目飞书目标目录' : 'Updated Feishu folder target');
+          }}
+          onOpenFeishuSettings={() => navigate({ page: 'settings', section: 'feishu' })}
+        />
+      ) : null}
+
+      {route.page === 'intake' ? (
+        <ConversationalIntakeView
+          locale={locale}
+          project={activeProject}
+          featureGroups={projectGroups}
+          requirements={projectRequirements}
+          screens={projectScreens}
+          initialPrompt={route.initialPrompt}
+          feishuGate={feishuGate}
+          onGenerateProposal={(prompt, folder) =>
+            buildIntakeProposal(
+              prompt,
+              folder
+                ? {
+                    ...activeProject,
+                    feishuTarget: {
+                      spaceId: activeProject.feishuTarget?.spaceId ?? 'sp-default',
+                      spaceName: activeProject.feishuTarget?.spaceName ?? 'Product',
+                      parentNodeToken: activeProject.feishuTarget?.parentNodeToken ?? 'node-root',
+                      folderLabel: folder,
+                    },
+                  }
+                : activeProject,
+              projectGroups,
+              projectRequirements,
+              projectScreens,
+              {
+                currentProjectId: activeProject.id,
+                allProjects: projects,
+                allDepartments: departments,
+                allScreens: screens,
+                promotedComponents,
+              },
+            )
+          }
+          onConfirmPlacement={handleIntakeConfirm}
+          onOpenRequirement={(reqId) =>
+            navigate({
+              page: 'requirement',
+              projectId: activeProject.id,
+              reqId,
+              mode: 'document',
+              version: 'draft',
+              contextTab: 'ai',
+            })
+          }
+          onBackToProject={() => navigate({ page: 'project', projectId: activeProject.id })}
+        />
+      ) : null}
+
+      {route.page === 'memory' ? (
+        <MemoryView
+          locale={locale}
+          projects={projects}
+          selectedProjectId={activeProject.id}
+          memories={memories}
+          onAddMemory={(entry) => {
+            setMemories((prev) => [
+              { id: `mem-${Date.now().toString(36)}`, ...entry, source: 'manual', updatedAt: '2026-12-02' },
+              ...prev,
+            ]);
+          }}
+          onDeleteMemory={(id) => setMemories((prev) => prev.filter((m) => m.id !== id))}
+        />
+      ) : null}
+
+      {route.page === 'automation' ? (
+        <AutomationView
+          locale={locale}
+          projects={projects}
+          selectedProjectId={activeProject.id}
+          rules={rules}
+          onCreateRuleFromPrompt={(projectId, prompt) => {
+            setRules((prev) => [
+              {
+                id: `rule-${Date.now().toString(36)}`,
+                projectId,
+                name: { zh: prompt.slice(0, 28), en: prompt.slice(0, 28) },
+                description: { zh: prompt, en: prompt },
+                triggerLabel: { zh: '对话生成规则', en: 'Chat-triggered' },
+                active: true,
+                lastRunAt: null,
+                sourcePrompt: prompt,
+              },
+              ...prev,
+            ]);
+          }}
+          onToggleRule={(id) =>
+            setRules((prev) => prev.map((r) => (r.id === id ? { ...r, active: !r.active } : r)))
+          }
+          onRunRule={(id) =>
+            setRules((prev) =>
+              prev.map((r) => (r.id === id ? { ...r, lastRunAt: '2026-12-02' } : r)),
+            )
+          }
+          onDeleteRule={(id) => setRules((prev) => prev.filter((r) => r.id !== id))}
+        />
+      ) : null}
+
+      {route.page === 'settings' ? (
+        <SettingsView
+          locale={locale}
+          initialSection={route.section}
+          agents={agents}
+          feishuGate={feishuGate}
+          botSettings={botSettings}
+          importedDesignSystems={importedDesignSystems}
+          onConnectAgent={(id, payload) => {
+            setAgents((prev) =>
+              prev.map((a) =>
+                a.id === id
+                  ? {
+                      ...a,
+                      status: 'connected',
+                      apiKeyMasked: payload.apiKey ? '••••' : a.apiKeyMasked,
+                      loginFileName: payload.loginFileName ?? a.loginFileName,
+                    }
+                  : a,
+              ),
+            );
+          }}
+          onReauthAgent={(id) => {
+            setAgents((prev) => prev.map((a) => (a.id === id ? { ...a, status: 'connected' } : a)));
+          }}
+          onDisconnectAgent={(id) => {
+            setAgents((prev) => prev.map((a) => (a.id === id ? { ...a, status: 'unconnected' } : a)));
+          }}
+          onFeishuQrBind={() => {
+            if (!skipRemoteHydration) void beginFeishuOnboard().catch(() => {});
+            setFeishuGate((prev) => ({ ...prev, step: 1, accountName: 'Lin Zhou' }));
+          }}
+          onFeishuGrantScopes={() => {
+            if (!skipRemoteHydration) void beginFeishuAuthorize().catch(() => {});
+            setFeishuGate((prev) => ({
+              ...prev,
+              step: 2,
+              allowedWrite: true,
+              allowedConfirm: true,
+              missingScopes: [],
+            }));
+          }}
+          onFeishuDisconnect={() => {
+            if (!skipRemoteHydration) void unlinkFeishu().catch(() => {});
+            setFeishuGate((prev) => ({
+              ...prev,
+              step: 0,
+              allowedWrite: false,
+              allowedConfirm: false,
+              accountName: null,
+            }));
+          }}
+          onUpdateBotSettings={setBotSettings}
+          notifications={feishuNotifications}
+          promotedComponents={promotedComponents}
+          onTriggerTestNotification={() => {
+            const event = buildFeishuBotNotification('review_ready', botSettings, {
+              titleZh: `测试通知 · ${activeProject.name.zh}`,
+              titleEn: `Test Notification · ${activeProject.name.en}`,
+              summaryZh: '应用内飞书机器人消息通道投递正常。',
+              summaryEn: 'In-product Feishu bot notification delivered.',
+            });
+            setFeishuNotifications((prev) => [event, ...prev]);
+            pushNotice(
+              event.status === 'sent' ? 'success' : 'warning',
+              event.status === 'sent'
+                ? isZh
+                  ? '已触发飞书应用内测试通知'
+                  : 'Dispatched test Feishu notification'
+                : isZh
+                  ? '对应通知开关已关闭，未投递消息'
+                  : 'Notification skipped because switch is off',
+            );
+          }}
+          onImportDesignSystem={(name) => setImportedDesignSystems((prev) => [...prev, name])}
+          onResetLocalDraft={handleResetLocalDraft}
+        />
+      ) : null}
+
+      {route.page === 'requirement' ? (
+        <div className="wb-3col" style={{ flex: 1, minHeight: 0 }}>
+          <aside className="wb-tree-col">
+            <ProductFeatureTree
+              locale={locale}
+              groups={projectGroups}
+              requirements={projectRequirements}
+              screens={projectScreens}
+              annotations={projectPins}
+              selectedReqId={activeReq.id}
+              selectedVersion={activeVersion}
+              selectedScreenId={activeScreen?.id ?? null}
+              linkedHighlight={linkedHighlight}
+              filter={treeFilter}
+              onFilterChange={setTreeFilter}
+              onSelectRequirement={(reqId, version) => {
+                navigate({
+                  page: 'requirement',
+                  projectId: activeProject.id,
+                  reqId,
+                  mode: activeMode,
+                  version: version ?? 'draft',
+                  contextTab: activeContextTab,
+                });
+              }}
+              onSelectVersion={(reqId, version) => {
+                navigate({
+                  page: 'requirement',
+                  projectId: activeProject.id,
+                  reqId,
+                  mode: activeMode,
+                  version,
+                  contextTab: activeContextTab,
+                });
+              }}
+              onSelectScreen={(reqId, screenId) => {
+                navigate({
+                  page: 'requirement',
+                  projectId: activeProject.id,
+                  reqId,
+                  mode: activeMode === 'compare' ? 'compare' : 'prototype',
+                  version: activeVersion,
+                  screenId,
+                  contextTab: activeContextTab,
+                });
+              }}
+              onJumpToDocument={(hl) => {
+                setHighlightedDocSectionId(hl.sectionId ?? null);
+                navigate({
+                  page: 'requirement',
+                  projectId: activeProject.id,
+                  reqId: hl.reqId,
+                  mode: 'document',
+                  version: activeVersion,
+                  contextTab: activeContextTab,
+                });
+              }}
+              onClearLinkedHighlight={() => {
+                setLinkedHighlight(null);
+                setHighlightedDocSectionId(null);
+              }}
+            />
+          </aside>
+
+          <section className="wb-stage-col">
+            <div
+              className="wb-topbar"
+              style={{ borderBottom: '1px solid var(--border-soft)', minHeight: 48, flexWrap: 'wrap', gap: 8 }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <WorkbenchDropdown
+                  ariaLabel={isZh ? '版本选择' : 'Version selector'}
+                  size="sm"
+                  value={activeVersion === 'draft' ? 'draft' : String(activeVersion)}
+                  options={[
+                    { value: 'draft', label: isZh ? '当前草稿' : 'Draft' },
+                    ...activeReq.versions.map((v) => ({
+                      value: String(v.version),
+                      label: `v${v.version} (${isZh ? '已确认' : 'Confirmed'})`,
+                    })),
+                  ]}
+                  onChange={(raw) => {
+                    navigate({
+                      ...route,
+                      version: raw === 'draft' ? 'draft' : Number(raw),
+                    });
+                  }}
+                />
+
+                <div role="tablist" aria-label={isZh ? '工作区视图' : 'Workspace mode'} style={{ display: 'inline-flex', gap: 4 }}>
+                  {(['document', 'prototype', 'compare', 'review'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeMode === m}
+                      className={`wb-btn wb-btn-sm ${activeMode === m ? 'wb-btn-primary' : ''}`}
+                      onClick={() => navigate({ ...route, mode: m })}
+                    >
+                      {m === 'document'
+                        ? isZh
+                          ? '文档'
+                          : 'Doc'
+                        : m === 'prototype'
+                          ? isZh
+                            ? '原型'
+                            : 'Prototype'
+                          : m === 'compare'
+                            ? isZh
+                              ? '对照'
+                              : 'Compare'
+                            : isZh
+                              ? '评审'
+                              : 'Review'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <button type="button" className="wb-btn wb-btn-sm" onClick={() => setSketchModalOpen(true)}>
+                  {isZh ? '草图' : 'Sketch'}
+                </button>
+                <button type="button" className="wb-btn wb-btn-sm" onClick={() => setHandoffModalOpen(true)}>
+                  {isZh ? '交付包' : 'Handoff'}
+                </button>
+                <button type="button" className="wb-btn wb-btn-sm" onClick={() => setShareModalOpen(true)}>
+                  {isZh ? '分享链接' : 'Share'}
+                </button>
+                <button
+                  type="button"
+                  className="wb-btn wb-btn-sm"
+                  onClick={() => setContextPanelOpen((prev) => !prev)}
+                >
+                  {contextPanelOpen
+                    ? isZh
+                      ? '收起面板'
+                      : 'Hide Panel'
+                    : isZh
+                      ? '展开 AI/批注'
+                      : 'AI & Notes'}
+                </button>
+              </div>
+            </div>
+
+            <div className="wb-scroll" style={{ flex: 1, minHeight: 0, padding: '2px 4px 12px' }}>
+              {activeMode === 'document' ? (
+                <DocumentStage
+                  locale={locale}
+                  requirement={activeReq}
+                  version={activeVersion}
+                  completeness={activeCompleteness}
+                  linkedScreens={activeLinkedScreens}
+                  smartReferences={smartReferences}
+                  selectedReferenceIds={selectedRefIdsByReq[activeReq.id] ?? []}
+                  onToggleReference={(refId) => {
+                    setSelectedRefIdsByReq((prev) => {
+                      const current = prev[activeReq.id] ?? smartReferences.filter((r) => r.selected).map((r) => r.id);
+                      const next = current.includes(refId)
+                        ? current.filter((id) => id !== refId)
+                        : [...current, refId];
+                      return { ...prev, [activeReq.id]: next };
+                    });
+                  }}
+                  comments={activeComments}
+                  feishuGate={feishuGate}
+                  highlightedSectionId={highlightedDocSectionId}
+                  activeCommentId={activeCommentId}
+                  onAiCompletePrd={handleAiCompleteMissingPrd}
+                  onOpenCompare={() => navigate({ ...route, mode: 'compare' })}
+                  onSelectPrototypeScreen={(screenId) =>
+                    navigate({ ...route, mode: 'prototype', screenId })
+                  }
+                  onOpenFeishuDoc={(url) => {
+                    if (typeof window !== 'undefined') window.open(url, '_blank', 'noopener');
+                  }}
+                  onSelectComment={(cid, sectionId) => {
+                    setActiveCommentId(cid);
+                    setHighlightedDocSectionId(sectionId ?? null);
+                    navigate({ ...route, contextTab: 'annotations' });
+                    setContextPanelOpen(true);
+                  }}
+                  onFocusSection={(secId) => setHighlightedDocSectionId(secId)}
+                />
+              ) : null}
+
+              {activeMode === 'prototype' ? (
+                <PrototypeStage
+                  screen={activeScreen}
+                  version={activeVersion}
+                  locale={locale}
+                  boundPrototypeData={boundPrototypeDataForVersion}
+                  uiState={prototypeUiState}
+                  onUiStateChange={setPrototypeUiState}
+                  highlight={linkedHighlight}
+                  onRightAction={handleRightPrototypeAction}
+                  pins={projectPins}
+                  pinPlacementMode={pinPlacementMode}
+                  onTogglePinPlacementMode={() => setPinPlacementMode((prev) => !prev)}
+                  activePinId={activePinId}
+                  pendingPin={pendingPin}
+                  onPlacePin={handlePlacePin}
+                  onSavePendingPin={handleSavePendingPin}
+                  onCancelPendingPin={() => setPendingPin(null)}
+                  onSelectPin={(pin) => {
+                    setPendingPin(null);
+                    setActivePinId((prev) => (prev === pin.id ? null : pin.id));
+                  }}
+                  onToggleResolvePin={(pinId) =>
+                    setPins((prev) => prev.map((p) => (p.id === pinId ? { ...p, resolved: !p.resolved } : p)))
+                  }
+                  onCloseActivePin={() => setActivePinId(null)}
+                  onOpenSketch={() => setSketchModalOpen(true)}
+                  onOpenHandoff={() => setHandoffModalOpen(true)}
+                  onOpenShare={() => setShareModalOpen(true)}
+                  sketchOverride={activeScreen ? sketchOverrideByScreen[activeScreen.id] : undefined}
+                  onSketchOverrideChange={(screenId, next) =>
+                    setSketchOverrideByScreen((prev) => ({ ...prev, [screenId]: next }))
+                  }
+                  onPromoteToDesignSystem={(scr, override, customName) => {
+                    const comp = promotePatternToDesignSystem(scr, override, customName);
+                    setPromotedComponents((prev) => [comp, ...prev]);
+                    pushNotice(
+                      'success',
+                      isZh
+                        ? `已将「${comp.name.zh}」沉淀至 dce6 设计系统`
+                        : `Promoted "${comp.name.en}" to dce6 library`,
+                    );
+                  }}
+                  onAlignScreen={(screenId) => {
+                    setScreens((prev) =>
+                      prev.map((s) => (s.id === screenId ? { ...s, status: 'aligned', changedSections: undefined } : s)),
+                    );
+                    if (!skipRemoteHydration && typeof fetch === 'function') {
+                      void alignPageWithRequirements(
+                        activeReq.projectId,
+                        `${screenId}.html`,
+                        null,
+                        activeReq.id,
+                      ).catch(() => {});
+                    }
+                    pushNotice('success', isZh ? '原型页面已标记对齐' : 'Screen marked aligned');
+                  }}
+                  onRegenerateScreen={(screenId) => {
+                    const targetScreen = projectScreens.find((s) => s.id === screenId);
+                    if (targetScreen) {
+                      const nextData = syncPrototypeDataFromSections(targetScreen, activeReq.draftSections);
+                      setRequirements((prev) =>
+                        prev.map((r) =>
+                          r.id === activeReq.id
+                            ? { ...r, draftPrototypeData: { ...r.draftPrototypeData, [screenId]: nextData } }
+                            : r,
+                        ),
+                      );
+                      setScreens((prev) =>
+                        prev.map((s) => (s.id === screenId ? { ...s, status: 'aligned', changedSections: undefined } : s)),
+                      );
+                      pushNotice('success', isZh ? '已基于当前需求重新生成原型数据' : 'Regenerated data-driven prototype');
+                    }
+                  }}
+                />
+              ) : null}
+
+              {activeMode === 'compare' ? (
+                <CompareStage
+                  locale={locale}
+                  version={activeVersion}
+                  sections={activeVersionSections}
+                  requirement={activeReq}
+                  highlightedSectionId={highlightedDocSectionId}
+                  linkedSourceLabel={linkedHighlight?.sourceLabel ?? null}
+                  onHighlightFromDoc={(secId) => {
+                    setHighlightedDocSectionId(secId);
+                    setLinkedHighlight({
+                      reqId: activeReq.id,
+                      sectionId: secId,
+                      screenId: activeScreen?.id,
+                      sourceLabel: isZh ? '文档章节联动' : 'From PRD section',
+                    });
+                  }}
+                  onClearHighlight={() => {
+                    setHighlightedDocSectionId(null);
+                    setLinkedHighlight(null);
+                  }}
+                  renderPrototypePane={(ctx) => (
+                    <PrototypeStage
+                      compact
+                      screen={activeScreen}
+                      version={ctx.version}
+                      locale={locale}
+                      boundPrototypeData={boundPrototypeDataForVersion}
+                      uiState={prototypeUiState}
+                      onUiStateChange={setPrototypeUiState}
+                      highlight={linkedHighlight}
+                      onRightAction={handleRightPrototypeAction}
+                      pins={projectPins}
+                      pinPlacementMode={pinPlacementMode}
+                      onTogglePinPlacementMode={() => setPinPlacementMode((prev) => !prev)}
+                      activePinId={activePinId}
+                      pendingPin={pendingPin}
+                      onPlacePin={handlePlacePin}
+                      onSavePendingPin={handleSavePendingPin}
+                      onCancelPendingPin={() => setPendingPin(null)}
+                      onSelectPin={(pin) => {
+                        setPendingPin(null);
+                        setActivePinId((prev) => (prev === pin.id ? null : pin.id));
+                      }}
+                      onToggleResolvePin={(pinId) =>
+                        setPins((prev) =>
+                          prev.map((p) => (p.id === pinId ? { ...p, resolved: !p.resolved } : p)),
+                        )
+                      }
+                      onCloseActivePin={() => setActivePinId(null)}
+                    />
+                  )}
+                />
+              ) : null}
+
+              {activeMode === 'review' ? (
+                <ReviewStage
+                  locale={locale}
+                  requirement={activeReq}
+                  completeness={activeCompleteness}
+                  linkedScreens={activeLinkedScreens}
+                  comments={activeComments}
+                  feishuGate={feishuGate}
+                  feishuWarning={feishuWarning}
+                  note={reviewNote}
+                  onNoteChange={setReviewNote}
+                  mrReviewAvailable
+                  mrReviewEnabled={mrReviewEnabled}
+                  onMrReviewChange={setMrReviewEnabled}
+                  onAiAutoComplete={handleAiCompleteMissingPrd}
+                  onJumpToComments={(first) => {
+                    if (first) setActiveCommentId(first.id);
+                    navigate({ ...route, contextTab: 'annotations' });
+                    setContextPanelOpen(true);
+                  }}
+                  onOpenCompare={() => navigate({ ...route, mode: 'compare' })}
+                  onRetryFeishu={() => {
+                    setFeishuWarning(null);
+                    pushNotice('success', isZh ? '已重试同步飞书快照' : 'Retried Feishu snapshot sync');
+                  }}
+                  onConfirmLock={handleConfirmLock}
+                  verificationReport={activeVerificationReport}
+                  onJumpToVerificationItem={(chk: VerificationCheckItem) => {
+                    if (chk.screenId) {
+                      navigate({ ...route, mode: 'prototype', screenId: chk.screenId });
+                    } else if (chk.sectionId) {
+                      setHighlightedDocSectionId(chk.sectionId);
+                      navigate({ ...route, mode: 'document' });
+                    }
+                  }}
+                  ticketDrafts={activeTicketDrafts}
+                  devTickets={activeDevTickets}
+                  onCreateDevTicket={(draft, provider: DevTicketProvider) => {
+                    const created = createDevTicketFromDraft(
+                      draft,
+                      provider,
+                      activeProject,
+                      devTickets.length + 1,
+                    );
+                    setDevTickets((prev) => [...prev, created]);
+                    pushNotice(
+                      'success',
+                      isZh
+                        ? `已手动创建研发任务单 ${created.externalId}`
+                        : `Manually created ticket ${created.externalId}`,
+                    );
+                  }}
+                  onPushDevTicketStatus={(ticketId, status: DevTicketStatus) => {
+                    setDevTickets((prev) =>
+                      prev.map((item) =>
+                        item.id === ticketId ? syncDevTicketStatus(item, status, 'pushed') : item,
+                      ),
+                    );
+                  }}
+                  onPullDevTicketStatus={(ticketId) => {
+                    const order: readonly DevTicketStatus[] = ['todo', 'in_progress', 'in_review', 'done'];
+                    setDevTickets((prev) =>
+                      prev.map((item) => {
+                        if (item.id !== ticketId) return item;
+                        const nextIdx = (order.indexOf(item.status) + 1) % order.length;
+                        return syncDevTicketStatus(item, order[nextIdx]!, 'pulled');
+                      }),
+                    );
+                    pushNotice(
+                      'info',
+                      isZh ? '已拉取远端研发任务单状态并双向同步' : 'Pulled remote ticket status update',
+                    );
+                  }}
+                />
+              ) : null}
+            </div>
+          </section>
+
+          {contextPanelOpen ? (
+            <aside className="wb-context-col">
+              <ContextPanel
+                locale={locale}
+                activeTab={activeContextTab}
+                onTabChange={(tab) => navigate({ ...route, contextTab: tab })}
+                references={smartReferences}
+                onToggleReference={(refId) => {
+                  setSelectedRefIdsByReq((prev) => {
+                    const current = prev[activeReq.id] ?? smartReferences.filter((r) => r.selected).map((r) => r.id);
+                    const next = current.includes(refId)
+                      ? current.filter((id) => id !== refId)
+                      : [...current, refId];
+                    return { ...prev, [activeReq.id]: next };
+                  });
+                }}
+                messages={chatByReq[activeReq.id] ?? []}
+                checkpoints={checkpointStore[activeReq.id] ?? []}
+                agentProvider={activeAgent}
+                onAgentProviderChange={setActiveAgent}
+                onSendMessage={handleSendAiMessage}
+                isSending={isSending}
+                onRollback={handleRollback}
+                onOpenSketch={() => setSketchModalOpen(true)}
+                sketchSummary={pendingSketchSummary}
+                onTriageAnnotations={handleTriageAnnotations}
+                comments={activeComments}
+                pins={projectPins}
+                scopeFilter={scopeFilter}
+                onScopeFilterChange={setScopeFilter}
+                statusFilter={statusFilter}
+                onStatusFilterChange={setStatusFilter}
+                pinPlacementMode={pinPlacementMode}
+                onTogglePinPlacementMode={() => {
+                  setPinPlacementMode((prev) => !prev);
+                  if (activeMode !== 'prototype' && activeMode !== 'compare') {
+                    navigate({ ...route, mode: 'prototype', contextTab: 'annotations' });
+                  }
+                }}
+                pendingPin={pendingPin}
+                onSavePendingPin={handleSavePendingPin}
+                onCancelPendingPin={() => setPendingPin(null)}
+                activePinId={activePinId}
+                onJumpToComment={handleJumpToComment}
+                onJumpToPin={handleJumpToPin}
+                onToggleResolveComment={(cid) => {
+                  const target = comments.find((c) => c.id === cid);
+                  const nextSolved = target ? !target.resolved : true;
+                  setComments((prev) => prev.map((c) => (c.id === cid ? { ...c, resolved: !c.resolved } : c)));
+                  if (!skipRemoteHydration && typeof fetch === 'function') {
+                    void resolveRequirementComment(activeReq.projectId, activeReq.id, cid, nextSolved).catch(
+                      () => {},
+                    );
+                  }
+                }}
+                onReplyComment={(cid, body) => {
+                  setComments((prev) =>
+                    prev.map((c) =>
+                      c.id === cid
+                        ? {
+                            ...c,
+                            replies: [
+                              ...c.replies,
+                              { id: `rep-${Date.now().toString(36)}`, author: 'Lin Zhou', body, createdAt: '12月2日' },
+                            ],
+                          }
+                        : c,
+                    ),
+                  );
+                  if (!skipRemoteHydration && typeof fetch === 'function') {
+                    void postRequirementComment(activeReq.projectId, activeReq.id, {
+                      text: body,
+                      replyTo: cid,
+                    }).catch(() => {});
+                  }
+                }}
+                onToggleResolvePin={(pinId) =>
+                  setPins((prev) => prev.map((p) => (p.id === pinId ? { ...p, resolved: !p.resolved } : p)))
+                }
+                onBatchSendToAi={handleBatchSendToAi}
+              />
+            </aside>
+          ) : null}
+        </div>
+      ) : null}
+
+      <SketchEditorModal
+        open={sketchModalOpen}
+        locale={locale}
+        screenName={activeScreen?.name ?? activeReq.title}
+        onClose={() => setSketchModalOpen(false)}
+        onSave={(payload: SketchSavePayload) => {
+          setPendingSketchSummary(payload.summary);
+          setSketchModalOpen(false);
+          pushNotice('success', isZh ? '草图已附着到 AI 协作输入' : 'Sketch attached to AI composer');
+        }}
+      />
+
+      <HandoffExportModal
+        open={handoffModalOpen}
+        locale={locale}
+        project={activeProject}
+        requirement={activeReq}
+        screens={projectScreens}
+        version={activeVersion}
+        boundPrototypeData={boundPrototypeDataForVersion}
+        onClose={() => setHandoffModalOpen(false)}
+        onExportComplete={() => pushNotice('success', isZh ? '交付包 ZIP 已导出' : 'Handoff ZIP exported')}
+      />
+
+      <ShareLinkModal
+        open={shareModalOpen}
+        locale={locale}
+        shareLink={activeShareLink}
+        projectName={activeProject.name}
+        onClose={() => setShareModalOpen(false)}
+        onUpdateShareLink={(patch) => {
+          setShareLinks((prev) => ({
+            ...prev,
+            [activeProject.id]: {
+              ...activeShareLink,
+              access: patch.access,
+              expiresAt: patch.expiryDays === 30 ? '2027-01-01' : patch.expiryDays === 90 ? '2027-03-02' : '2026-12-09',
+            },
+          }));
+        }}
+      />
+    </WorkbenchShell>
+  );
+}

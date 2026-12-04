@@ -1,0 +1,17 @@
+/* Q-A: one-line notice for a project shared through the retired hub team sync. */
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.text {
+  flex: 1 1 auto;
+  min-width: 0;
+}

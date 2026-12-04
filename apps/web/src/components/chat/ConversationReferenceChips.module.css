@@ -1,0 +1,36 @@
+/* 引用到我的对话的小卡 —— 坐在输入框上方的一排,和引用条同一种安静的灰。 */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 2px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--chat-bg-fill-secondary);
+  color: var(--chat-text-muted);
+  font-size: var(--chat-t-mini);
+  line-height: var(--chat-lh-row);
+}
+
+.label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remove {
+  display: inline-flex;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}

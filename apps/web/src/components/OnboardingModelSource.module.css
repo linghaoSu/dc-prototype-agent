@@ -1,0 +1,162 @@
+.pane.pane {
+  padding-bottom: 112px;
+}
+
+.center {
+  width: min(440px, 100%);
+}
+
+.options {
+  display: grid;
+  width: 100%;
+  margin-top: 24px;
+  gap: 8px;
+}
+
+.option.option.option {
+  display: grid;
+  width: 100%;
+  min-height: 72px;
+  padding: 10px 14px;
+  grid-template-columns: 36px minmax(0, 1fr) 18px;
+  gap: 13px;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: transparent;
+  color: var(--text-strong);
+  text-align: left;
+  white-space: normal;
+  box-shadow: none;
+  transition:
+    border-color 200ms cubic-bezier(0.23, 1, 0.32, 1),
+    background 200ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.center :global(.onboarding-runtime__primary) {
+  margin-top: 24px;
+}
+
+.option.option.option:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-subtle);
+}
+
+.optionActive.optionActive.optionActive {
+  border-color: var(--text-strong);
+  background: var(--bg-panel);
+  box-shadow: 0 5px 16px rgb(20 24 32 / 7%);
+}
+
+.option.option.option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.optionIcon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text-muted);
+}
+
+.optionActive .optionIcon {
+  border-color: var(--border-strong);
+  color: var(--text-strong);
+}
+
+.optionCopy {
+  display: block;
+  min-width: 0;
+}
+
+.optionTitle {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.optionBody {
+  display: block;
+  min-height: 2.9em;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.radio {
+  position: relative;
+  width: 17px;
+  height: 17px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+}
+
+.optionActive .radio {
+  border-color: var(--text-strong);
+}
+
+.optionActive .radio::after {
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--text-strong);
+  content: '';
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .option {
+    transition: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .pane.pane {
+    padding: 48px 16px 112px;
+  }
+
+  .center {
+    width: 100%;
+  }
+
+  .option.option.option {
+    padding: 10px;
+    grid-template-columns: 32px minmax(0, 1fr) 17px;
+    gap: 10px;
+  }
+
+  .optionIcon {
+    width: 32px;
+    height: 32px;
+  }
+
+}
+
+@media (max-height: 720px) {
+  .pane.pane {
+    justify-content: flex-start;
+    overflow-y: auto;
+    padding-top: 32px;
+    padding-bottom: 32px;
+  }
+
+  .options {
+    margin-top: 16px;
+  }
+
+  .center :global(.onboarding-runtime__primary) {
+    margin-top: 16px;
+  }
+
+  .pane :global(.onboarding-runtime__footer) {
+    position: static;
+    width: 100%;
+    margin-top: 32px;
+  }
+}

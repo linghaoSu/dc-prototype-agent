@@ -1,0 +1,67 @@
+.split {
+  height: 100%;
+}
+
+.chatPane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--veil-panel);
+}
+
+.pendingComposer {
+  min-width: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+.workspace {
+  grid-column: 3;
+}
+
+.addIcon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+/* The design-files column now renders DesignFilesPanel's own `.df-panel` /
+   `.df-empty` shell (global styles) so the empty pill sits in the same place
+   before and after the hand-off. The local body/title/empty rules that used to
+   draw a top-left caption here are gone with it. */
+
+/* F14d: scaffold progress / failure strip (J1 states E–G). */
+.scaffold {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-muted, rgba(0, 0, 0, 0.04));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.scaffoldTitle {
+  font-weight: 600;
+}
+
+.scaffoldBody,
+.scaffoldStep,
+.scaffoldDetails {
+  color: var(--text-muted, #6b6b6b);
+}
+
+.scaffoldActions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.scaffoldDetails {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

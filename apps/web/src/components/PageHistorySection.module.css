@@ -1,0 +1,8 @@
+.section { border-top: 1px solid var(--border); padding: 10px 14px; display: grid; gap: 8px; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; }
+.list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; max-height: 180px; overflow: auto; }
+.row { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 12px; }
+.time { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.title { min-width: 0; overflow-wrap: anywhere; }
+.change { font-size: 11px; color: var(--text-muted); }
+.muted { color: var(--text-muted); font-size: 12px; margin: 0; }

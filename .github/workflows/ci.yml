@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+  NODE_OPTIONS: --no-experimental-webstorage
+
+jobs:
+  validate:
+    name: Validate (${{ matrix.lane }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [static, daemon, hub, web]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Install workspace
+        run: |
+          export npm_config_nodedir="$(node deploy/ci/validate-node-headers.ts)"
+          pnpm install --frozen-lockfile
+      - name: Select hosted Chromium
+        if: matrix.lane == 'daemon'
+        run: printf 'OD_BROWSER_EXECUTABLE_PATH=%s\n' "$(command -v google-chrome)" >> "$GITHUB_ENV"
+      - name: Validate
+        env:
+          VALIDATION_LANE: ${{ matrix.lane }}
+        run: bash .github/scripts/validate.sh "$VALIDATION_LANE"

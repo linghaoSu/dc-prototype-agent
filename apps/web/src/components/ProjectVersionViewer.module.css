@@ -1,0 +1,11 @@
+.viewer { position: relative; display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; height: 100%; }
+.frameWrap { position: relative; min-height: 0; background: #fff; }
+.frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.status { padding: 24px; color: var(--text-muted); font-size: 12px; }
+.plain { margin: 0; padding: 14px; white-space: pre-wrap; font: 500 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow: auto; }
+.image { max-width: 100%; max-height: 100%; object-fit: contain; display: block; margin: auto; }
+.commentTools { position: absolute; top: 8px; right: 8px; z-index: 2; display: flex; gap: 6px; }
+.composer { position: absolute; left: 50%; bottom: 16px; z-index: 3; transform: translateX(-50%); width: min(360px, calc(100% - 32px)); display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); font-size: 12px; }
+.composer textarea { min-height: 64px; resize: vertical; font: inherit; }
+.composerActions { display: flex; justify-content: flex-end; gap: 6px; }
+.panel { position: absolute; top: 44px; right: 8px; bottom: 8px; z-index: 2; width: min(340px, calc(100% - 16px)); display: flex; flex-direction: column; min-height: 0; }

@@ -1,0 +1,3 @@
+/* #9 — the folded "Canvas snapshots ×N" row shared by the publish sheet, the review page and History. */
+.root { display: flex; flex-direction: column; }
+.toggle { justify-content: flex-start; gap: 6px; color: var(--text-muted); font-size: 12px; }

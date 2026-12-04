@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 1,
+  "brandId": "dce6-cloud-console",
+  "source": {
+    "componentsHtml": "components.html",
+    "tokensCss": "tokens.css"
+  },
+  "fixture": {
+    "title": "Example console components",
+    "styleBlockCount": 1,
+    "selectorCount": 3,
+    "classCount": 10,
+    "elementCount": 20
+  },
+  "tokens": {
+    "declared": [
+      "--accent",
+      "--border",
+      "--fg"
+    ],
+    "referenced": [
+      "--accent",
+      "--border",
+      "--fg"
+    ],
+    "undeclaredReferenced": []
+  },
+  "groups": [],
+  "literals": {
+    "note": "Synthetic example"
+  },
+  "libs": [
+    {
+      "id": "core",
+      "name": "dao-style",
+      "gitlab": "example-org/dao-style",
+      "docs": "http://192.0.2.100:30000"
+    },
+    {
+      "id": "extend",
+      "name": "dao-style-extend",
+      "gitlab": "example-org/dao-style-extend",
+      "docs": "http://192.0.2.100:30001"
+    },
+    {
+      "id": "biz",
+      "name": "dao-style-biz",
+      "gitlab": "example-org/dao-style-biz",
+      "docs": "http://192.0.2.100:30003"
+    }
+  ],
+  "components": [
+    {
+      "name": "button",
+      "tag": "dao-button",
+      "lib": "core",
+      "fixture": "fx-buttons",
+      "page": "preview/components/core/button.html"
+    },
+    {
+      "name": "input",
+      "tag": "dao-input",
+      "lib": "core",
+      "fixture": "fx-inputs",
+      "page": "preview/components/core/input.html"
+    },
+    {
+      "name": "select",
+      "tag": "dao-select",
+      "lib": "core",
+      "fixture": null,
+      "page": "preview/components/core/select.html"
+    },
+    {
+      "name": "tag",
+      "tag": "dao-tag",
+      "lib": "core",
+      "fixture": "fx-tags",
+      "page": "preview/components/core/tag.html"
+    },
+    {
+      "name": "table",
+      "tag": "dao-table",
+      "lib": "core",
+      "fixture": "fx-table",
+      "page": "preview/components/core/table.html"
+    },
+    {
+      "name": "pagination",
+      "tag": "dao-pagination",
+      "lib": "core",
+      "fixture": "fx-pagination",
+      "page": "preview/components/core/pagination.html"
+    },
+    {
+      "name": "dialog",
+      "tag": "dao-dialog",
+      "lib": "core",
+      "fixture": "fx-dialog",
+      "page": "preview/components/core/dialog.html"
+    },
+    {
+      "name": "tabs",
+      "tag": "dao-tabs",
+      "lib": "core",
+      "fixture": "fx-tabs",
+      "page": "preview/components/core/tabs.html"
+    },
+    {
+      "name": "card",
+      "tag": "dao-card",
+      "lib": "core",
+      "fixture": null,
+      "page": "preview/components/core/card.html"
+    },
+    {
+      "name": "message",
+      "tag": "dao-message",
+      "lib": "core",
+      "fixture": "fx-toast",
+      "page": "preview/components/core/message.html"
+    },
+    {
+      "name": "stepper",
+      "tag": "dao-stepper",
+      "lib": "extend",
+      "fixture": "fx-steps",
+      "page": "preview/components/extend/stepper.html"
+    },
+    {
+      "name": "step-layout",
+      "tag": "dao-step-layout",
+      "lib": "extend",
+      "fixture": "fx-steps",
+      "page": "preview/components/extend/step-layout.html"
+    }
+  ]
+}

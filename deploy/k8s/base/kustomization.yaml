@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Never built on its own. The namespace, the public origins, NodePorts,
+# PersistentVolume names and image repositories come from overlays/next. The
+# legacy environment is deployed only from a main checkout, never from here.
+# Invalid on purpose (see runtime.yaml): the overlay's namespace replaces it,
+# including the RoleBinding subject; applied alone, the base is refused.
+namespace: UNSET_BY_OVERLAY
+resources:
+  - runtime.yaml
+configMapGenerator:
+  - name: design-loom-egress-code
+    files:
+      - egress-gateway.ts
+generatorOptions:
+  disableNameSuffixHash: false
+# The images transformer also rewrites the agent image the daemon hands to
+# execution Pods (ConfigMap data/OD_AGENT_IMAGE).
+configurations:
+  - image-fields.yaml

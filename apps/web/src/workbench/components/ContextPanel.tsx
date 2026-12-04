@@ -1,0 +1,884 @@
+import React, { useMemo, useState } from 'react';
+import type {
+  AgentProviderId,
+  AiChatMessage,
+  AnnotationScopeFilter,
+  AnnotationStatusFilter,
+  ContextPanelTab,
+  DraftCheckpoint,
+  FeishuCommentItem,
+  LayerPinAnnotation,
+  LocalizedText,
+  PrototypeUiState,
+  SmartReferenceItem,
+  WorkbenchLocale,
+} from '../types';
+
+export interface PendingPinDraft {
+  screenId: string;
+  reqId: string;
+  groupName?: LocalizedText;
+  screenName?: LocalizedText;
+  layerLabel: LocalizedText;
+  uiState: PrototypeUiState;
+  xPct: number;
+  yPct: number;
+}
+
+export interface ContextPanelProps {
+  locale?: WorkbenchLocale;
+  activeTab: ContextPanelTab;
+  onTabChange: (tab: ContextPanelTab) => void;
+
+  /* AI Collaboration */
+  references: SmartReferenceItem[];
+  onToggleReference: (refId: string) => void;
+  messages: AiChatMessage[];
+  checkpoints?: DraftCheckpoint[];
+  agentProvider: AgentProviderId;
+  onAgentProviderChange: (provider: AgentProviderId) => void;
+  onSendMessage: (text: string) => void;
+  onRollback: (checkpointId: string) => void;
+  onOpenSketch?: () => void;
+  sketchSummary?: string | null;
+  isSending?: boolean;
+  onTriageAnnotations?: () => void;
+
+  /* Unified Annotations & Comments */
+  comments: FeishuCommentItem[];
+  pins: LayerPinAnnotation[];
+  scopeFilter: AnnotationScopeFilter;
+  onScopeFilterChange: (scope: AnnotationScopeFilter) => void;
+  statusFilter: AnnotationStatusFilter;
+  onStatusFilterChange: (status: AnnotationStatusFilter) => void;
+  pinPlacementMode: boolean;
+  onTogglePinPlacementMode: () => void;
+  pendingPin: PendingPinDraft | null;
+  onSavePendingPin: (body: string) => void;
+  onCancelPendingPin: () => void;
+  activePinId?: string | null;
+  onJumpToComment: (comment: FeishuCommentItem) => void;
+  onJumpToPin: (pin: LayerPinAnnotation) => void;
+  onToggleResolveComment: (commentId: string) => void;
+  onReplyComment: (commentId: string, body: string) => void;
+  onToggleResolvePin: (pinId: string) => void;
+  onReplyPin?: (pinId: string, body: string) => void;
+  onBatchSendToAi?: (payload: { pinIds: string[]; commentIds: string[] }) => void;
+}
+
+function tr(text: LocalizedText, locale: WorkbenchLocale): string {
+  return locale === 'en' ? text.en : text.zh;
+}
+
+function formatUiLayerSummary(uiState: PrototypeUiState, locale: WorkbenchLocale): string {
+  const parts: string[] = [
+    uiState.tab === 'config'
+      ? locale === 'en'
+        ? 'Config'
+        : '需求配置'
+      : locale === 'en'
+        ? 'Overview'
+        : '概览',
+  ];
+  if (uiState.openRowIndex !== null) {
+    parts.push(
+      locale === 'en' ? `Row #${uiState.openRowIndex + 1}` : `第 ${uiState.openRowIndex + 1} 行展开`,
+    );
+  }
+  if (uiState.variantOpen) {
+    parts.push(locale === 'en' ? 'Drawer/Dialog' : '抽屉/弹窗层');
+  }
+  return parts.join(' · ');
+}
+
+const AGENT_PROVIDERS: Array<{ id: AgentProviderId; label: string }> = [
+  { id: 'codex', label: 'Codex' },
+  { id: 'claude', label: 'Claude' },
+  { id: 'cursor', label: 'Cursor' },
+];
+
+export const ContextPanel: React.FC<ContextPanelProps> = ({
+  locale = 'zh',
+  activeTab,
+  onTabChange,
+  references,
+  onToggleReference,
+  messages,
+  checkpoints = [],
+  agentProvider,
+  onAgentProviderChange,
+  onSendMessage,
+  onRollback,
+  onOpenSketch,
+  sketchSummary = null,
+  isSending = false,
+  onTriageAnnotations,
+  comments,
+  pins,
+  scopeFilter,
+  onScopeFilterChange,
+  statusFilter,
+  onStatusFilterChange,
+  pinPlacementMode,
+  onTogglePinPlacementMode,
+  pendingPin,
+  onSavePendingPin,
+  onCancelPendingPin,
+  activePinId = null,
+  onJumpToComment,
+  onJumpToPin,
+  onToggleResolveComment,
+  onReplyComment,
+  onToggleResolvePin,
+  onReplyPin,
+  onBatchSendToAi,
+}) => {
+  const [composerText, setComposerText] = useState('');
+  const [pendingPinBody, setPendingPinBody] = useState('');
+  const [replyTargetId, setReplyTargetId] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState('');
+  const [selectedPinIds, setSelectedPinIds] = useState<string[]>([]);
+  const [selectedCommentIds, setSelectedCommentIds] = useState<string[]>([]);
+
+  const checkpointById = useMemo(() => {
+    const map = new Map<string, DraftCheckpoint>();
+    for (const cp of checkpoints) {
+      map.set(cp.id, cp);
+    }
+    return map;
+  }, [checkpoints]);
+
+  const openCommentsCount = useMemo(
+    () => comments.filter((c) => !c.resolved).length,
+    [comments],
+  );
+  const openPinsCount = useMemo(
+    () => pins.filter((p) => !p.resolved).length,
+    [pins],
+  );
+  const unresolvedTotal = openCommentsCount + openPinsCount;
+
+  const visibleComments = useMemo(() => {
+    if (scopeFilter === 'prototype') return [];
+    return comments.filter((c) => (statusFilter === 'open' ? !c.resolved : true));
+  }, [comments, scopeFilter, statusFilter]);
+
+  const visiblePins = useMemo(() => {
+    if (scopeFilter === 'document') return [];
+    return pins.filter((p) => (statusFilter === 'open' ? !p.resolved : true));
+  }, [pins, scopeFilter, statusFilter]);
+
+  const openVisiblePins = useMemo(() => visiblePins.filter((p) => !p.resolved), [visiblePins]);
+  const openVisibleComments = useMemo(
+    () => visibleComments.filter((c) => !c.resolved),
+    [visibleComments],
+  );
+  const visiblePinIdSet = useMemo(() => new Set(openVisiblePins.map((p) => p.id)), [openVisiblePins]);
+  const visibleCommentIdSet = useMemo(
+    () => new Set(openVisibleComments.map((c) => c.id)),
+    [openVisibleComments],
+  );
+  const validSelectedPinIds = useMemo(
+    () => selectedPinIds.filter((id) => visiblePinIdSet.has(id)),
+    [selectedPinIds, visiblePinIdSet],
+  );
+  const validSelectedCommentIds = useMemo(
+    () => selectedCommentIds.filter((id) => visibleCommentIdSet.has(id)),
+    [selectedCommentIds, visibleCommentIdSet],
+  );
+  const totalOpenVisible = openVisiblePins.length + openVisibleComments.length;
+  const totalSelected = validSelectedPinIds.length + validSelectedCommentIds.length;
+  const allOpenSelected = totalOpenVisible > 0 && totalSelected === totalOpenVisible;
+
+  const handleSendComposer = () => {
+    const trimmed = composerText.trim();
+    if (!trimmed || isSending) return;
+    onSendMessage(trimmed);
+    setComposerText('');
+  };
+
+  const handleSavePinSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = pendingPinBody.trim();
+    if (!trimmed) return;
+    onSavePendingPin(trimmed);
+    setPendingPinBody('');
+  };
+
+  const handleSubmitReply = (kind: 'comment' | 'pin', id: string) => {
+    const trimmed = replyText.trim();
+    if (!trimmed) return;
+    if (kind === 'comment') {
+      onReplyComment(id, trimmed);
+    } else {
+      onReplyPin?.(id, trimmed);
+    }
+    setReplyText('');
+    setReplyTargetId(null);
+  };
+
+  return (
+    <aside className="wb-context-panel" aria-label={locale === 'en' ? 'Context Panel' : '协作与批注面板'}>
+      <div className="wb-context-tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'ai'}
+          className={`wb-context-tab ${activeTab === 'ai' ? 'wb-context-tab--active' : ''}`}
+          onClick={() => onTabChange('ai')}
+        >
+          {locale === 'en' ? 'AI Collaborate' : 'AI 协作'}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'annotations'}
+          className={`wb-context-tab ${activeTab === 'annotations' ? 'wb-context-tab--active' : ''}`}
+          onClick={() => onTabChange('annotations')}
+        >
+          <span>{locale === 'en' ? 'Annotations & Comments' : '批注与评论'}</span>
+          {unresolvedTotal > 0 && <span className="wb-badge wb-badge--count">{unresolvedTotal}</span>}
+        </button>
+      </div>
+
+      {activeTab === 'ai' ? (
+        <div className="wb-context-body wb-context-body--ai">
+          {references.length > 0 && (
+            <section className="wb-smart-refs" aria-label={locale === 'en' ? 'Smart Prototype References' : '智能原型参考'}>
+              <div className="wb-smart-refs-head">
+                <span className="wb-smart-refs-title">
+                  {locale === 'en' ? 'Smart Prototype References' : '环境智能参考模板 / 相似页'}
+                </span>
+                <span className="wb-chip wb-chip--subtle">
+                  {references.filter((r) => r.selected).length}/{references.length}
+                </span>
+              </div>
+              <div className="wb-smart-refs-list">
+                {references.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={item.selected}
+                    className={`wb-smart-ref-card ${item.selected ? 'wb-smart-ref-card--selected' : ''}`}
+                    onClick={() => onToggleReference(item.id)}
+                  >
+                    <div className="wb-smart-ref-top">
+                      <span className="wb-smart-ref-check" aria-hidden="true">
+                        {item.selected ? '✓' : '+'}
+                      </span>
+                      <span className="wb-smart-ref-name">{tr(item.title, locale)}</span>
+                      <span className="wb-chip wb-chip--subtle">
+                        {item.kind === 'template'
+                          ? locale === 'en'
+                            ? 'Template'
+                            : '标准模板'
+                          : locale === 'en'
+                            ? 'Similar'
+                            : '相似页面'}
+                      </span>
+                    </div>
+                    <p className="wb-smart-ref-reason">{tr(item.matchReason, locale)}</p>
+                    <code className="wb-smart-ref-snippet">{item.layoutHint}</code>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {unresolvedTotal > 0 && onTriageAnnotations && (
+            <div className="wb-triage-bar">
+              <span className="wb-triage-summary">
+                {locale === 'en'
+                  ? `${openCommentsCount} comments · ${openPinsCount} pins open`
+                  : `${openCommentsCount} 条待解决评论 · ${openPinsCount} 个待处理标点`}
+              </span>
+              <button
+                type="button"
+                className="wb-btn wb-btn--secondary wb-btn--sm"
+                onClick={onTriageAnnotations}
+              >
+                {locale === 'en'
+                  ? 'AI Triage Open Comments & Pins'
+                  : 'AI 整理并消化可自动处理的评论/标点'}
+              </button>
+            </div>
+          )}
+
+          <div className="wb-chat-timeline" role="log" aria-live="polite">
+            {messages.length === 0 ? (
+              <div className="wb-empty-state wb-empty-state--compact">
+                <p className="wb-empty-title">
+                  {locale === 'en'
+                    ? 'Iterate directly on Feishu draft & prototype'
+                    : '直接对话修改飞书草稿并同步原型'}
+                </p>
+                <p className="wb-empty-desc">
+                  {locale === 'en'
+                    ? 'Every turn writes directly to draft with an automatic checkpoint rollback.'
+                    : '每轮对话自动写入飞书草稿并同步原型，支持随时一键回滚检查点。'}
+                </p>
+              </div>
+            ) : (
+              messages.map((msg) => {
+                const cp = msg.checkpointId ? checkpointById.get(msg.checkpointId) : undefined;
+                const isRolledBack = Boolean(cp?.rolledBack);
+                const hasReceipt =
+                  msg.role === 'assistant' &&
+                  Boolean(msg.checkpointId || msg.changeSummary || msg.prototypeSynced);
+
+                return (
+                  <article
+                    key={msg.id}
+                    className={`wb-chat-msg wb-chat-msg--${msg.role}`}
+                  >
+                    <header className="wb-chat-msg-meta">
+                      <span className="wb-chat-msg-author">{msg.author}</span>
+                      <time className="wb-chat-msg-time">{msg.createdAt}</time>
+                    </header>
+
+                    <p className="wb-chat-msg-text">{msg.text}</p>
+
+                    {hasReceipt && (
+                      <div className="wb-exec-receipt" data-checkpoint-id={msg.checkpointId}>
+                        <div className="wb-exec-receipt-info">
+                          <span className="wb-exec-receipt-status">
+                            {msg.prototypeSynced === false
+                              ? locale === 'en'
+                                ? 'Written to Feishu draft'
+                                : '直接写入飞书草稿'
+                              : locale === 'en'
+                                ? 'Written to Feishu draft & prototype synced'
+                                : '直接写入飞书草稿并同步原型'}
+                          </span>
+                          {msg.changeSummary && (
+                            <span className="wb-exec-receipt-diff">
+                              +{msg.changeSummary.added} / ~{msg.changeSummary.updated}
+                              {msg.changeSummary.removed > 0 ? ` / -${msg.changeSummary.removed}` : ''}
+                            </span>
+                          )}
+                          <span className="wb-exec-receipt-cp">
+                            {locale === 'en' ? 'Checkpoint ready' : '一键回滚至检查点'}
+                          </span>
+                        </div>
+                        {msg.checkpointId && (
+                          <button
+                            type="button"
+                            className="wb-btn wb-btn--ghost wb-btn--xs wb-rollback-btn"
+                            disabled={isRolledBack}
+                            onClick={() => onRollback(msg.checkpointId!)}
+                          >
+                            {isRolledBack
+                              ? locale === 'en'
+                                ? 'Rolled back'
+                                : '已回滚'
+                              : locale === 'en'
+                                ? 'Rollback turn'
+                                : '回滚此轮'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {msg.implicitMemoryNote && (
+                      <div className="wb-memory-pill">
+                        <span className="wb-memory-pill-tag">
+                          {locale === 'en' ? 'Memory' : '隐式记忆'}
+                        </span>
+                        <span>{msg.implicitMemoryNote}</span>
+                      </div>
+                    )}
+                  </article>
+                );
+              })
+            )}
+          </div>
+
+          <footer className="wb-composer">
+            <div className="wb-composer-toolbar">
+              <div className="wb-provider-select" role="group" aria-label={locale === 'en' ? 'Agent Provider' : '选择协作模型'}>
+                {AGENT_PROVIDERS.map((provider) => (
+                  <button
+                    key={provider.id}
+                    type="button"
+                    aria-pressed={agentProvider === provider.id}
+                    className={`wb-chip-btn ${
+                      agentProvider === provider.id ? 'wb-chip-btn--active' : ''
+                    }`}
+                    onClick={() => onAgentProviderChange(provider.id)}
+                  >
+                    {provider.label}
+                  </button>
+                ))}
+              </div>
+
+              {onOpenSketch && (
+                <button
+                  type="button"
+                  className="wb-btn wb-btn--ghost wb-btn--xs"
+                  onClick={onOpenSketch}
+                >
+                  {locale === 'en' ? 'Attach Sketch' : '草图'}
+                </button>
+              )}
+            </div>
+
+            {sketchSummary && (
+              <div className="wb-composer-attachment">
+                <span>{sketchSummary}</span>
+              </div>
+            )}
+
+            <div className="wb-composer-input-row">
+              <textarea
+                className="wb-textarea wb-composer-textarea"
+                rows={3}
+                value={composerText}
+                onChange={(e) => setComposerText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSendComposer();
+                  }
+                }}
+                placeholder={
+                  locale === 'en'
+                    ? 'Describe requirement or prototype changes (auto-writes to draft)…'
+                    : '输入需求或原型修改指令（直接写入草稿并同步原型，无需手动确认）…'
+                }
+              />
+              <button
+                type="button"
+                className="wb-btn wb-btn--primary wb-composer-send"
+                disabled={!composerText.trim() || isSending}
+                onClick={handleSendComposer}
+              >
+                {isSending
+                  ? locale === 'en'
+                    ? 'Syncing…'
+                    : '同步中…'
+                  : locale === 'en'
+                    ? 'Send'
+                    : '发送'}
+              </button>
+            </div>
+          </footer>
+        </div>
+      ) : (
+        <div className="wb-context-body wb-context-body--annotations">
+          <div className="wb-annotations-controls">
+            <button
+              type="button"
+              aria-pressed={pinPlacementMode}
+              className={`wb-btn wb-btn--sm ${
+                pinPlacementMode ? 'wb-btn--primary' : 'wb-btn--secondary'
+              }`}
+              onClick={onTogglePinPlacementMode}
+            >
+              {pinPlacementMode
+                ? locale === 'en'
+                  ? 'Placing Pin… (Click to Exit)'
+                  : '在画布标记中（点击退出）'
+                : locale === 'en'
+                  ? 'Pin on Canvas'
+                  : '在画布标记'}
+            </button>
+
+            <div className="wb-filter-group">
+              <div className="wb-segmented" role="group" aria-label={locale === 'en' ? 'Scope Filter' : '来源筛选'}>
+                {(
+                  [
+                    { id: 'all', zh: '全部', en: 'All' },
+                    { id: 'document', zh: '文档评论', en: 'Doc' },
+                    { id: 'prototype', zh: '原型标点', en: 'Pins' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={scopeFilter === item.id}
+                    className={`wb-seg-btn ${scopeFilter === item.id ? 'wb-seg-btn--active' : ''}`}
+                    onClick={() => onScopeFilterChange(item.id)}
+                  >
+                    {locale === 'en' ? item.en : item.zh}
+                  </button>
+                ))}
+              </div>
+
+              <div className="wb-segmented" role="group" aria-label={locale === 'en' ? 'Status Filter' : '状态筛选'}>
+                {(
+                  [
+                    { id: 'open', zh: '待解决', en: 'Open' },
+                    { id: 'all', zh: '全部', en: 'All' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={statusFilter === item.id}
+                    className={`wb-seg-btn ${statusFilter === item.id ? 'wb-seg-btn--active' : ''}`}
+                    onClick={() => onStatusFilterChange(item.id)}
+                  >
+                    {locale === 'en' ? item.en : item.zh}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {onBatchSendToAi && totalOpenVisible > 0 && (
+              <div className="wb-batch-ai-bar" data-testid="wb-batch-ai-bar">
+                <button
+                  type="button"
+                  className="wb-btn wb-btn--ghost wb-btn--xs"
+                  onClick={() => {
+                    if (allOpenSelected) {
+                      setSelectedPinIds([]);
+                      setSelectedCommentIds([]);
+                    } else {
+                      setSelectedPinIds(openVisiblePins.map((p) => p.id));
+                      setSelectedCommentIds(openVisibleComments.map((c) => c.id));
+                    }
+                  }}
+                >
+                  {allOpenSelected
+                    ? locale === 'en'
+                      ? 'Clear'
+                      : '取消全选'
+                    : locale === 'en'
+                      ? `Select All (${totalOpenVisible})`
+                      : `全选待处理 (${totalOpenVisible})`}
+                </button>
+                <button
+                  type="button"
+                  className="wb-btn wb-btn--primary wb-btn--xs"
+                  onClick={() => {
+                    const pinIds =
+                      totalSelected > 0 ? validSelectedPinIds : openVisiblePins.map((p) => p.id);
+                    const commentIds =
+                      totalSelected > 0
+                        ? validSelectedCommentIds
+                        : openVisibleComments.map((c) => c.id);
+                    if (pinIds.length + commentIds.length === 0) return;
+                    onBatchSendToAi({ pinIds, commentIds });
+                    setSelectedPinIds([]);
+                    setSelectedCommentIds([]);
+                  }}
+                >
+                  {totalSelected > 0
+                    ? locale === 'en'
+                      ? `Send Selected to AI (${totalSelected})`
+                      : `批量发送到 AI (${totalSelected})`
+                    : locale === 'en'
+                      ? `Send All to AI (${totalOpenVisible})`
+                      : `全部疑问发给 AI (${totalOpenVisible})`}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {pendingPin && (
+            <form className="wb-pending-pin-card" onSubmit={handleSavePinSubmit}>
+              <div className="wb-pending-pin-head">
+                <span className="wb-pending-pin-path">
+                  {pendingPin.groupName ? `${tr(pendingPin.groupName, locale)} · ` : ''}
+                  {pendingPin.screenName ? `${tr(pendingPin.screenName, locale)} · ` : ''}
+                  {tr(pendingPin.layerLabel, locale)}
+                </span>
+                <code className="wb-code-tag">{pendingPin.reqId}</code>
+              </div>
+              <div className="wb-pending-pin-meta">
+                <span>{formatUiLayerSummary(pendingPin.uiState, locale)}</span>
+                <span>
+                  ({pendingPin.xPct.toFixed(0)}%, {pendingPin.yPct.toFixed(0)}%)
+                </span>
+              </div>
+              <textarea
+                className="wb-textarea"
+                rows={3}
+                value={pendingPinBody}
+                onChange={(e) => setPendingPinBody(e.target.value)}
+                placeholder={
+                  locale === 'en'
+                    ? 'Write pin feedback for this prototype layer…'
+                    : '输入针对该原型层级的修改批注…'
+                }
+              />
+              <div className="wb-pending-pin-actions">
+                <button
+                  type="button"
+                  className="wb-btn wb-btn--ghost wb-btn--xs"
+                  onClick={() => {
+                    setPendingPinBody('');
+                    onCancelPendingPin();
+                  }}
+                >
+                  {locale === 'en' ? 'Cancel' : '取消'}
+                </button>
+                <button
+                  type="submit"
+                  className="wb-btn wb-btn--primary wb-btn--xs"
+                  disabled={!pendingPinBody.trim()}
+                >
+                  {locale === 'en' ? 'Save Pin' : '保存标点'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="wb-annotations-feed">
+            {visiblePins.length === 0 && visibleComments.length === 0 ? (
+              <div className="wb-empty-state wb-empty-state--compact">
+                <p className="wb-empty-title">
+                  {locale === 'en' ? 'No matching comments or pins' : '暂无匹配的评论或原型标点'}
+                </p>
+                <p className="wb-empty-desc">
+                  {locale === 'en'
+                    ? 'Toggle "Pin on Canvas" to annotate any prototype layer.'
+                    : '点击上方「在画布标记」，即可在任意原型层级放置可追溯标点。'}
+                </p>
+              </div>
+            ) : (
+              <>
+                {visiblePins.map((pin) => {
+                  const isActive = pin.id === activePinId;
+                  const replyKey = `pin:${pin.id}`;
+                  const isReplying = replyTargetId === replyKey;
+                  return (
+                    <article
+                      key={pin.id}
+                      className={`wb-annotation-card wb-annotation-card--pin ${
+                        isActive ? 'wb-annotation-card--active' : ''
+                      } ${pin.resolved ? 'wb-annotation-card--resolved' : ''}`}
+                      onClick={() => onJumpToPin(pin)}
+                    >
+                      <header className="wb-annotation-card-head">
+                        {onBatchSendToAi && !pin.resolved && (
+                          <input
+                            type="checkbox"
+                            className="wb-batch-checkbox"
+                            aria-label={
+                              locale === 'en'
+                                ? `Select pin #${pin.pinNumber}`
+                                : `选中标点 #${pin.pinNumber}`
+                            }
+                            checked={validSelectedPinIds.includes(pin.id)}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => {
+                              e.stopPropagation();
+                              setSelectedPinIds((prev) =>
+                                e.target.checked
+                                  ? prev.includes(pin.id)
+                                    ? prev
+                                    : [...prev, pin.id]
+                                  : prev.filter((id) => id !== pin.id),
+                              );
+                            }}
+                          />
+                        )}
+                        <span className="wb-pin-badge">#{pin.pinNumber}</span>
+                        <span className="wb-annotation-path">
+                          {tr(pin.groupName, locale)} · {tr(pin.screenName, locale)} ·{' '}
+                          {tr(pin.layerLabel, locale)}
+                        </span>
+                        <code className="wb-code-tag">{pin.reqId}</code>
+                      </header>
+
+                      <div className="wb-annotation-layer-meta">
+                        <span className="wb-chip wb-chip--subtle">
+                          {formatUiLayerSummary(pin.uiState, locale)}
+                        </span>
+                        <span className="wb-annotation-author">
+                          {pin.author} · {pin.createdAt}
+                        </span>
+                      </div>
+
+                      <p className="wb-annotation-body">{pin.body}</p>
+
+                      <div
+                        className="wb-annotation-actions"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          className="wb-btn wb-btn--ghost wb-btn--xs"
+                          onClick={() => onToggleResolvePin(pin.id)}
+                        >
+                          {pin.resolved
+                            ? locale === 'en'
+                              ? 'Reopen'
+                              : '重新打开'
+                            : locale === 'en'
+                              ? 'Resolve'
+                              : '标记已解决'}
+                        </button>
+                        {onReplyPin && (
+                          <button
+                            type="button"
+                            className="wb-btn wb-btn--ghost wb-btn--xs"
+                            onClick={() => {
+                              setReplyTargetId(isReplying ? null : replyKey);
+                              setReplyText('');
+                            }}
+                          >
+                            {locale === 'en' ? 'Reply' : '回复'}
+                          </button>
+                        )}
+                      </div>
+
+                      {isReplying && onReplyPin && (
+                        <div
+                          className="wb-inline-reply"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="text"
+                            className="wb-input wb-input--sm"
+                            value={replyText}
+                            onChange={(e) => setReplyText(e.target.value)}
+                            placeholder={locale === 'en' ? 'Write a reply…' : '输入回复内容…'}
+                          />
+                          <button
+                            type="button"
+                            className="wb-btn wb-btn--primary wb-btn--xs"
+                            disabled={!replyText.trim()}
+                            onClick={() => handleSubmitReply('pin', pin.id)}
+                          >
+                            {locale === 'en' ? 'Send' : '发送'}
+                          </button>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+
+                {visibleComments.map((comment) => {
+                  const replyKey = `comment:${comment.id}`;
+                  const isReplying = replyTargetId === replyKey;
+                  return (
+                    <article
+                      key={comment.id}
+                      className={`wb-annotation-card wb-annotation-card--doc ${
+                        comment.resolved ? 'wb-annotation-card--resolved' : ''
+                      }`}
+                      onClick={() => onJumpToComment(comment)}
+                    >
+                      <header className="wb-annotation-card-head">
+                        {onBatchSendToAi && !comment.resolved && (
+                          <input
+                            type="checkbox"
+                            className="wb-batch-checkbox"
+                            aria-label={
+                              locale === 'en'
+                                ? `Select comment by ${comment.author}`
+                                : `选中 ${comment.author} 的评论`
+                            }
+                            checked={validSelectedCommentIds.includes(comment.id)}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => {
+                              e.stopPropagation();
+                              setSelectedCommentIds((prev) =>
+                                e.target.checked
+                                  ? prev.includes(comment.id)
+                                    ? prev
+                                    : [...prev, comment.id]
+                                  : prev.filter((id) => id !== comment.id),
+                              );
+                            }}
+                          />
+                        )}
+                        <span className="wb-chip wb-chip--doc">
+                          {locale === 'en' ? 'Feishu Doc' : '飞书文档评论'}
+                        </span>
+                        <span className="wb-annotation-path">
+                          {comment.sectionTitle
+                            ? tr(comment.sectionTitle, locale)
+                            : comment.reqId}
+                        </span>
+                        <code className="wb-code-tag">{comment.reqId}</code>
+                      </header>
+
+                      {comment.quote && (
+                        <blockquote className="wb-annotation-quote">{comment.quote}</blockquote>
+                      )}
+
+                      <p className="wb-annotation-body">{comment.body}</p>
+
+                      <div className="wb-annotation-layer-meta">
+                        <span className="wb-annotation-author">
+                          {comment.author} · {comment.createdAt}
+                        </span>
+                      </div>
+
+                      {comment.replies.length > 0 && (
+                        <div className="wb-annotation-replies">
+                          {comment.replies.map((reply) => (
+                            <div key={reply.id} className="wb-annotation-reply">
+                              <strong>{reply.author}</strong>
+                              <span>{reply.body}</span>
+                              <time>{reply.createdAt}</time>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div
+                        className="wb-annotation-actions"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          className="wb-btn wb-btn--ghost wb-btn--xs"
+                          onClick={() => onToggleResolveComment(comment.id)}
+                        >
+                          {comment.resolved
+                            ? locale === 'en'
+                              ? 'Reopen'
+                              : '重新打开'
+                            : locale === 'en'
+                              ? 'Resolve'
+                              : '标记已解决'}
+                        </button>
+                        <button
+                          type="button"
+                          className="wb-btn wb-btn--ghost wb-btn--xs"
+                          onClick={() => {
+                            setReplyTargetId(isReplying ? null : replyKey);
+                            setReplyText('');
+                          }}
+                        >
+                          {locale === 'en' ? 'Reply' : '回复'}
+                        </button>
+                      </div>
+
+                      {isReplying && (
+                        <div
+                          className="wb-inline-reply"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="text"
+                            className="wb-input wb-input--sm"
+                            value={replyText}
+                            onChange={(e) => setReplyText(e.target.value)}
+                            placeholder={locale === 'en' ? 'Reply to comment…' : '输入评论回复…'}
+                          />
+                          <button
+                            type="button"
+                            className="wb-btn wb-btn--primary wb-btn--xs"
+                            disabled={!replyText.trim()}
+                            onClick={() => handleSubmitReply('comment', comment.id)}
+                          >
+                            {locale === 'en' ? 'Send' : '发送'}
+                          </button>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </aside>
+  );
+};

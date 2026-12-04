@@ -1,0 +1,26 @@
+/* Settings → Workspace → 默认设计体系 (WorkspaceDefaultDesignSystemSection.tsx). */
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.notice {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--danger, #c0392b);
+}

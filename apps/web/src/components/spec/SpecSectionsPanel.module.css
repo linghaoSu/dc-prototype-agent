@@ -1,0 +1,381 @@
+/* H4 — requirement-spec side panel. Same placement as the H1 spec-check panel
+   (absolute, top-right over the preview); the two share the slot and never show
+   together. */
+
+.panel {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 5;
+  width: min(340px, calc(100% - 28px));
+  max-height: calc(100% - 28px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-lg);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.headActions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.title strong {
+  font-size: 13px;
+}
+
+.subtitle,
+.meta,
+.note {
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note {
+  display: grid;
+  gap: 8px;
+  line-height: 1.5;
+}
+
+.summary {
+  display: grid;
+  gap: 4px;
+}
+
+.headline,
+.clean {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-weight: 600;
+}
+
+.headline {
+  color: var(--amber);
+}
+
+.clean {
+  color: var(--green);
+}
+
+.screen {
+  display: grid;
+  gap: 4px;
+}
+
+.screenTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.screenName {
+  display: flex;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  flex: 1 1 auto;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.screenName:hover strong {
+  text-decoration: underline;
+}
+
+.screenFile {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text-faint);
+}
+
+.retired {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bg-fill-tertiary);
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.row {
+  display: grid;
+  gap: 2px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  transition: background 140ms cubic-bezier(0.23, 1, 0.32, 1), border-color 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.row:hover {
+  background: var(--bg-fill-tertiary);
+}
+
+.rowActive {
+  background: var(--accent-tint);
+  border-color: var(--border-selected);
+}
+
+.rowAbsent {
+  opacity: 0.55;
+}
+
+.rowMain {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.check {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  accent-color: var(--accent);
+}
+
+.rowLabel {
+  display: flex;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  flex: 1 1 auto;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1.5;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.rowLabel:disabled {
+  cursor: default;
+}
+
+.rowLabel:not(:disabled):hover > span:first-child {
+  text-decoration: underline;
+}
+
+.rowHint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-faint);
+}
+
+.expand {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  min-width: 0;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.expand:hover {
+  background: var(--bg-fill-tertiary);
+}
+
+.reasons {
+  margin: 0 0 0 24px;
+  padding: 0;
+  list-style: none;
+  color: var(--amber);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.suggested,
+.info {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 0 24px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.elements {
+  margin: 2px 0 0 24px;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 1px;
+  transition: visibility 0s linear 200ms;
+}
+
+/* Collapsed: out of the focus order while the grid row animates to 0fr. */
+:global(.accordion-collapsible:not(.open)) .elements {
+  visibility: hidden;
+}
+
+:global(.accordion-collapsible.open) .elements {
+  transition-delay: 0s;
+}
+
+.element {
+  display: flex;
+  width: 100%;
+  min-height: 0;
+  height: auto;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.element:hover {
+  background: var(--bg-fill-tertiary);
+}
+
+.element[data-lost] {
+  color: var(--text-muted);
+}
+
+.lost {
+  margin-left: auto;
+  color: var(--amber);
+  white-space: nowrap;
+}
+
+.actions {
+  position: sticky;
+  bottom: -14px;
+  display: grid;
+  gap: 6px;
+  margin: 0 -14px -14px;
+  padding: 10px 14px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.actionRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.noticeOk,
+.noticeWarn {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.noticeOk {
+  color: var(--green);
+}
+
+.noticeWarn {
+  color: var(--amber);
+}
+
+.inlineAction {
+  display: inline;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.rowLabel:focus-visible,
+.screenName:focus-visible,
+.expand:focus-visible,
+.element:focus-visible,
+.inlineAction:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}

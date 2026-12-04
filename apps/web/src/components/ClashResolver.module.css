@@ -1,0 +1,36 @@
+/* F14g §8 — ClashResolver: header (title · sentence), clash rows with a single expanded compare, S2/S3/S4 panels, action row. */
+
+.root { display: flex; flex-direction: column; min-height: 0; height: 100%; background: var(--bg); color: var(--fg); }
+.header { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px 8px; border-bottom: 1px solid var(--border, rgba(0, 0, 0, 0.08)); }
+.titleRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.title { margin: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sentence { margin: 0; font-size: 12px; color: var(--text-muted); }
+.rows { list-style: none; margin: 0; padding: 8px 14px; overflow: auto; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.row { border: 1px solid var(--border, rgba(0, 0, 0, 0.08)); border-radius: 8px; padding: 6px 10px; }
+.rowHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.disclosure { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 2px 0; min-width: 0; }
+.path { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
+.kind { font-size: 11px; color: var(--text-muted); }
+.picks { display: inline-flex; gap: 12px; font-size: 12px; flex-wrap: wrap; }
+.pick { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.reason { margin: 4px 0 0; font-size: 12px; color: var(--danger, #b42318); display: flex; align-items: center; gap: 8px; }
+.muted { font-size: 12px; color: var(--text-muted); margin: 4px 0 0; }
+.rowBody { margin-top: 8px; min-height: 320px; display: flex; flex-direction: column; }
+.texts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.paneLabel { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
+.pre { margin: 4px 0 0; max-height: 320px; overflow: auto; font-size: 11px; line-height: 1.4; border: 1px solid var(--border, rgba(0, 0, 0, 0.08)); border-radius: 6px; padding: 8px; background: var(--bg-elevated, var(--bg)); white-space: pre-wrap; word-break: break-word; }
+.hint { margin: 0; padding: 6px 14px; font-size: 12px; color: var(--text-muted); }
+.combining { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+.prompts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; font-size: 12px; }
+.prompts p { margin: 4px 0 0; }
+.check { padding: 8px 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; overflow: auto; }
+.actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.noteForm { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; width: 100%; max-width: 560px; }
+.summary { list-style: none; margin: 0; padding: 8px 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; overflow: auto; }
+.summaryRow { display: flex; align-items: center; gap: 12px; font-size: 12px; }
+.done { padding: 14px; font-size: 13px; }
+.confirm { position: absolute; inset: auto 14px 56px 14px; padding: 12px 14px; border-radius: 10px; background: var(--bg-elevated, var(--bg)); border: 1px solid var(--border, rgba(0, 0, 0, 0.12)); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16); display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.confirm p { margin: 0; }
+.footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--border, rgba(0, 0, 0, 0.08)); }
+@container (max-width: 700px) { .texts, .prompts { grid-template-columns: minmax(0, 1fr); } }

@@ -1,0 +1,25 @@
+# GitHub Actions and release delivery
+
+[CI](../../.github/workflows/ci.yml) validates pull requests and pushes to
+`main` on GitHub-hosted runners. The four lanes in
+[`validate.sh`](../../.github/scripts/validate.sh) cover repository guards,
+type checking, the contracts suite, daemon and browser integration tests,
+Native Hub tests, and the web tests and static build.
+
+Dispatch [Release](../../.github/workflows/release.yml) from `main`. Leave the
+version blank for a hosted image build and smoke test. Enter a new
+`vMAJOR.MINOR.PATCH` tag to publish. The workflow validates the commit, builds and
+smoke-tests the three Linux AMD64 images, and pushes them to GHCR. The published
+tag and the manifest commit identify the same source.
+
+The `deployment-manifest.json` asset has schema version 1, repository, tag,
+source commit, platform, and digest references for `daemon`, `hub` and `agent`.
+The workflow verifies that all three digest references are publicly readable
+before publishing the Release. New GHCR packages start private. The package
+owner sets visibility once for each role and reruns publication if the
+first run stops at that check.
+
+GitLab's deployment pipeline reads the published asset and applies its digests
+to the configured Kubernetes namespace. Its deployment configuration owns
+cluster access, rollout verification and the selected environment. The source
+repository and GitHub Actions require no cluster credentials.

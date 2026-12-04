@@ -1,0 +1,27 @@
+/* H4 — small status toast over the preview (element gone / page not in the spec)
+   and the "hide pins" control that goes with the live pins. */
+
+.notice {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-lg);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.warn {
+  color: var(--amber);
+}
+
+.pins {
+  color: var(--text-muted);
+}

@@ -1,0 +1,24 @@
+/* H5 axis picker — which dimensions to vary and which values of each. */
+.dialog { width: min(720px, calc(100vw - 48px)); }
+.hint { margin: 4px 0 0; color: var(--text-muted); font-size: 12px; }
+.empty { margin: 24px 0; color: var(--text-muted); text-align: center; }
+.axes { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; max-height: 56vh; overflow: auto; }
+.axis { padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--bg-panel, #fff); }
+.axisOn { border-color: var(--accent); }
+.axisHead { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.axisHead input { margin: 0; }
+.axisLabel { font-size: 14px; font-weight: 600; color: var(--text-strong); }
+.axisSource { margin-left: auto; color: var(--text-muted); font-size: 11px; }
+.values { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.value {
+  height: 26px; padding: 0 10px; border: 1px solid var(--border-soft); border-radius: 999px;
+  background: var(--bg-subtle, #f6f7f9); color: var(--text); font: inherit; font-size: 12px; cursor: pointer;
+  transition: border-color 200ms cubic-bezier(0.23, 1, 0.32, 1), background 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.value:disabled { opacity: 0.6; cursor: default; }
+.valueOn { border-color: var(--accent); background: color-mix(in oklab, var(--accent) 12%, var(--bg-panel, #fff)); color: var(--text-strong); }
+.more { align-self: center; color: var(--text-muted); font-size: 12px; }
+.footer { display: flex; align-items: center; gap: 10px; width: 100%; }
+.estimate { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--text); }
+.warn { color: var(--warning, #c97a00); display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.note { color: var(--text-muted); }

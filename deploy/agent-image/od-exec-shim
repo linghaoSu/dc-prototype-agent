@@ -1,0 +1,17 @@
+#!/bin/sh
+# F13c §4 — exec shim baked into the agent image at /od/bin/od-exec-shim.
+#
+# The daemon runs every agent attempt as
+#   docker exec -i --env-file … -w <cwd> <subject> /od/bin/od-exec-shim <pidfile> -- <launchPath> <args…>
+# runc gives each `docker exec` a fresh session, so this shim's pid is the
+# session / process-group leader of the whole agent tree. Recording it lets the
+# daemon signal the GROUP (`kill -- -<pgid>`) from outside the namespace instead
+# of only the direct child, which is how cancel/retry reap MCP servers and tool
+# subprocesses the CLI spawned. `exec` then replaces the shim with the agent so
+# no extra process sits between docker and the CLI.
+set -eu
+pidfile="$1"
+shift
+echo "$$" > "$pidfile"
+[ "${1:-}" = "--" ] && shift
+exec "$@"

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>示例控制台 · 告警策略（列表页）</title>
+<style>.sample-link { color: #6160A5; }</style>
+</head>
+<body><main data-od-id="main">
+  <h1>告警策略</h1>
+  <div data-ds="tabs" data-panels="#policy-panels" data-od-id="policy-tabs">
+    <div role="tablist" aria-label="告警策略分类">
+      <button role="tab" data-tab="custom" aria-selected="true">告警策略</button>
+      <button role="tab" data-tab="builtin" aria-selected="false">内置告警策略</button>
+      <button role="tab" data-tab="template" aria-selected="false">告警模版</button>
+    </div>
+  </div>
+  <div id="policy-panels">
+    <section data-panel="custom" role="tabpanel">
+      <div>
+        <span class="tb-label">集群</span>
+        <div data-ds="dropdown" data-od-id="filter-cluster">
+          <button data-trigger aria-haspopup="listbox"><span data-label>全部集群</span></button>
+          <ul data-menu role="listbox" hidden>
+            <li role="option" data-option data-value="all" aria-selected="true">全部集群</li>
+            <li role="option" data-option data-value="central">sample-central</li>
+            <li role="option" data-option data-value="dev">sample-dev</li>
+            <li role="option" data-option data-value="edge">sample-edge</li>
+          </ul>
+        </div>
+      </div>
+      <div>
+        <span class="tb-label">命名空间</span>
+        <div data-ds="dropdown" data-od-id="filter-namespace">
+          <button data-trigger aria-haspopup="listbox"><span data-label>全部命名空间</span></button>
+          <ul data-menu role="listbox" hidden>
+            <li role="option" data-option data-value="all" aria-selected="true">全部命名空间</li>
+            <li role="option" data-option data-value="test">test</li>
+          </ul>
+        </div>
+      </div>
+      <p><a class="sample-link" href="#rule">查看示例规则</a></p>
+      <div data-ds="dropdown" data-od-id="policy-page-size">
+        <button data-trigger aria-haspopup="listbox"><span data-label>10 条 / 页</span></button>
+        <ul data-menu role="listbox" hidden>
+          <li role="option" data-option data-value="10" aria-selected="true">10 条 / 页</li>
+          <li role="option" data-option data-value="20">20 条 / 页</li>
+          <li role="option" data-option data-value="50">50 条 / 页</li>
+        </ul>
+      </div>
+    </section>
+    <section data-panel="builtin" role="tabpanel" hidden><button class="sample-action">重置</button></section>
+    <section data-panel="template" role="tabpanel" hidden><p>示例模板</p></section>
+  </div>
+</main></body></html>

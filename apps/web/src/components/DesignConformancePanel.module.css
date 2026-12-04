@@ -1,0 +1,186 @@
+/* H1 — spec-check side panel. Mirrors the inspect panel's placement
+   (absolute, top-right over the preview) so the two feel like siblings. */
+
+.panel {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 5;
+  width: min(320px, calc(100% - 28px));
+  max-height: calc(100% - 28px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-lg);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.head > button {
+  flex-shrink: 0;
+}
+
+.title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.title strong {
+  font-size: 13px;
+}
+
+.subtitle,
+.meta,
+.note {
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note {
+  display: grid;
+  gap: 8px;
+  line-height: 1.5;
+}
+
+.summary {
+  display: grid;
+  gap: 4px;
+}
+
+.headline,
+.clean {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-weight: 600;
+}
+
+.headline {
+  color: var(--amber);
+}
+
+.clean {
+  color: var(--green);
+}
+
+.group {
+  display: grid;
+  gap: 4px;
+}
+
+.groupTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--text-soft);
+}
+
+.groupCount {
+  font-weight: 500;
+  color: var(--text-faint);
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.issue {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms cubic-bezier(0.23, 1, 0.32, 1), border-color 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.issue:hover:not(:disabled) {
+  background: var(--bg-fill-tertiary);
+}
+
+.issue:disabled {
+  cursor: default;
+}
+
+.issueActive {
+  background: var(--accent-tint);
+  border-color: var(--border-selected);
+}
+
+.mark {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+}
+
+.markError {
+  background: var(--red);
+}
+
+.markWarning {
+  background: var(--amber);
+}
+
+.issueBody {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.issueTitle {
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.issueHint,
+.issueMeta {
+  color: var(--text-muted);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.issueMissing {
+  color: var(--amber);
+  line-height: 1.4;
+}
+
+.previewLink {
+  margin: 0 0 2px 24px;
+}

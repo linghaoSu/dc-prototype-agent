@@ -1,0 +1,155 @@
+// @vitest-environment jsdom
+// docs/next/feishu.md §5 — Settings → Account & keys → Feishu card and its QR code.
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { I18nProvider } from '../../../src/i18n';
+import { FeishuLinkBlock } from '../../../src/components/settings/account/FeishuLinkBlock';
+import { FeishuQrCode } from '../../../src/components/settings/account/FeishuQrCode';
+
+const UNLINKED = {
+  configured: true, methods: ['qr'], method: null, tenantBrand: null, appId: null, canConfigure: false, setupIssue: null, linked: false, status: null,
+  name: null, avatarUrl: null, email: null, gitlabEmail: 'alice@example.test', emailMismatch: false, scopes: [], linkedAt: null, reauthReason: null,
+};
+const LINKED = { ...UNLINKED, linked: true, status: 'linked', method: 'qr_app', tenantBrand: 'feishu', appId: 'cli_personal_1', linkedAt: '2026-11-19T00:00:00.000Z' };
+const ID = 'a'.repeat(32);
+const QR = 'https://open.feishu.cn/page/launcher?user_code=X&from=onboard';
+const pending = { id: ID, status: 'pending', qrUrl: QR, expiresAt: '2026-11-19T00:10:00.000Z', intervalSec: 5, error: null };
+const AUTH_ID = 'b'.repeat(32);
+const AUTH_QR = 'https://accounts.feishu.cn/oauth/v1/device/verify?flow_id=1';
+const authPending = { id: AUTH_ID, status: 'pending', qrUrl: AUTH_QR, expiresAt: '2026-11-19T00:10:00.000Z', intervalSec: 5, error: null };
+
+type Handler = (method: string, url: string, body: unknown) => { status?: number; body: unknown };
+let handler: Handler;
+let calls: Array<{ method: string; url: string; body: unknown }>;
+
+beforeEach(() => {
+  calls = [];
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET';
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    calls.push({ method, url, body });
+    const answer = handler(method, url, body);
+    return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200, headers: { 'content-type': 'application/json' } });
+  }));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const renderBlock = () => render(<I18nProvider initial="en"><FeishuLinkBlock navigate={vi.fn()} /></I18nProvider>);
+
+describe('FeishuQrCode', () => {
+  it('draws the code as SVG modules with an accessible label', () => {
+    render(<FeishuQrCode text={QR} label="Scan with Feishu" />);
+    const svg = screen.getByTestId('feishu-qr-code');
+    expect(svg.getAttribute('aria-label')).toBe('Scan with Feishu');
+    expect(svg.querySelector('path')!.getAttribute('d')!.length).toBeGreaterThan(100);
+  });
+});
+
+describe('FeishuLinkBlock', () => {
+  it('is hidden when the server offers no method', async () => {
+    handler = () => ({ body: { ...UNLINKED, configured: false, methods: [] } });
+    renderBlock();
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(screen.queryByTestId('feishu-link-block')).toBeNull();
+  });
+
+  it('explains a missing egress credential instead of offering a link', async () => {
+    handler = () => ({ body: { ...UNLINKED, configured: false, methods: [], setupIssue: 'egress_credential_missing' } });
+    renderBlock();
+    expect((await screen.findByTestId('feishu-link-unconfigured')).textContent).toContain('egress credential');
+    expect(screen.queryByTestId('feishu-link-start')).toBeNull();
+  });
+
+  it('links by QR: shows the code, polls the session, then shows the link and chains the document-access scan', async () => {
+    let reads = 0;
+    handler = (method, url) => {
+      if (url.endsWith('/api/user/feishu') && method === 'GET') return { body: reads >= 2 ? LINKED : UNLINKED };
+      if (url.endsWith('/onboard') && method === 'POST') return { body: pending };
+      if (url.endsWith('/authorize') && method === 'POST') return { body: authPending };
+      if (url.includes('/authorize/')) return { body: authPending };
+      reads += 1;
+      return { body: reads >= 2 ? { ...pending, status: 'completed', qrUrl: null } : pending };
+    };
+    renderBlock();
+    fireEvent.click(await screen.findByTestId('feishu-link-start'));
+    expect(await screen.findByTestId('feishu-qr-code')).toBeTruthy();
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({});
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(await screen.findByTestId('feishu-link-name')).toBeTruthy();
+    expect(screen.getByTestId('feishu-link-name').textContent).toContain('Linked by QR');
+    expect(screen.getByTestId('feishu-link-result').textContent).toBe('Feishu account linked.');
+    // The link QR is gone; the second scan (document access) starts on its own.
+    await waitFor(() => expect(screen.getByTestId('feishu-doc-access').getAttribute('data-status')).toBe('session-pending'));
+    expect(calls.filter((c) => c.method === 'POST' && c.url.endsWith('/api/user/feishu/authorize'))).toHaveLength(1);
+    expect(screen.getAllByTestId('feishu-qr-code')).toHaveLength(1);
+  });
+
+  it('document access: a linked person authorizes by the second scan, then sees their name and the authorized state', async () => {
+    let authorized = false;
+    handler = (method, url) => {
+      if (url.endsWith('/api/user/feishu') && method === 'GET') {
+        return { body: authorized
+          ? { ...LINKED, name: 'Alice Feishu', userAuth: { status: 'authorized', reason: null, scopes: ['docx:document:readonly'], missingScopes: [], authorizedAt: '2026-11-19T00:01:00.000Z' } }
+          : LINKED };
+      }
+      if (url.endsWith('/authorize') && method === 'POST') return { body: authPending };
+      authorized = true;
+      return { body: { ...authPending, status: 'completed', qrUrl: null } };
+    };
+    renderBlock();
+    expect((await screen.findByTestId('feishu-doc-access')).getAttribute('data-status')).toBe('none');
+    fireEvent.click(screen.getByTestId('feishu-doc-access-start'));
+    expect(await screen.findByTestId('feishu-qr-code')).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await waitFor(() => expect(screen.getByTestId('feishu-doc-access').getAttribute('data-status')).toBe('authorized'));
+    expect(screen.getByTestId('feishu-link-name').textContent).toBe('Alice Feishu · Feishu');
+    expect(screen.queryByTestId('feishu-doc-access-start')).toBeNull();
+  });
+
+  it('a failed session read cancels the hub session and offers a new code', async () => {
+    handler = (method, url) => {
+      if (url.endsWith('/api/user/feishu')) return { body: UNLINKED };
+      if (url.endsWith('/onboard') && method === 'POST') return { body: pending };
+      if (method === 'DELETE') return { body: { ...pending, status: 'cancelled', qrUrl: null } };
+      return { status: 503, body: { error: { code: 'HUB_UNAVAILABLE', message: 'down' } } };
+    };
+    renderBlock();
+    fireEvent.click(await screen.findByTestId('feishu-link-start'));
+    await screen.findByTestId('feishu-qr-code');
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(await screen.findByTestId('feishu-qr-regenerate')).toBeTruthy();
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.url.endsWith(`/onboard/${ID}`))).toBe(true));
+  });
+
+  it('re-authorizing a linked account asks the server to re-link explicitly; unlink confirms first', async () => {
+    handler = (method, url) => {
+      if (url.endsWith('/api/user/feishu') && method === 'GET') return { body: { ...LINKED, status: 'needs_reauth', reauthReason: 'key_unavailable' } };
+      if (url.endsWith('/api/user/feishu') && method === 'DELETE') return { body: UNLINKED };
+      return { body: pending };
+    };
+    renderBlock();
+    const banner = await screen.findByTestId('feishu-link-reauth');
+    fireEvent.click(banner.querySelector('button')!);
+    await screen.findByTestId('feishu-qr-code');
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ relink: true });
+    fireEvent.click(screen.getByTestId('feishu-qr-cancel'));
+    fireEvent.click(await screen.findByTestId('feishu-link-unlink'));
+    fireEvent.click(await screen.findByTestId('confirm-danger-accept'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/api/user/feishu'))).toBe(true));
+  });
+
+  it('warns, without blocking, when the OAuth link email differs from GitLab', async () => {
+    handler = () => ({ body: { ...LINKED, method: 'oauth', appId: null, name: 'Alice F', email: 'alice@corp.test', emailMismatch: true } });
+    renderBlock();
+    expect((await screen.findByTestId('feishu-link-email-mismatch')).textContent).toContain('alice@corp.test');
+    expect(screen.getByTestId('feishu-link-unlink')).toBeTruthy();
+  });
+});

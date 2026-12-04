@@ -1,0 +1,90 @@
+{
+  "$schema": "https://open-design.ai/schemas/plugin.v1.json",
+  "specVersion": "1.0.0",
+  "name": "od-share-to-community",
+  "title": "Share to community",
+  "title_i18n": {
+    "en": "Share to community",
+    "zh-CN": "分享到社区",
+    "zh-TW": "分享到社群",
+    "ja": "コミュニティへ共有",
+    "ko": "커뮤니티에 공유",
+    "de": "An die Community teilen",
+    "fr": "Partager à la communauté",
+    "ru": "Поделиться с сообществом",
+    "es": "Compartir con la comunidad",
+    "pt-BR": "Compartilhar com a comunidade",
+    "vi": "Chia sẻ với cộng đồng",
+    "id": "Bagikan ke komunitas",
+    "ar": "المشاركة مع المجتمع",
+    "tr": "Topluluğa paylaş",
+    "uk": "Поділитися зі спільнотою"
+  },
+  "version": "0.1.0",
+  "publishedAt": "2026-06-05T08:09:04Z",
+  "description": "Package completed project artifacts as a portable Design Loom plugin for local installation or publishing to the user’s own repository.",
+  "description_i18n": {
+    "en": "Package completed project artifacts as a portable Design Loom plugin for local installation or publishing to the user’s own repository.",
+    "zh-CN": "将已完成的项目产物打包为可移植的 Design Loom 插件，用于本地安装或发布到用户自己的仓库。"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "OpenDesign",
+    "url": "https://github.com/nexu-io"
+  },
+  "homepage": "https://github.com/linghaoSu/dc-prototype-agent/tree/main/plugins/_official/scenarios/od-share-to-community",
+  "tags": [
+    "scenario",
+    "first-party",
+    "plugin-authoring",
+    "share",
+    "contribute"
+  ],
+  "compat": {
+    "agentSkills": [
+      {
+        "path": "./SKILL.md"
+      }
+    ]
+  },
+  "od": {
+    "kind": "scenario",
+    "taskKind": "new-generation",
+    "scenario": "plugin-sharing",
+    "mode": "scenario",
+    "context": {
+      "skills": [
+        {
+          "path": "./SKILL.md"
+        }
+      ]
+    },
+    "pipeline": {
+      "stages": [
+        {
+          "id": "inspect-project",
+          "atoms": [
+            "file-read"
+          ]
+        },
+        {
+          "id": "package-plugin",
+          "atoms": [
+            "file-write"
+          ]
+        }
+      ]
+    },
+    "capabilities": [
+      "prompt:inject",
+      "fs:read",
+      "fs:write"
+    ],
+    "useCase": {
+      "query": {
+        "en": "Package my completed work in this project as a Design Loom plugin for local installation. Derive the manifest from the existing project files; ask only for missing information. Repository publishing is a separate user action.",
+        "zh-CN": "将本项目已完成的作品打包为 Design Loom 插件并本地安装。从已有文件推导 manifest，只询问缺失信息；仓库发布由用户另行操作。"
+      }
+    }
+  }
+}

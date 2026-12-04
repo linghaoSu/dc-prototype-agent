@@ -1,0 +1,36 @@
+/* Interactive agent login dialog: a terminal surface plus one status line. */
+
+.sheet {
+  width: 720px;
+  max-width: calc(100vw - 32px);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.terminal {
+  height: 320px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--terminal-bg, #1e1e1e);
+  overflow: hidden;
+}
+
+.status {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.status[data-status='succeeded'] {
+  color: var(--success, #1a7f37);
+}
+
+.status[data-status='failed'],
+.status[data-status='expired'] {
+  color: var(--danger, #cf222e);
+}

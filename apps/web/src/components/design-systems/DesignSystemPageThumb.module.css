@@ -1,0 +1,18 @@
+/* A design-system page scaled into a fixed box; the iframe size and scale are inline (they depend on the ratio). */
+.box {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: #fff;
+}
+.box iframe {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  transform-origin: top left;
+  pointer-events: none;
+}

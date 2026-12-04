@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="design-loom/project-spec">
+<title>订单审批 · 需求说明</title>
+<style>
+  :root { --ink:#1f2328; --muted:#5b636e; --line:#e4e7eb; --panel:#f7f8fa; --accent:#1a7f5a; --warn:#b35900; --pin:#d6336c; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--panel); color: var(--ink); font: 14px/1.65 -apple-system, "PingFang SC", "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 960px; margin: 32px auto 64px; padding: 0 24px; }
+  header.doc { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 24px 28px; }
+  header.doc h1 { margin: 0 0 8px; font-size: 24px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 16px; }
+  .chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; background: var(--panel); }
+  section { margin-top: 28px; }
+  section > h2 { font-size: 18px; margin: 0 0 12px; }
+  .step section { margin-top: 18px; }
+  .step section > h4 { font-size: 13px; color: var(--muted); margin: 0 0 8px; text-transform: uppercase; letter-spacing: .04em; }
+  .flow { counter-reset: step; list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+  .flow li { counter-increment: step; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 8px 44px; position: relative; }
+  .flow li::before { content: counter(step); position: absolute; left: 12px; top: 8px; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 12px; text-align: center; line-height: 22px; }
+  .flow li .sum { color: var(--muted); display: block; font-size: 13px; }
+  .step { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 20px 24px; margin-bottom: 16px; }
+  .step.retired { opacity: .55; }
+  .step h3 { margin: 0 0 8px; font-size: 16px; }
+  .step h3 .n { color: var(--accent); margin-right: 6px; }
+  .step h3 .file { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 8px; }
+  figure.snap { margin: 14px 0 0; border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: var(--panel); }
+  figure.snap .snap-frame { position: relative; display: inline-block; max-width: 100%; }
+  figure.snap img { display: block; max-width: 100%; height: auto; border-radius: 6px; }
+  figure.snap figcaption { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .pin { position: absolute; transform: translate(-50%, -50%); width: 22px; height: 22px; border-radius: 50%; background: var(--pin); color: #fff; font-size: 12px; font-weight: 600; text-align: center; line-height: 22px; box-shadow: 0 0 0 2px #fff; }
+  .spec-row .pin-ref { display: inline-block; width: 20px; height: 20px; border-radius: 50%; background: var(--pin); color: #fff; font-size: 11px; text-align: center; line-height: 20px; }
+  .spec-row .comp { color: var(--muted); font-size: 12px; margin-left: 6px; }
+  figure.diagram { margin: 0 0 14px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
+  figure.diagram iframe { display: block; width: 100%; height: 560px; border: 0; border-radius: 8px; }
+  figure.diagram figcaption { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .story { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+  .story li { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .story .gwt { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; font-size: 13px; }
+  .story .gwt b { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; }
+  .questions li { margin-bottom: 6px; }
+  .questions .q-status { font-size: 11px; color: var(--muted); margin-left: 6px; }
+  details.dev { margin-top: 10px; font-size: 12px; color: var(--muted); }
+  details.dev summary { cursor: pointer; }
+  details.dev code { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .warn { color: var(--warn); }
+  .muted { color: var(--muted); }
+</style>
+</head>
+<body data-od-spec-version="2">
+<main>
+<header class="doc" data-od-spec-fingerprint="ab6ce7b509b15169de807fe8c88fe2dfc3fdb1d01b2cdec2d00f3e4083dc6c24"><h1>订单审批 · 需求说明</h1><p>运营在订单列表中筛选并审批待处理订单。</p><div class="chips"><span class="chip">草稿</span><span class="chip">负责人 产品组</span></div><table><tr><th>入口</th><td>工作台 → 订单</td></tr><tr><th>角色</th><td>运营、主管</td></tr></table></header>
+<section data-od-spec-section="flow.order-approval" data-od-spec-kind="flow" data-od-spec-fingerprint="9a4fd50684f0dc031ec95fbe825d308f1a62c3750832d98ccdac957864da4c32"><h2>业务流程总览</h2><ol class="flow"><li data-od-spec-step="1"><b>进入订单列表</b> <span class="muted">· 订单列表</span><span class="sum">默认展示待审批订单。</span></li><li data-od-spec-step="2"><b>打开审批抽屉</b> <span class="muted">· 订单列表</span><span class="sum">点击「审批」查看详情并决定。</span></li><li data-od-spec-step="3"><b>查看结果</b> <span class="muted">· 审批结果</span><span class="sum">审批完成后看到结果页。</span></li></ol><table><tr><th>分支</th><th>条件</th></tr><tr><td>2 → 1</td><td>取消审批</td></tr></table><figure class="diagram"><iframe src="diagrams/spec-flow-order-approval.html" loading="lazy" title="业务流程图"></iframe><figcaption>业务流程图</figcaption></figure></section>
+<section data-od-spec-section="feature.overview" data-od-spec-kind="overview" data-od-spec-fingerprint="83e1f87cdca636b9cff1528378afedb6a5c77cd151dc1259f08e1e1d414d1f13"><h2>功能概览</h2><p>审批功能让运营在一处完成筛选、查看与决策。</p><p>主管可复核。</p></section>
+<section data-od-spec-steps><h2>分步说明</h2><article class="step" data-od-spec-screen="screen.order-list"><h3><span class="n">1</span>订单列表<span class="file">pages/order-list.html</span></h3><section data-od-spec-section="screen.order-list.purpose" data-od-spec-kind="purpose" data-od-spec-fingerprint="50c0ea169cec47338ff1de5332dd4301f59dfa1453fdea57a7687c9097f2381b"><h4>目的</h4><p>集中处理待审批订单。</p><p><b>用户目标</b>：快速找到并审批订单</p><p><b>角色</b>：运营</p></section><section data-od-spec-section="screen.order-list.entryExit" data-od-spec-kind="entryExit" data-od-spec-fingerprint="a795905d9935c0b3a157f5d087699a60463420de195a647e9f61174d0aee1d6e"><h4>进入与退出</h4><table><tr><th>进入</th><th>退出</th></tr><tr><td><ul><li>从工作台进入</li></ul></td><td><ul><li>同意后进入结果页 <span class="chip">完成</span></li></ul></td></tr></table></section><section data-od-spec-section="screen.order-list.annotations" data-od-spec-kind="annotations" data-od-spec-fingerprint="bcef94760d9b7db6b5dee453f7def46d7ef257dcfc79b806f3d9f19af5766d65"><h4>界面标注</h4><figure class="snap" data-od-snapshot="order-list-drawer" data-src="../pages/order-list.html" data-state="drawer-open" data-viewport="1440x900" data-od-anchors="status-filter approve-note-input"><div class="snap-frame"><img data-od-snapshot-img src="../od-snapshots/docs__project.spec/order-list-drawer-abc.png" width="1440" alt="" loading="lazy" style="width:1440px;max-width:100%;height:auto"><span class="pin" data-od-spec-pin="1" data-od-id-ref="status-filter" style="left:20.00%;top:22.50%">1</span></div><figcaption>订单列表 · drawer-open</figcaption></figure><table><tr><th>编号</th><th>元素</th><th>说明</th></tr><tr class="spec-row" data-od-spec-pin-row="1"><td><span class="pin-ref">1</span></td><td>状态筛选<span class="comp">dao-style · 下拉选择</span></td><td>默认「待审批」；切换后列表即时刷新。 </td></tr><tr class="spec-row" data-od-spec-pin-row="2"><td><span class="pin-ref">2</span></td><td>审批意见</td><td>必填；为空时「同意」不可点。 <span class="muted">（图中未显示）</span></td></tr></table><details class="dev"><summary>开发信息</summary><table><tr><th>#1 data-od-id</th><td><code>status-filter · core/select</code></td></tr><tr><th>#2 data-od-id</th><td><code>approve-note-input</code></td></tr></table></details></section><section data-od-spec-section="screen.order-list.stateMachine" data-od-spec-kind="stateMachine" data-od-spec-fingerprint="1cf1b93eba595ef90a91ba262a68a25c2f5e540c91b21371af9fa118a1b213a4"><h4>状态流转 · 订单</h4><figure class="diagram"><iframe src="diagrams/spec-screen-order-list-stateMachine.html" loading="lazy" title="订单 · 状态图"></iframe><figcaption>订单 · 状态图</figcaption></figure><table><tr><th>状态</th><th>含义</th><th>事件</th><th>下一状态</th></tr><tr><td>待审批</td><td>等待运营处理</td><td>同意 <span class="muted">(意见已填写)</span><br>驳回</td><td>已通过<br>已驳回</td></tr><tr><td>已通过 <span class="chip">终态</span></td><td>审批通过</td><td></td><td></td></tr><tr><td>已驳回 <span class="chip">终态</span></td><td>审批未通过</td><td></td><td></td></tr></table></section><section data-od-spec-section="screen.order-list.fields" data-od-spec-kind="fields" data-od-spec-fingerprint="0a783b2be286ea6b03517bba5c04a64a9d6c0cd45fec20cd968c651aa5b0a2ac"><h4>字段</h4><table><tr><th>字段</th><th>来源</th><th>必填</th><th>格式</th><th>示例</th></tr><tr class="spec-row" data-od-spec-field="approve-note"><td>审批意见</td><td>用户输入</td><td>必填</td><td>文本，≤200 字</td><td>金额与合同一致，同意。</td></tr><tr class="spec-row" data-od-spec-field="order-status"><td>订单状态<span class="comp">dao-style · 下拉选择</span></td><td>系统</td><td>必填</td><td></td><td></td></tr></table><details class="dev"><summary>开发信息</summary><table><tr><th>approve-note</th><td><code>data-od-id=approve-note-input</code></td></tr><tr><th>order-status</th><td><code>data-od-id=status-filter · core/select</code></td></tr></table></details></section><section data-od-spec-section="screen.order-list.rules" data-od-spec-kind="rules" data-od-spec-fingerprint="6e7e7b4f2b3aecaa224723024ad39387505f9051ccce14939051d8a1e72b7975"><h4>业务规则</h4><table><tr data-od-spec-rule="r1"><td>r1</td><td><span class="chip">权限</span></td><td>只有运营角色可以审批。</td></tr><tr data-od-spec-rule="r2"><td>r2</td><td><span class="chip">校验</span></td><td>审批意见为空时不能同意。</td></tr></table><details class="dev"><summary>开发信息</summary><table><tr><th>r2</th><td><code>data-od-id=approve-note-input, agree-btn</code></td></tr></table></details></section><section data-od-spec-section="screen.order-list.acceptance" data-od-spec-kind="acceptance" data-od-spec-fingerprint="56b190eaf93dc84ff7808356b62d12a8659083c38d5a07f6a49993b859fd333e"><h4>验收条件</h4><ol class="story"><li data-od-spec-scenario="a1"><b>a1</b> 空意见不能同意<div class="gwt"><div><b>Given</b>抽屉已打开</div><div><b>When</b>意见为空<br>点击同意</div><div><b>Then</b>按钮不可点</div></div></li></ol></section><section data-od-spec-section="screen.order-list.questions" data-od-spec-kind="questions" data-od-spec-fingerprint="ffed3b0f2975e237671ad02f6a7274b447af2188e6eabaa359e662c7dfd687c9"><h4>待确认问题</h4><ol class="questions"><li data-od-spec-question="q1" data-od-spec-question-status="open">驳回是否需要填写原因？<span class="q-status">待确认</span></li></ol></section></article><article class="step" data-od-spec-screen="screen.approve"><h3><span class="n">2</span>审批结果<span class="file">pages/approve.html</span></h3><section data-od-spec-section="screen.approve.purpose" data-od-spec-kind="purpose" data-od-spec-fingerprint="c23e5e13e5c88e41c20fa972899e664a5aa11bb8eaf481be9029e36a051e0ade"><h4>目的</h4><p>告知审批结果。</p><p><b>用户目标</b>：确认结果并返回</p></section><section data-od-spec-section="screen.approve.annotations" data-od-spec-kind="annotations" data-od-spec-fingerprint="ffac40470273b107286343ca1a397ee7e4d1e4f91f06ec081c556166c8929a67"><h4>界面标注</h4><figure class="snap" data-od-snapshot="approve-result" data-src="../pages/approve.html" data-viewport="1440x900" data-od-anchors="back-link"><figcaption>审批结果</figcaption></figure><table><tr><th>编号</th><th>元素</th><th>说明</th></tr><tr class="spec-row" data-od-spec-pin-row="1"><td><span class="pin-ref">1</span></td><td>返回列表</td><td>回到订单列表并保留筛选。 </td></tr></table><details class="dev"><summary>开发信息</summary><table><tr><th>#1 data-od-id</th><td><code>back-link</code></td></tr></table></details></section></article></section>
+<section data-od-spec-section="questions" data-od-spec-kind="questions" data-od-spec-fingerprint="98e4269ff6013d8c4348ad3c9a9e1d3fda44c75d57fbea0849b87f6dcef905a5"><h2>待确认问题</h2><ol class="questions"><li data-od-spec-question="g1" data-od-spec-question-status="open">是否需要批量审批？<span class="q-status">待确认</span></li><li data-od-spec-question="g2" data-od-spec-question-status="answered">审批超时是否自动驳回？<span class="q-status">已回答</span><div class="muted">回答：否</div></li></ol></section>
+</main>
+</body>
+</html>

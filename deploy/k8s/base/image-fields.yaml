@@ -1,0 +1,4 @@
+images:
+  - kind: ConfigMap
+    path: data/OD_AGENT_IMAGE
+    create: false

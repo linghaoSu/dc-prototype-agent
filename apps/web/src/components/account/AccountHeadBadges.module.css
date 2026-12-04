@@ -1,0 +1,7 @@
+/* F12b · P4 pill cluster in the avatar-menu head and the identity card. */
+.badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}

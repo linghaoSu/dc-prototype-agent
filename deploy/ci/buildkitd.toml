@@ -1,0 +1,12 @@
+[worker.oci]
+  gc = true
+  platforms = ["linux/amd64"]
+
+# Age out unused records, then reclaim even recent idle cache above 60 GB.
+[[worker.oci.gcpolicy]]
+  keepDuration = "168h"
+  keepBytes = "20GB"
+
+[[worker.oci.gcpolicy]]
+  all = true
+  keepBytes = "60GB"

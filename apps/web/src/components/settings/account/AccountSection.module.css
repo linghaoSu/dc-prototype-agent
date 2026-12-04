@@ -1,0 +1,253 @@
+/* F12b · Settings → Account & keys. Section rhythm: 16/600 title, 13 muted
+   hint, hairline, 28px block gaps; white cards with 1px --border. */
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.blockActions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.blockHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.hint {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.rule {
+  height: 1px;
+  background: var(--border);
+}
+
+.card {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-elevated, #fff);
+  overflow: hidden;
+}
+
+.degraded {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.skeletonRow {
+  height: 14px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.skeletonRow:nth-child(2) { width: 72%; }
+.skeletonRow:nth-child(3) { width: 48%; }
+
+@keyframes pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+/* ---- identity card ---- */
+
+.identity {
+  display: grid;
+  grid-template-columns: 40px 1fr auto;
+  gap: 14px;
+  align-items: center;
+  padding: 14px 16px;
+}
+
+.avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: linear-gradient(135deg, #87ea5c, #0d5400);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.identityMain {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.identityName {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.identityMeta {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- rows (secrets + devices) ---- */
+
+.row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 16px;
+  align-items: center;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+  animation: rowEnter 200ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.row:first-child {
+  border-top: 0;
+}
+
+@keyframes rowEnter {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row { animation: none; }
+}
+
+.rowMain {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.rowLabel {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-strong);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rowEnv {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.rowTail {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.rowWhen {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.rowSub {
+  grid-column: 1;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.rowActions {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  gap: 8px;
+  align-self: center;
+}
+
+.healthDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.healthDot[data-health='invalid'] { background: var(--red); }
+.healthDot[data-health='missing'] { background: var(--amber); }
+
+.rowInvalid .rowSub { color: var(--red); }
+.rowMissing .rowSub { color: var(--amber); }
+
+/* ---- empty ---- */
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.emptyTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.emptyBody {
+  margin: 0;
+  font-size: 13px;
+  max-width: 360px;
+}
+
+/* ---- local callout ---- */
+
+.localTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

@@ -1,0 +1,57 @@
+# Cluster-scoped storage for the next environment. NOT part of the kustomize
+# build (PersistentVolumes are site storage, provided separately like Secrets);
+# the operator applies it once, after creating the directories on the node
+# (deploy/k8s/README-next.md, "First deploy"). claimRef reserves each volume
+# for exactly one claim in design-loom-next, so neither environment can bind
+# the other's data. Retain: deleting the namespace never deletes the data.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: design-loom-next-daemon
+  labels:
+    app.kubernetes.io/part-of: design-loom-next
+spec:
+  capacity:
+    storage: 20Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  volumeMode: Filesystem
+  claimRef:
+    namespace: design-loom-next
+    name: daemon-data
+  local:
+    path: /var/lib/design-loom-next/daemon
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [example-worker]
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: design-loom-next-hub
+  labels:
+    app.kubernetes.io/part-of: design-loom-next
+spec:
+  capacity:
+    storage: 10Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  volumeMode: Filesystem
+  claimRef:
+    namespace: design-loom-next
+    name: hub-data-v2
+  local:
+    path: /var/lib/design-loom-next/hub
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [example-worker]

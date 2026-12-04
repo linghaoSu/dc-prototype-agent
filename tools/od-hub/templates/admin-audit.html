@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<!--
+Design Loom Hub / admin-audit.html (F13d admin audit console)
+Template variables (all HTML-escaped by the renderer; there is no raw output form):
+- {{adminName}} / {{adminUserId}}: the signed-in hub operator.
+- {{since}} {{until}}: echoed datetime-local values; {{actor}} {{daemon}} {{run}} {{actionText}} {{limit}}: echoed filters.
+- {{#each actions}} {{action}} {{checked}}: the action checkbox list.
+- {{#each keys}} {{keyId}} {{badge}} {{secrets}} {{loginFiles}} {{grants}} {{hintRewrap}} {{hintRemovable}} {{notLoadable}}: envelope key panel.
+- {{currentKeyId}}: the cipher's current key id.
+- {{#each rows}} {{id}} {{at}} {{action}} {{actorUserId}} {{actorName}} {{workspaceId}} {{target}} {{summary}} {{detailsJson}} {{hasDetails}}: audit rows as stored.
+- {{rowCount}} {{olderUrl}} {{resetUrl}}: paging.
+Conventions: no script, no external resources, no inline handlers; the page is GET-only and read-only.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Audit console · Design Loom Hub</title>
+  <style>
+    :root {
+      --bg:      oklch(98% 0.005 250);
+      --surface: oklch(100% 0 0);
+      --fg:      oklch(22% 0.02 240);
+      --muted:   oklch(50% 0.018 240);
+      --border:  oklch(90% 0.008 240);
+      --accent:  oklch(58% 0.16 145);
+      --font-display: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif;
+      --font-body:    -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif;
+      --font-mono:    'JetBrains Mono', 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+      --subtle: oklch(97% 0.004 240);
+      --success-bg: oklch(95% 0.025 145);
+      --success-fg: oklch(37% 0.09 145);
+      --warn-bg: oklch(95% 0.05 80);
+      --warn-fg: oklch(40% 0.12 60);
+      --danger-bg: oklch(94% 0.05 25);
+      --danger-fg: oklch(40% 0.16 25);
+      --primary-bg: var(--fg);
+      --primary-fg: var(--surface);
+      --shadow: oklch(22% 0.02 240 / 0.04);
+      color-scheme: light dark;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: oklch(17% 0.012 240);
+        --surface: oklch(22% 0.014 240);
+        --fg: oklch(94% 0.005 240);
+        --muted: oklch(76% 0.012 240);
+        --border: oklch(36% 0.015 240);
+        --accent: oklch(72% 0.14 145);
+        --subtle: oklch(25% 0.014 240);
+        --success-bg: oklch(28% 0.035 145);
+        --success-fg: oklch(79% 0.11 145);
+        --warn-bg: oklch(30% 0.06 80);
+        --warn-fg: oklch(85% 0.1 80);
+        --danger-bg: oklch(30% 0.07 25);
+        --danger-fg: oklch(85% 0.1 25);
+        --primary-bg: oklch(92% 0.005 240);
+        --primary-fg: oklch(20% 0.02 240);
+        --shadow: oklch(0% 0 0 / 0.1);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: clamp(1rem, 3vh, 2rem) clamp(1rem, 3vw, 2rem);
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-body);
+      font-size: 0.9375rem;
+      line-height: 1.55;
+      font-variant-numeric: tabular-nums;
+    }
+    .page { inline-size: min(100%, 80rem); margin: 0 auto; }
+    .brand { display: flex; align-items: center; gap: 0.625rem; margin-block-end: 1rem; font-size: 1.0625rem; font-weight: 650; letter-spacing: -0.025em; }
+    .brand-tag { border: 1px solid var(--border); border-radius: 0.3125rem; padding: 0.0625rem 0.4375rem; color: var(--muted); background: var(--surface); font-size: 0.8125rem; font-weight: 550; }
+    .who { margin-inline-start: auto; color: var(--muted); font-size: 0.8125rem; font-weight: 500; overflow-wrap: anywhere; }
+    .panel { padding: 1.25rem; border: 1px solid var(--border); border-radius: 0.875rem; background: var(--surface); box-shadow: 0 0.25rem 1.5rem var(--shadow); margin-block-end: 1rem; }
+    h1, h2, p { margin: 0; }
+    h1 { font-family: var(--font-display); font-size: 1.5rem; font-weight: 650; letter-spacing: -0.03em; }
+    h2 { font-size: 1rem; font-weight: 600; margin-block-end: 0.75rem; }
+    .mono { font-family: var(--font-mono); font-size: 0.8125rem; }
+    .muted { color: var(--muted); }
+    table { inline-size: 100%; border-collapse: collapse; }
+    th, td { padding: 0.5rem 0.625rem; border-block-end: 1px solid var(--border); text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+    th { color: var(--muted); font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+    .badge { display: inline-block; padding: 0.0625rem 0.5rem; border: 1px solid var(--border); border-radius: 0.3125rem; background: var(--subtle); font-family: var(--font-mono); font-size: 0.75rem; }
+    .badge.ok { background: var(--success-bg); color: var(--success-fg); border-color: transparent; }
+    .badge.warn { background: var(--warn-bg); color: var(--warn-fg); border-color: transparent; }
+    .badge.danger { background: var(--danger-bg); color: var(--danger-fg); border-color: transparent; }
+    .hint { font-size: 0.8125rem; color: var(--muted); }
+    .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.75rem 1rem; }
+    .filters label { display: grid; gap: 0.25rem; font-size: 0.8125rem; color: var(--muted); }
+    .filters input[type="text"], .filters input[type="datetime-local"], .filters input[type="number"] {
+      inline-size: 100%; padding: 0.4375rem 0.5625rem; border: 1px solid var(--border); border-radius: 0.375rem; background: var(--surface); color: var(--fg); font: inherit; font-size: 0.875rem;
+    }
+    .checks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.375rem 1rem; }
+    .checks label { display: inline-flex; align-items: center; gap: 0.375rem; color: var(--fg); font-family: var(--font-mono); font-size: 0.8125rem; }
+    .actions { grid-column: 1 / -1; display: flex; gap: 0.625rem; align-items: center; }
+    .button { display: inline-flex; align-items: center; justify-content: center; padding: 0.5rem 1rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--surface); color: var(--fg); font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+    .button.primary { border-color: var(--primary-bg); background: var(--primary-bg); color: var(--primary-fg); }
+    details summary { cursor: pointer; font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+    details pre { margin: 0.375rem 0 0; padding: 0.5rem 0.625rem; background: var(--subtle); border: 1px solid var(--border); border-radius: 0.375rem; font-family: var(--font-mono); font-size: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .pager { display: flex; justify-content: space-between; align-items: center; margin-block-start: 0.75rem; font-size: 0.8125rem; color: var(--muted); }
+    .empty { padding: 1.25rem 0; color: var(--muted); text-align: center; }
+    a:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid var(--fg); outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="brand" aria-label="Design Loom Hub">Design Loom <span class="brand-tag">Hub</span> <span class="brand-tag">admin</span>
+      <span class="who">Signed in as {{adminName}} <span class="mono">({{adminUserId}})</span></span>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="keys-title">
+        <h2 id="keys-title">Envelope keys</h2>
+        <p class="hint">Current key <span class="mono">{{currentKeyId}}</span>. Rows under a retired key are moved with <code class="mono">od-hub admin rewrap</code>; a key is safe to remove from <code class="mono">TOKEN_ENC_KEYS_PREVIOUS</code> when it holds no secrets and no grants.</p>
+        <table>
+          <thead><tr><th>Key id</th><th>Status</th><th>Secrets</th><th>Login files</th><th>OAuth grants</th><th>Next step</th></tr></thead>
+          <tbody>
+          {{#each keys}}
+            <tr>
+              <td class="mono">{{keyId}}</td>
+              <td>{{#if notLoadable}}<span class="badge danger">{{badge}}</span>{{else}}{{#if hintRemovable}}<span class="badge ok">{{badge}}</span>{{else}}<span class="badge">{{badge}}</span>{{/if}}{{/if}}</td>
+              <td>{{secrets}}</td>
+              <td>{{loginFiles}}</td>
+              <td>{{grants}}</td>
+              <td class="hint">{{#if notLoadable}}Add this key to TOKEN_ENC_KEYS_PREVIOUS and restart before removing anything.{{/if}}{{#if hintRewrap}}Run <code class="mono">od-hub admin rewrap</code> to move these rows to the current key.{{/if}}{{#if hintRemovable}}Safe to remove from TOKEN_ENC_KEYS_PREVIOUS.{{/if}}</td>
+            </tr>
+          {{/each}}
+          </tbody>
+        </table>
+      </section>
+
+      <section class="panel" aria-labelledby="filter-title">
+        <h1 id="filter-title">Audit console</h1>
+        <form method="get" action="/console/admin/audit" class="filters" style="margin-block-start: 0.875rem;">
+          <label>Since (UTC)<input type="datetime-local" name="since" value="{{since}}" step="1"></label>
+          <label>Until (UTC)<input type="datetime-local" name="until" value="{{until}}" step="1"></label>
+          <label>Actor (hub user id)<input type="text" name="actor" value="{{actor}}" autocomplete="off"></label>
+          <label>Daemon instance<input type="text" name="daemon" value="{{daemon}}" autocomplete="off"></label>
+          <label>Run id<input type="text" name="run" value="{{run}}" autocomplete="off"></label>
+          <label>Other action(s), comma-separated<input type="text" name="action" value="{{actionText}}" autocomplete="off" pattern="[a-z_, ]*"></label>
+          <label>Rows per page<input type="number" name="limit" value="{{limit}}" min="1" max="200"></label>
+          <div class="checks" role="group" aria-label="Actions">
+          {{#each actions}}
+            <label><input type="checkbox" name="action" value="{{action}}"{{#if checked}} checked{{/if}}>{{action}}</label>
+          {{/each}}
+          </div>
+          <div class="actions">
+            <button class="button primary" type="submit">Apply</button>
+            <a class="button" href="{{resetUrl}}">Reset</a>
+            <span class="hint">Rows render as stored: action, actor, target and metadata only. Secret values are never read by this page.</span>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel" aria-labelledby="rows-title">
+        <h2 id="rows-title">Rows <span class="muted">({{rowCount}} on this page)</span></h2>
+        {{#if rows}}
+        <table>
+          <thead><tr><th>id</th><th>at</th><th>action</th><th>actor</th><th>workspace</th><th>target</th><th>details</th></tr></thead>
+          <tbody>
+          {{#each rows}}
+            <tr>
+              <td class="mono">{{id}}</td>
+              <td class="mono">{{at}}</td>
+              <td class="mono">{{action}}</td>
+              <td><span class="mono">{{actorUserId}}</span>{{#if actorName}} <span class="muted">{{actorName}}</span>{{/if}}</td>
+              <td class="mono">{{workspaceId}}</td>
+              <td class="mono">{{target}}</td>
+              <td>{{#if hasDetails}}<details><summary>{{summary}}</summary><pre>{{detailsJson}}</pre></details>{{/if}}</td>
+            </tr>
+          {{/each}}
+          </tbody>
+        </table>
+        {{else}}
+        <p class="empty">No audit rows match these filters.</p>
+        {{/if}}
+        <div class="pager">
+          <span>Rows are ordered by insertion id, oldest first. Default window: last 24 hours.</span>
+          {{#if olderUrl}}<a class="button" href="{{olderUrl}}">Older →</a>{{/if}}
+        </div>
+      </section>
+    </main>
+    <footer class="hint" style="margin-block-start: 0.75rem;">Design Loom Hub · admin console is read-only</footer>
+  </div>
+</body>
+</html>

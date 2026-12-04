@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{feature}} · 需求文档</title>
+<style>
+  :root { --ink:#1f2328; --muted:#5b636e; --line:#e4e7eb; --panel:#f7f8fa; --accent:#1a7f5a; --warn:#b35900; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--panel); color: var(--ink); font: 14px/1.65 -apple-system, "PingFang SC", "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 960px; margin: 32px auto 64px; padding: 0 24px; }
+  header.doc { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 24px 28px; }
+  header.doc h1 { margin: 0 0 8px; font-size: 24px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 16px; }
+  .chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; background: var(--panel); }
+  section { margin-top: 28px; }
+  section > h2 { font-size: 18px; margin: 0 0 12px; }
+  .flow { counter-reset: step; list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+  .flow li { counter-increment: step; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 8px 44px; position: relative; }
+  .flow li::before { content: counter(step); position: absolute; left: 12px; top: 8px; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 12px; text-align: center; line-height: 22px; }
+  .step { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 20px 24px; margin-bottom: 16px; }
+  .step h3 { margin: 0 0 8px; font-size: 16px; }
+  .step h3 .n { color: var(--accent); margin-right: 6px; }
+  figure.snap { margin: 14px 0 0; border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: var(--panel); }
+  figure.snap img { display: block; max-width: 100%; height: auto; border-radius: 6px; }
+  figure.snap figcaption { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+  figure.diagram { margin: 0 0 14px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
+  figure.diagram iframe { display: block; width: 100%; height: 560px; border: 0; border-radius: 8px; }
+  figure.diagram figcaption { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .questions li { margin-bottom: 6px; }
+  .warn { color: var(--warn); }
+</style>
+</head>
+<body>
+<main>
+  <header class="doc">
+    <h1>{{feature}} · 需求文档</h1>
+    <p>{{一段话说明这个功能解决什么问题、给谁用。}}</p>
+    <div class="chips"><span class="chip">版本 {{v1.0}}</span><span class="chip">负责人 {{name}}</span><span class="chip">{{date}}</span></div>
+    <table>
+      <tr><th>入口</th><td>{{entry}}</td></tr>
+      <tr><th>角色</th><td>{{roles}}</td></tr>
+      <tr><th>相关页面</th><td>{{pages}}</td></tr>
+    </table>
+  </header>
+
+  <section>
+    <h2>业务流程总览</h2>
+    <ol class="flow">
+      <li>{{step one}}</li>
+      <li>{{step two}}</li>
+    </ol>
+    <figure class="diagram">
+      <iframe src="diagrams/{{doc-slug}}-flow.html" loading="lazy" title="业务流程"></iframe>
+      <figcaption>业务流程（Archify workflow）</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>分步说明</h2>
+    <div class="step">
+      <h3><span class="n">1</span>{{step title}}</h3>
+      <p>{{用户做什么、系统做什么；关键操作用 <b>加粗</b>。}}</p>
+      <figure class="snap" data-od-snapshot="{{step-1}}" data-src="{{../pages/page.html}}" data-viewport="1440x900">
+        <figcaption>{{caption}}</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="states">
+    <h2>状态流转</h2>
+    <figure class="diagram">
+      <iframe src="diagrams/{{doc-slug}}-states.html" loading="lazy" title="状态流转"></iframe>
+      <figcaption>{{核心实体}}的状态流转（Archify lifecycle）</figcaption>
+    </figure>
+    <table>
+      <tr><th>状态</th><th>含义</th><th>可执行操作</th><th>下一状态</th></tr>
+      <tr><td>{{state}}</td><td>{{meaning}}</td><td>{{actions}}</td><td>{{next}}</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>字段与规则</h2>
+    <table>
+      <tr><th>字段</th><th>说明</th><th>规则</th></tr>
+      <tr><td>{{field}}</td><td>{{desc}}</td><td>{{rule}}</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>待确认问题</h2>
+    <ol class="questions"><li>{{question}}</li></ol>
+  </section>
+</main>
+</body>
+</html>

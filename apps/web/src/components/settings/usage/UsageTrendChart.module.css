@@ -1,0 +1,66 @@
+/* P4 usage trend. Categorical slots 1–5 of the dataviz reference palette,
+   stepped per surface and validated against the settings surfaces
+   (#fff light, #202020 dark): adjacent CVD ΔE ≥ 8.4, normal-vision ΔE ≥ 19.3.
+   Light slots 3–5 sit below 3:1, relieved by the legend and the summary table. */
+.root {
+  --usage-series-1: #2a78d6;
+  --usage-series-2: #eb6834;
+  --usage-series-3: #1baf7a;
+  --usage-series-4: #eda100;
+  --usage-series-5: #e87ba4;
+  --usage-grid: #ebebeb;
+  --usage-axis: #c3c2b7;
+  position: relative;
+  min-width: 0;
+}
+:global([data-theme='dark']) .root {
+  --usage-series-1: #3987e5;
+  --usage-series-2: #d95926;
+  --usage-series-3: #199e70;
+  --usage-series-4: #c98500;
+  --usage-series-5: #d55181;
+  --usage-grid: #2c2c2a;
+  --usage-axis: #4a4a47;
+}
+@media (prefers-color-scheme: dark) {
+  :global(html:not([data-theme])) .root {
+    --usage-series-1: #3987e5;
+    --usage-series-2: #d95926;
+    --usage-series-3: #199e70;
+    --usage-series-4: #c98500;
+    --usage-series-5: #d55181;
+    --usage-grid: #2c2c2a;
+    --usage-axis: #4a4a47;
+  }
+}
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 10px; padding: 0; list-style: none; font-size: 12px; color: var(--text-muted); }
+.legend li { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.key { display: inline-block; width: 14px; height: 2px; border-radius: 1px; flex: none; }
+.svg { display: block; overflow: visible; }
+.grid { stroke: var(--usage-grid); stroke-width: 1; }
+.baseline { stroke: var(--usage-axis); stroke-width: 1; }
+.tick { fill: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.dot { fill: currentColor; stroke: var(--bg, #fff); stroke-width: 2; }
+.crosshair { stroke: var(--text-muted); stroke-width: 1; }
+.hit { fill: transparent; cursor: crosshair; outline: none; }
+.hit:focus-visible { stroke: var(--accent); stroke-width: 2; }
+.tooltip {
+  position: absolute;
+  top: 28px;
+  min-width: 150px;
+  max-width: 220px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated, #fff);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+  font-size: 12px;
+  pointer-events: none;
+  z-index: 1;
+}
+.tooltipTime { margin-bottom: 6px; color: var(--text-muted); }
+.tooltipRow { display: grid; grid-template-columns: 12px auto 1fr; align-items: center; gap: 6px; line-height: 1.7; }
+.tooltipRow strong { color: var(--text-strong); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tooltipRow span:last-child { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lineKey { display: inline-block; width: 12px; height: 2px; border-radius: 1px; }

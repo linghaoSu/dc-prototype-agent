@@ -1,0 +1,19 @@
+/* P3 · composer model picker when a provider binding's model mapping decides the model. */
+.note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+/* Run preferences: where the shown runner / model comes from, or that it is the user's own override. */
+.source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}

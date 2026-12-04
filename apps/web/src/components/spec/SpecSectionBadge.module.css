@@ -1,0 +1,53 @@
+/* H4 — section status glyph and the outdated-count pill. */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.fresh {
+  color: var(--green);
+}
+
+.outdated {
+  color: var(--amber);
+}
+
+.rejected {
+  color: var(--red);
+}
+
+.generating {
+  color: var(--accent);
+  animation: spec-badge-spin 1.1s linear infinite;
+}
+
+@keyframes spec-badge-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .generating {
+    animation: none;
+  }
+}
+
+.count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--amber);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+}

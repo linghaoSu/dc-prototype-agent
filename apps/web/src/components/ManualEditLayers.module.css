@@ -1,0 +1,40 @@
+.layers {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 24;
+  width: min(208px, calc(100% - 48px));
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elevated, var(--bg));
+  color: var(--text);
+  border-right: 1px solid var(--border);
+  font-size: 12px;
+  overflow: hidden;
+}
+.collapsed { width: 42px; }
+.header { min-height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--border); }
+.collapsed .header { padding: 0 4px; justify-content: center; }
+.header strong { font-size: 12px; font-weight: 600; }
+.toggle { width: 28px; height: 28px; border-radius: 6px; flex-shrink: 0; }
+.file { margin: 0; padding: 12px 12px 8px; color: var(--text-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree { flex: 1; min-height: 0; overflow: auto; padding: 2px 0; }
+.row { min-height: 34px; display: flex; align-items: center; gap: 6px; border-left: 2px solid transparent; padding-right: 10px; cursor: pointer; user-select: none; outline: none; }
+.row:hover { background: var(--bg-hover); }
+.row[aria-selected='true'] { border-left-color: var(--text); background: var(--bg-active, var(--bg-hover)); }
+.row:focus-visible { outline: 2px solid var(--text-muted); outline-offset: -2px; }
+.row[aria-disabled='true'] { cursor: default; opacity: .65; }
+.branch { width: 16px; height: 24px; padding: 0; flex-shrink: 0; border-radius: 4px; }
+.branchSpace { width: 16px; flex-shrink: 0; }
+.row > svg { flex-shrink: 0; color: var(--text-muted); }
+.label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
+.hidden .label { color: var(--text-muted); }
+.actions { display: inline-flex; flex-shrink: 0; gap: 2px; margin-left: auto; }
+.action { width: 24px; height: 28px; padding: 0; border-radius: 4px; color: var(--text-muted); }
+.action[aria-pressed='true'] { color: var(--text); background: var(--bg-active, var(--bg-hover)); }
+.error { margin: 0 0 8px; color: var(--danger, #b42318); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.hint { margin: 0 0 8px; color: var(--text-muted); font-size: 10px; line-height: 1.5; }
+.badge { margin-left: 0; color: var(--text-muted); display: inline-flex; align-items: center; font-size: 10px; }
+.badge span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.footer { padding: 8px; border-top: 1px solid var(--border); }
+.footer button { justify-content: flex-start; width: 100%; gap: 6px; font-size: 11px; }
+.empty { margin: 12px; color: var(--text-muted); line-height: 1.6; }

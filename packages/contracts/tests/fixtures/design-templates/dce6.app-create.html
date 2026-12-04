@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>示例控制台 · 创建命名空间（创建表单）</title>
+  <link rel="stylesheet" href="app-shell.css">
+</head>
+<body>
+  <header data-od-id="topbar">示例控制台</header>
+  <aside data-od-id="sidebar"><a href="app.html">返回列表</a></aside>
+  <main data-od-id="main">
+    <header data-od-id="modal-head"><h1>创建命名空间</h1></header>
+    <form data-od-id="create-form">
+      <section data-od-id="group-basic">
+        <h2>基本信息</h2>
+        <label>名称 <input name="name" autocomplete="off" required></label>
+        <label>描述 <textarea name="description"></textarea></label>
+      </section>
+      <section data-od-id="group-quota">
+        <h2>资源配额</h2>
+        <table><thead><tr><th>资源</th><th>数量</th></tr></thead>
+        <tbody><tr><td>实例</td><td><input name="replicas" type="number" min="1" value="1"></td></tr></tbody></table>
+      </section>
+    </form>
+    <footer data-od-id="form-footer"><button type="button">创建</button></footer>
+  </main>
+</body>
+</html>

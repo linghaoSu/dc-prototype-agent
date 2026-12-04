@@ -1,0 +1,24 @@
+/*
+ * 队友对话的只读说明 —— 坐在输入框上方的一行,形态同 `HostNoteLine`:
+ * 灰字 + 一枚 info 图标,右侧一颗「在我的对话中继续」。
+ */
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 2px;
+  font-size: var(--chat-t-mini);
+  color: var(--chat-text-muted);
+  line-height: var(--chat-lh-row);
+}
+
+.notice svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.text {
+  flex: 1 1 auto;
+  min-width: 0;
+}

@@ -1,0 +1,72 @@
+# Transient CI failure signatures: <reason><TAB><extended regex>.
+# Read by deploy/ci/transient.ts (Node jobs) and deploy/ci/transient-run.sh
+# (the Docker CLI carrier has no Node). Keep each regex in the subset that
+# JavaScript RegExp and POSIX `grep -E` agree on: no \d \s \b, no (?:), no
+# lookaround, no character classes like [[:space:]]. Patterns are matched per
+# output line. Only infrastructure symptoms belong here: an assertion, a type
+# error or a Harbor quota denial must stay a failure.
+# Three kinds of line. A plain `reason` is a hard signature: the environment
+# broke, and it counts whatever else the log says. `?reason` is a soft
+# signature: a timing symptom that counts only when no veto line matched.
+# `!reason` is a veto: a real failure's signature, which cancels every soft
+# match. Every reason needs a real log line in deploy/tests/transient.test.ts.
+
+# Vetoes. A Vitest run that failed an assertion AND timed out is a failed run,
+# not a flake, however many `?` lines match.
+!real	AssertionError|ERR_ASSERTION
+!real	TestingLibraryElementError
+!real	error TS[0-9]+:
+# A full Harbor quota is not a flake: retrying the push cannot free space.
+!quota	(exceed the configured upper limit|Harbor quota is insufficient)
+
+# Host Docker daemon / BuildKit connection dropped mid-build (jobs 2918741, 2928317).
+docker-daemon	docker\.sock: (use of closed network connection|connect: connection refused|connect: no such file or directory|broken pipe)
+docker-daemon	Cannot connect to the Docker daemon at
+docker-daemon	failed to list workers: Unavailable
+buildkit	rpc error: code = Unavailable desc = (closing transport|connection error|error reading from server|transport is closing)
+buildkit	failed to receive status: rpc error: code = (Unavailable|Canceled) desc = (closing transport|transport is closing|context canceled)
+
+# Registry or package transport, not content: npm/pnpm socket errors (job 2929554).
+npm-network	npm (error|ERR!) (code|errno|network) .*(ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED|EPIPE|socket hang up)
+npm-network	npm (error|ERR!) network (read |connect |getaddrinfo |request to )
+npm-network	ERR_PNPM_(META_FETCH_FAIL|FETCH_[0-9]+|TARBALL_FETCH|.*(ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN))
+# Soft (`?`): a push lane's transport error counts only when no veto matched,
+# so the same log holding a Harbor quota denial (!quota) is never retried.
+?registry-network	failed to (push|copy|do request|fetch|resolve).*(i/o timeout|connection reset by peer|TLS handshake timeout|unexpected EOF|502 Bad Gateway|503 Service Unavailable|504 Gateway Time-out)
+registry-network	wget: (error getting response|download timed out|bad address|can't connect to remote host)
+registry-network	wget: server returned error: HTTP/1\.[01] 5[0-9][0-9]
+# Harbor dropped a layer upload session mid-push (jobs 2931197, 2905870, 2903012,
+# 2931040, 2930246); the same push succeeds on retry.
+?registry-blob-upload	failed to push .*: (unknown: )?blob upload (unknown to registry|invalid)
+
+# The shared Runner starved a Vitest worker before it could start (job 2928314),
+# or it never came back for the pool's teardown.
+vitest-worker-start	\[vitest-pool\]: Failed to start [A-Za-z]+ worker
+vitest-worker-start	\[vitest-pool\]: Timeout starting [A-Za-z]+ runner
+vitest-worker-start	\[vitest-pool-runner\]: Timeout waiting for worker to respond
+vitest-worker-teardown	^close timed out after [0-9]+ms$
+
+# Soft: a Vitest case or hook ran out of its budget on the loaded Runner (job
+# 2930321, pipeline 461256: FileWorkspace.flow at the old 5 s default; the hub
+# SSE and daemon-boot hooks before 9aa7368e01). Budgets are failure budgets,
+# not expected durations, and every lane has been given Runner headroom first;
+# a case that hangs for real still fails after the two retries, and a run that
+# also failed an assertion is vetoed above. deploy/ci/transient.ts prints the
+# timed-out case as CI_TRANSIENT_DETAIL so repeat offenders can be found.
+?test-timeout	(Test|Hook) timed out in [0-9]+ms
+
+# A spec's fetch reused a keep-alive connection the test daemon closed at its idle
+# timeout, so undici saw the socket close mid-request (job 2963039; the same test
+# passes on rerun and locally). Soft: an assertion in the same run still wins.
+?keepalive-socket	code: 'UND_ERR_SOCKET'
+
+# Another socket owned a test server's port (job 2929548).
+port-in-use	listen EADDRINUSE: address already in use
+
+# Chromium did not reach CDP within its startup budget (jobs 2928313, 2925868).
+browser-startup	system browser startup timed out
+
+# tools-dev gave up waiting for a sidecar's status on a loaded Runner (job 2930319,
+# pipeline 461256: web compiled past its readiness budget). A sidecar that EXITED
+# before publishing status ("exited before exposing status") stays a failure.
+runtime-startup	(daemon|web) did not expose status in time

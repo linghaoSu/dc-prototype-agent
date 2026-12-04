@@ -1,0 +1,74 @@
+/* H2 "Components on this page" — grouped by library, one row per component,
+   click to highlight every instance; the card opens below the selected row. */
+.panel { display: flex; flex-direction: column; min-height: 0; color: var(--text); }
+.head { display: flex; align-items: flex-start; gap: 8px; padding: 12px 40px 8px 14px; }
+.head h3 { flex: 1; margin: 0; color: var(--text-strong); font-size: 13px; font-weight: 600; }
+.head p { margin: 4px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+.total { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+.body { flex: 1; min-height: 0; overflow: auto; padding: 0 8px 12px; }
+.lib { margin: 6px 0 0; }
+.libHead {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 6px 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  text-transform: none;
+}
+.libHead span:first-child { flex: 1; color: var(--text-strong); font-size: 12px; }
+.libHead a { color: var(--text-muted); font-size: 11px; text-decoration: none; }
+.libHead a:hover { color: var(--text-strong); text-decoration: underline; }
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.row:hover { background: var(--bg-subtle, #f6f7f9); }
+.row[aria-pressed='true'] { background: color-mix(in srgb, var(--accent-soft, var(--accent)) 40%, transparent); }
+.rowName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-strong); }
+.rowUnknown { color: var(--text-muted); font-size: 11px; }
+.rowCount {
+  min-width: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle, #f6f7f9);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  line-height: 18px;
+}
+.card { padding: 4px 6px 10px; }
+.empty { padding: 12px 14px 16px; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+.empty p { margin: 0 0 10px; }
+.status { margin: 0 14px 10px; color: var(--text-muted); font-size: 12px; }
+
+/* H3 — the template page the page is based on, above the component list. */
+.basedOn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-subtle, #f6f7f9);
+  color: var(--text);
+  font-size: 12px;
+}
+.basedOn a { color: var(--accent); text-decoration: none; white-space: nowrap; }
+.basedOn a:hover { text-decoration: underline; }

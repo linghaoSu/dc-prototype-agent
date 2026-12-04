@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "brandId": "dce6-cloud-console",
+  "source": {
+    "componentsHtml": "components.html",
+    "tokensCss": "tokens.css"
+  },
+  "fixture": {
+    "title": "Example console components",
+    "styleBlockCount": 1,
+    "selectorCount": 3,
+    "classCount": 10,
+    "elementCount": 20
+  },
+  "tokens": {
+    "declared": [
+      "--accent",
+      "--border",
+      "--fg"
+    ],
+    "referenced": [
+      "--accent",
+      "--border",
+      "--fg"
+    ],
+    "undeclaredReferenced": []
+  },
+  "groups": [],
+  "literals": {
+    "note": "Synthetic example"
+  },
+  "libs": [
+    {
+      "id": "core",
+      "name": "dao-style",
+      "gitlab": "example-org/dao-style",
+      "docs": "http://192.0.2.100:30000"
+    }
+  ],
+  "components": [
+    {
+      "name": "button",
+      "tag": "dao-button",
+      "lib": "core",
+      "fixture": "fx-buttons",
+      "page": "preview/components/core/button.html"
+    },
+    {
+      "name": "tag",
+      "tag": "dao-tag",
+      "lib": "core",
+      "fixture": "fx-tags",
+      "page": "preview/components/core/tag.html"
+    },
+    {
+      "name": "table",
+      "tag": "dao-table",
+      "lib": "core",
+      "fixture": "fx-table",
+      "page": "preview/components/core/table.html"
+    }
+  ]
+}

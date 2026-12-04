@@ -1,0 +1,11 @@
+{
+  "id": "design-loom-selfhost",
+  "title": "Design Loom",
+  "body": "Use your own agent and model provider. Projects, local previews, and GitLab collaboration stay under your deployment’s control.",
+  "locales": {
+    "zh-CN": {
+      "title": "Design Loom",
+      "body": "使用自己的 agent 和模型服务。项目、本地预览与 GitLab 协作由你部署的服务管理。"
+    }
+  }
+}

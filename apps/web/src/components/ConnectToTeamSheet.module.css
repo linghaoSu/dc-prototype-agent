@@ -1,0 +1,61 @@
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 520px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.input { width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid var(--border, #e3e3e3); border-radius: 6px; background: var(--bg, #fff); color: var(--text, #242424); font: inherit; }
+.input:focus-visible { outline: 2px solid var(--accent, #fc6d26); outline-offset: 2px; }
+.input:disabled { opacity: .6; }
+.hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-muted, #707070); }
+.project { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.project > span, .path > span { font-size: 12px; color: var(--text-muted, #707070); }
+.path { display: flex; flex-direction: column; gap: 6px; padding: 12px; background: var(--bg-subtle, #f6f7f8); border: 1px solid var(--border, #e3e3e3); border-radius: 6px; }
+.path code { font-size: 14px; overflow-wrap: anywhere; }
+.notes { display: flex; flex-direction: column; gap: 6px; }
+.feedback { font-size: 13px; }
+.feedback p { margin: 0 0 6px; }
+.error { margin: 0; font-size: 13px; line-height: 1.5; color: var(--danger, #b42318); }
+
+.sentence {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted, #6b6b6b);
+}
+
+.modeSwitch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--bg-subtle, #f6f7f8);
+}
+
+.modeOption {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted, #6b6b6b);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.modeOption[data-selected='true'] {
+  border-color: var(--border, #e3e3e3);
+  background: var(--bg, #fff);
+  color: var(--text, #242424);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
+}
+
+.modeOption:focus-visible { outline: 2px solid var(--accent, #fc6d26); outline-offset: 1px; }
+.modeOption:disabled { cursor: default; opacity: .6; }

@@ -1,0 +1,18 @@
+.locked {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--warning-border, rgba(200, 120, 0, 0.35));
+  background: var(--warning-surface, rgba(200, 120, 0, 0.08));
+}
+
+.lockedHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}

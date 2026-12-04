@@ -1,0 +1,91 @@
+{
+  "$schema": "https://open-design.ai/schemas/plugin.v1.json",
+  "specVersion": "1.0.0",
+  "name": "export-nextjs-handoff",
+  "title": "Portable HTML Handoff",
+  "version": "0.2.0",
+  "description": "Package accepted HTML, CSS, JavaScript, and assets as a portable handoff.",
+  "license": "MIT",
+  "tags": [
+    "export",
+    "html",
+    "handoff",
+    "downstream-export"
+  ],
+  "compat": {
+    "agentSkills": [
+      {
+        "path": "./SKILL.md"
+      }
+    ]
+  },
+  "od": {
+    "kind": "skill",
+    "taskKind": "code-migration",
+    "mode": "export",
+    "scenario": "handoff",
+    "useCase": {
+      "query": "Package the accepted HTML artifact and its assets as a portable handoff for {{destination}}."
+    },
+    "context": {
+      "skills": [
+        {
+          "path": "./SKILL.md"
+        }
+      ],
+      "atoms": [
+        "file-read",
+        "rewrite-plan",
+        "file-write",
+        "build-test",
+        "diff-review",
+        "handoff"
+      ]
+    },
+    "pipeline": {
+      "stages": [
+        {
+          "id": "inspect",
+          "atoms": [
+            "file-read",
+            "rewrite-plan"
+          ]
+        },
+        {
+          "id": "write",
+          "atoms": [
+            "file-write"
+          ]
+        },
+        {
+          "id": "verify",
+          "atoms": [
+            "build-test",
+            "diff-review"
+          ]
+        },
+        {
+          "id": "handoff",
+          "atoms": [
+            "handoff"
+          ]
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "name": "destination",
+        "type": "string",
+        "required": false,
+        "label": "Destination",
+        "default": "html-handoff"
+      }
+    ],
+    "capabilities": [
+      "prompt:inject",
+      "fs:read",
+      "fs:write",
+      "bash"
+    ]
+  }
+}
