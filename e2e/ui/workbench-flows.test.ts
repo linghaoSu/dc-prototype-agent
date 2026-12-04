@@ -4,6 +4,7 @@ import {
 } from '@open-design/contracts';
 import type {
   AutomationEvolutionProposalResponse,
+  ConversationResponse,
   FeishuRequirementDocResponse,
   FeishuRequirementDriftResponse,
   FeishuProjectTargetRequest,
@@ -11,6 +12,7 @@ import type {
   RequirementsStatusResponse,
   ShareLinkResponse,
 } from '@open-design/contracts';
+import { activeArtifactPreviewFrame } from '@/playwright/artifact-preview';
 import { expect, test } from '@/playwright/suite';
 import { T } from '@/timeouts';
 
@@ -18,6 +20,8 @@ test.use({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', colorScheme:
 
 test('reads a saved PRD and prototype, saves workbench changes, and manages a share link', async ({ page }, testInfo) => {
   test.setTimeout(T.xlong);
+  const browserErrors: string[] = [];
+  page.on('pageerror', (error) => browserErrors.push(error.message));
   const projectId = randomUUID();
   const projectPath = `/api/projects/${projectId}`;
   const path = `/projects/${projectId}/req/orders`;
@@ -208,6 +212,18 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await expect(page.frameLocator('iframe[title="分享的原型"]').getByRole('heading', { name: previewText })).toBeVisible({ timeout: T.long });
   await expect(page.getByText(draftText, { exact: true })).toHaveCount(0);
 
+  const conversationResponse = await page.request.post(`${projectPath}/conversations`, {
+    data: { title: '原型验证' },
+  });
+  expect(conversationResponse.ok(), await conversationResponse.text()).toBeTruthy();
+  const { conversation } = await conversationResponse.json() as ConversationResponse;
+  await page.goto(`/projects/${projectId}/conversations/${conversation.id}/files/index.html`);
+  const legacyPreview = activeArtifactPreviewFrame(page).getByRole('heading', { name: previewText });
+  await expect(legacyPreview).toBeVisible({ timeout: T.long });
+  await page.reload();
+  await expect(legacyPreview).toBeVisible({ timeout: T.long });
+  await screenshot('prototype-deep-link');
+
   await page.goto('/settings?section=design-system');
   await expect(page.getByRole('link', { name: /管理与导入|Manage and import/ }))
     .toHaveAttribute('href', '/design-systems?legacy=1', { timeout: T.long });
@@ -223,6 +239,7 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await expect(page.getByRole('button', { name: '授权飞书任务读写' })).toBeVisible({ timeout: T.long });
   await expect(page.getByRole('button', { name: '授权飞书群聊读取' })).toBeVisible();
   await screenshot('feishu-permissions');
+  expect(browserErrors).toEqual([]);
 });
 
 test('shows current Feishu changes and only the affected prototype from the daemon', async ({ page }, testInfo) => {

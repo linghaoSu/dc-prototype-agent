@@ -7,6 +7,7 @@ import { installErrorHandlers } from '../../src/analytics/error-tracking';
 import { LoginGate } from '../../src/components/auth/LoginGate';
 import { MatrixLoader } from '../../src/components/MatrixLoader';
 import { installWebObservability } from '../../src/observability/install';
+import { parseRoute } from '../../src/router';
 import { installPrincipalGate } from '../../src/runtime/auth/principal-gate';
 import { installChatScrollExperiments } from '../../src/runtime/chat-scroll-experiments';
 import { installChatScrollTakeover } from '../../src/runtime/chat-scroll-takeover';
@@ -81,9 +82,23 @@ const SharedWorkbenchView = dynamic(
 
 function shouldUseLegacyShell(): boolean {
   if (typeof window === 'undefined') return false;
-  const search = new URLSearchParams(window.location.search);
-  if (search.get('legacy') === '1') return true;
-  return false;
+  const { pathname, search } = window.location;
+  if (new URLSearchParams(search).get('legacy') === '1') return true;
+
+  // Conversation, file, review, and design-system links also open directly
+  // from bookmarks and other clients that use the existing project router.
+  try {
+    const route = parseRoute(pathname);
+    if (route.kind === 'project') {
+      return Boolean(route.conversationId || route.fileName || route.review !== undefined);
+    }
+    return route.kind === 'design-system-create'
+      || route.kind === 'design-system-detail'
+      || (route.kind === 'home' && route.view === 'design-systems');
+  } catch (error) {
+    if (error instanceof URIError) return false;
+    throw error;
+  }
 }
 
 // F12b: on a multi-user daemon the gate holds the SPA back until `/api/auth/me`
