@@ -367,7 +367,9 @@ async function verifyTeamShare(page: Page, testInfo: TestInfo, teamId: number,
   await page.getByRole('button', { name: 'Dark mode' }).click();
   await expect(page.getByRole('main')).toHaveAttribute('data-theme', 'dark');
   await expect(page.getByRole('region', { name: 'Requirement document' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Prototype preview' }).locator('iframe')).toHaveCount(1);
+  const darkPreview = page.getByRole('region', { name: 'Prototype preview' }).locator('iframe');
+  await expect(darkPreview).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(darkPreview.contentFrame().getByRole('heading', { name: '模型详情' })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('workbench-team-share-en-dark-1440x900.png'), animations: 'disabled' });
   return shareLink.url;
 }

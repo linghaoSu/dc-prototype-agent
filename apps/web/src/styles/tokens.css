@@ -10,6 +10,7 @@
   /* QR modules keep the same scanner contrast across themes. */
   --qr-ground: #fff;
   --qr-ink: #000;
+  --preview-document-ground: #fff;
   /* OpenDesign system palette. Neutrals carry the interface; brand green is
      reserved for sparse feedback, selected assists, and brand emphasis. */
   --bg: #fff;

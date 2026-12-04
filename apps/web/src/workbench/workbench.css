@@ -4169,7 +4169,9 @@
   height: 100%;
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-md);
-  background: var(--bg);
+  /* Transparent HTML uses the document's default light canvas in either theme. */
+  color-scheme: light;
+  background: var(--preview-document-ground);
 }
 
 .wb-shared-replies {
