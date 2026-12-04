@@ -101,7 +101,15 @@ async function setupHarness(opts: {
 
   const commonDeps = {
     db,
-    http: { sendApiError },
+    http: {
+      sendApiError,
+      createSseResponse: () => { throw new Error('Unexpected streaming response'); },
+      isLocalSameOrigin: () => true,
+      requireLocalDaemonRequest: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
+      resolvedPortRef: { current: 0 },
+      sendLiveArtifactRouteError: () => { throw new Error('Unexpected artifact error'); },
+      sendMulterError: () => { throw new Error('Unexpected upload error'); },
+    },
     projectStore: {
       getProject: (database: typeof db, id: string) => getProject(database, id),
     },

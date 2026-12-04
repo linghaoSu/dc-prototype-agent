@@ -160,6 +160,7 @@ export interface LayerPinAnnotation {
   author: string;
   createdAt: string;
   resolved: boolean;
+  replies?: Array<{ id: string; author: string; body: string; createdAt: string }>;
 }
 
 export interface FeishuCommentItem {

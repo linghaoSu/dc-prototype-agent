@@ -692,6 +692,12 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                       </div>
 
                       <p className="wb-annotation-body">{pin.body}</p>
+                      {pin.replies?.map((reply) => (
+                        <div key={reply.id} className="wb-annotation-layer-meta">
+                          <span className="wb-annotation-author">{reply.author}</span>
+                          <p className="wb-annotation-body">{reply.body}</p>
+                        </div>
+                      ))}
 
                       <div
                         className="wb-annotation-actions"

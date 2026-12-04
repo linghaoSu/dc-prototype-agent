@@ -3,6 +3,7 @@ import {
   type RequirementSummary,
   type RequirementsStatusResponse,
   type Routine,
+  type WorkbenchPinDto,
 } from '@open-design/contracts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FeishuLinkStatus } from '@open-design/contracts';
@@ -47,6 +48,8 @@ import {
 } from './seed';
 import { buildWorkbenchPath, parseWorkbenchRoute } from './workbench-router';
 import { readWorkbenchRequirementDraft, workbenchRequirementFromStatus } from './requirement-draft';
+import { listLivePrototypeScreens, mapLivePin } from './project-prototypes';
+import { LivePrototypeStage } from './components/LivePrototypeStage';
 import { WorkbenchShell, type WorkbenchBreadcrumb } from './components/WorkbenchShell';
 import { ProductFeatureTree, type FeatureTreeFilter } from './components/ProductFeatureTree';
 import { DocumentStage, type PrdCheckKey } from './components/DocumentStage';
@@ -112,6 +115,12 @@ import {
   updateWorkbenchRoutine,
 } from '../providers/workbench-routines';
 import { fetchAgents } from '../providers/registry';
+import {
+  createWorkbenchPin,
+  loadWorkbenchPins,
+  patchWorkbenchPin,
+  replyWorkbenchPin,
+} from '../providers/workbench-pins';
 import {
   createConversation,
   createProject,
@@ -439,6 +448,8 @@ export function WorkbenchApp({
   const [requirementRefresh, setRequirementRefresh] = useState(0);
   const [isConfirming, setIsConfirming] = useState(false);
   const confirmPending = useRef(false);
+  const pinMutationPending = useRef(false);
+  const pinLoadEpoch = useRef(0);
   const skipNextSaveRef = useRef(true);
   const wasResetRef = useRef(false);
   const activeRunAbortRef = useRef<AbortController | null>(null);
@@ -761,6 +772,38 @@ export function WorkbenchApp({
     () => screens.filter((s) => s.projectId === activeProject.id),
     [screens, activeProject.id],
   );
+
+  const prototypeProjectId = !skipRemoteHydration && (route.page === 'project' || route.page === 'requirement')
+    && daemonProjectIds.includes(route.projectId) ? route.projectId : null;
+  const showProjectPins = route.page === 'requirement';
+
+  useEffect(() => {
+    if (!prototypeProjectId) return;
+    const controller = new AbortController();
+    const epoch = pinLoadEpoch.current;
+    const { signal } = controller;
+    void listLivePrototypeScreens(prototypeProjectId, signal).then(
+      (rows) => {
+        if (!signal.aborted) setScreens((prev) => [...prev.filter((screen) => screen.projectId !== prototypeProjectId), ...rows]);
+      },
+      (error: Error) => {
+        if (!signal.aborted) pushNotice('warning', isZh ? '无法读取项目原型：' + error.message : 'Could not load prototypes: ' + error.message);
+      },
+    );
+    if (showProjectPins) {
+      void loadWorkbenchPins(prototypeProjectId, signal).then(
+        (rows) => {
+          if (!signal.aborted && epoch === pinLoadEpoch.current) {
+            setPins((prev) => [...prev.filter((pin) => pin.projectId !== prototypeProjectId), ...rows.map(mapLivePin)]);
+          }
+        },
+        (error: Error) => {
+          if (!signal.aborted) pushNotice('warning', isZh ? '无法读取图钉：' + error.message : 'Could not load pins: ' + error.message);
+        },
+      );
+    }
+    return () => controller.abort();
+  }, [isZh, prototypeProjectId, pushNotice, showProjectPins]);
 
   const requirementRoute = route.page === 'requirement' ? route : null;
   const liveProjectId = !skipRemoteHydration && requirementRoute && daemonProjectIds.includes(requirementRoute.projectId)
@@ -1738,9 +1781,55 @@ export function WorkbenchApp({
     [projectScreens, projectRequirements, projectGroups],
   );
 
+  const persistPin = useCallback(async (request: () => Promise<{ pin: WorkbenchPinDto }>) => {
+    if (pinMutationPending.current) return false;
+    pinMutationPending.current = true;
+    pinLoadEpoch.current += 1;
+    try {
+      const { pin } = await request();
+      const item = mapLivePin(pin);
+      setPins((prev) => [...prev.filter((row) => row.projectId !== item.projectId || row.id !== item.id), item]);
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '图钉操作失败：' + message : 'Pin action failed: ' + message);
+      return false;
+    } finally {
+      pinMutationPending.current = false;
+    }
+  }, [isZh, pushNotice]);
+
+  const handleToggleResolvePin = useCallback((id: string) => {
+    if (skipRemoteHydration) {
+      setPins((prev) => prev.map((pin) => pin.id === id ? { ...pin, resolved: !pin.resolved } : pin));
+      return;
+    }
+    const pin = projectPins.find((item) => item.id === id);
+    if (pin) void persistPin(() => patchWorkbenchPin(pin.projectId, pin.id, { resolved: !pin.resolved }));
+  }, [persistPin, projectPins, skipRemoteHydration]);
+
+  const handleReplyPin = useCallback((id: string, body: string) => {
+    const pin = projectPins.find((item) => item.id === id);
+    if (pin) void persistPin(() => replyWorkbenchPin(pin.projectId, pin.id, body));
+  }, [persistPin, projectPins]);
+
   const handleSavePendingPin = useCallback(
     (body: string) => {
       if (!pendingPin) return;
+      if (!skipRemoteHydration) {
+        if (!liveProjectId) return;
+        const { reqId, screenId, groupName, screenName, layerLabel, uiState, xPct, yPct } = pendingPin;
+        void persistPin(() => createWorkbenchPin(liveProjectId, {
+          reqId, screenId, layerLabel, uiState: { ...uiState }, xPct, yPct, body,
+          ...(groupName ? { groupName } : {}), ...(screenName ? { screenName } : {}),
+        })).then((saved) => {
+          if (!saved) return;
+          setPendingPin((current) => current === pendingPin ? null : current);
+          setPinPlacementMode(false);
+          pushNotice('success', isZh ? '图钉已保存' : 'Pin saved');
+        });
+        return;
+      }
       const nextNum = pins.reduce((max, item) => Math.max(max, item.pinNumber), 0) + 1;
       const newPin: LayerPinAnnotation = {
         id: `pin-${Date.now().toString(36)}`,
@@ -1765,7 +1854,7 @@ export function WorkbenchApp({
       setPinPlacementMode(false);
       pushNotice('success', isZh ? `已添加原位图钉 #${nextNum}` : `Added layer pin #${nextNum}`);
     },
-    [pendingPin, pins, activeProject.id, feishuGate.accountName, isZh, pushNotice],
+    [pendingPin, pins, activeProject.id, feishuGate.accountName, isZh, pushNotice, liveProjectId, persistPin, skipRemoteHydration],
   );
 
   const handleJumpToPin = useCallback(
@@ -1860,6 +1949,40 @@ export function WorkbenchApp({
           : `/share/${activeProject.id}`,
     };
   }, [shareLinks, activeProject.id, activeScreen?.id]);
+
+  const livePrototypeStage = !skipRemoteHydration && route.page === 'requirement' ? (
+    <LivePrototypeStage
+      screen={activeScreen}
+      locale={locale}
+      pins={projectPins}
+      placing={pinPlacementMode}
+      activePinId={activePinId}
+      onTogglePinPlacement={() => {
+        setPinPlacementMode((previous) => !previous);
+        setPendingPin(null);
+      }}
+      onPlacePin={(xPct, yPct) => {
+        if (!currentDetail || !activeScreen) return;
+        handlePlacePin({
+          screenId: activeScreen.id,
+          reqId: currentDetail.item.id,
+          layerLabel: activeScreen.name,
+          uiState: prototypeUiState,
+          xPct: Math.min(100, Math.max(0, xPct)),
+          yPct: Math.min(100, Math.max(0, yPct)),
+        });
+        setPinPlacementMode(false);
+        setContextPanelOpen(true);
+        navigate({ ...route, contextTab: 'annotations' });
+      }}
+      onSelectPin={(pin) => {
+        setPendingPin(null);
+        setActivePinId(pin.id);
+        setContextPanelOpen(true);
+        navigate({ ...route, contextTab: 'annotations' });
+      }}
+    />
+  ) : null;
 
   return (
     <WorkbenchShell
@@ -1959,7 +2082,7 @@ export function WorkbenchApp({
             navigate({
               page: 'requirement',
               projectId: activeProject.id,
-              reqId: reqId ?? projectRequirements[0]?.id ?? 'scale-policy',
+              reqId: reqId ?? projectRequirements[0]?.id ?? (skipRemoteHydration ? 'scale-policy' : 'main'),
               mode: 'prototype',
               version: 'draft',
               ...(screenId ? { screenId } : {}),
@@ -2400,7 +2523,7 @@ export function WorkbenchApp({
                 />
               ) : null}
 
-              {activeMode === 'prototype' ? (
+              {activeMode === 'prototype' ? (livePrototypeStage ?? (
                 <PrototypeStage
                   screen={activeScreen}
                   version={activeVersion}
@@ -2422,9 +2545,7 @@ export function WorkbenchApp({
                     setPendingPin(null);
                     setActivePinId((prev) => (prev === pin.id ? null : pin.id));
                   }}
-                  onToggleResolvePin={(pinId) =>
-                    setPins((prev) => prev.map((p) => (p.id === pinId ? { ...p, resolved: !p.resolved } : p)))
-                  }
+                  onToggleResolvePin={handleToggleResolvePin}
                   onCloseActivePin={() => setActivePinId(null)}
                   onOpenSketch={() => setSketchModalOpen(true)}
                   onOpenHandoff={() => setHandoffModalOpen(true)}
@@ -2475,7 +2596,7 @@ export function WorkbenchApp({
                     }
                   }}
                 />
-              ) : null}
+              )) : null}
 
               {activeMode === 'compare' ? (
                 <CompareStage
@@ -2498,7 +2619,7 @@ export function WorkbenchApp({
                     setHighlightedDocSectionId(null);
                     setLinkedHighlight(null);
                   }}
-                  renderPrototypePane={(ctx) => (
+                  renderPrototypePane={(ctx) => livePrototypeStage ?? (
                     <PrototypeStage
                       compact
                       screen={activeScreen}
@@ -2521,11 +2642,7 @@ export function WorkbenchApp({
                         setPendingPin(null);
                         setActivePinId((prev) => (prev === pin.id ? null : pin.id));
                       }}
-                      onToggleResolvePin={(pinId) =>
-                        setPins((prev) =>
-                          prev.map((p) => (p.id === pinId ? { ...p, resolved: !p.resolved } : p)),
-                        )
-                      }
+                      onToggleResolvePin={handleToggleResolvePin}
                       onCloseActivePin={() => setActivePinId(null)}
                     />
                   )}
@@ -2691,9 +2808,8 @@ export function WorkbenchApp({
                     }).catch(() => {});
                   }
                 }}
-                onToggleResolvePin={(pinId) =>
-                  setPins((prev) => prev.map((p) => (p.id === pinId ? { ...p, resolved: !p.resolved } : p)))
-                }
+                onToggleResolvePin={handleToggleResolvePin}
+                onReplyPin={skipRemoteHydration ? undefined : handleReplyPin}
                 onBatchSendToAi={handleBatchSendToAi}
               />
             </aside>

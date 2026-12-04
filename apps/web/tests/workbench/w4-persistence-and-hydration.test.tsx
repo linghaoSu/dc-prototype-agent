@@ -386,6 +386,50 @@ describe('Wave 4A persistence & daemon hydration', () => {
     expect(mapped[2]?.status).toBe('unconnected');
   });
 
+  it('loads a scoped project preview and saves a positioned pin through the daemon', async () => {
+    const projectId = 'live-preview-project';
+    const reqId = 'orders';
+    const file = 'pages/orders.html';
+    const base = `/api/projects/${projectId}`;
+    const readDocument = workbenchDocument(projectId, reqId, '订单页');
+    let pinPayload: unknown;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const document = readDocument(url);
+      if (document) return document;
+      if (url === '/api/projects') return Response.json({
+        projects: [{ id: projectId, name: '订单中心', createdAt: 1733000000000, updatedAt: 1733100000000 }],
+      });
+      if (url === `${base}/files`) return Response.json({
+        files: [{ name: file, type: 'file', kind: 'html', size: 84, mtime: 1733100000000 }],
+      });
+      if (url === `${base}/requirements/pages`) return Response.json({ pages: [], stale: 0 });
+      if (url.startsWith(`${base}/preview-url?`)) return Response.json({ url: `${base}/preview/test-scope/${file}` });
+      if (url === `${base}/pins`) {
+        if (init?.method !== 'POST') return Response.json({ pins: [] });
+        const body = JSON.parse(String(init.body));
+        pinPayload = body;
+        return Response.json({
+          pin: { ...body, id: 'pin-stored', projectId, pinNumber: 3, author: 'Reviewer', createdAt: '2026-12-04', resolved: false, replies: [] },
+        });
+      }
+      return Response.json({}, { status: 404 });
+    }));
+
+    render(<WorkbenchApp disablePersistence initialRoute={{
+      page: 'requirement', projectId, reqId, mode: 'prototype', screenId: file, version: 'draft', contextTab: 'annotations',
+    }} />);
+    const frame = await screen.findByTitle(file);
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(frame.getAttribute('src')).toContain(`${base}/preview/test-scope/${file}`);
+    fireEvent.click(screen.getByRole('button', { name: '放置图钉' }));
+    fireEvent.click(screen.getByRole('button', { name: '在此处放置图钉' }));
+    fireEvent.change(screen.getByPlaceholderText('输入针对该原型层级的修改批注…'), { target: { value: '检查订单筛选器' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存标点' }));
+    expect(await screen.findByRole('button', { name: '图钉 #3' })).toBeTruthy();
+    expect(pinPayload).toMatchObject({ reqId, screenId: file, xPct: 50, yPct: 50, body: '检查订单筛选器' });
+  });
+
   it('streams real AI responses via POST /api/runs SSE and surfaces errors cleanly', async () => {
     const encoder = new TextEncoder();
     const createSseStream = (chunks: string[]) =>
