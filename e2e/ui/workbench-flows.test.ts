@@ -13,6 +13,11 @@ test('reads a saved PRD and prototype, persists a pin, and schedules a disabled 
   const draftText = '支持按订单编号筛选结果。';
   const pinText = '检查订单筛选操作是否清晰。';
   const routinePrompt = '检查订单需求和原型是否一致';
+  const screenshot = (name: string) => page.screenshot({
+    path: testInfo.outputPath(`workbench-${name}-1440x900.png`),
+    animations: 'disabled',
+    style: 'nextjs-portal { visibility: hidden; }',
+  });
 
   const project = await page.request.post('/api/projects', {
     data: { id: projectId, name: '订单验证项目', skillId: null, designSystemId: null },
@@ -31,7 +36,7 @@ test('reads a saved PRD and prototype, persists a pin, and schedules a disabled 
 
   await page.goto(path);
   await expect(page.getByText(draftText, { exact: true })).toBeVisible({ timeout: T.long });
-  await page.screenshot({ path: testInfo.outputPath('workbench-requirement-1440x900.png') });
+  await screenshot('requirement');
 
   await page.goto(`${path}?mode=prototype&screen=index.html&tab=annotations`);
   const preview = page.locator('iframe[title="index.html"]');
@@ -45,7 +50,8 @@ test('reads a saved PRD and prototype, persists a pin, and schedules a disabled 
   await expect(marker).toBeVisible();
   await page.reload();
   await expect(marker).toBeVisible({ timeout: T.long });
-  await page.screenshot({ path: testInfo.outputPath('workbench-prototype-1440x900.png') });
+  await expect(page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: previewText })).toBeVisible({ timeout: T.long });
+  await screenshot('prototype');
 
   await page.goto(`/automation?projectId=${projectId}`);
   await page.getByPlaceholder(/检查本项目的需求和原型是否一致|check this project’s requirements and prototypes/).fill(routinePrompt);
@@ -64,5 +70,5 @@ test('reads a saved PRD and prototype, persists a pin, and schedules a disabled 
       enabled: false,
     })]),
   });
-  await page.screenshot({ path: testInfo.outputPath('workbench-automation-1440x900.png') });
+  await screenshot('automation');
 });
