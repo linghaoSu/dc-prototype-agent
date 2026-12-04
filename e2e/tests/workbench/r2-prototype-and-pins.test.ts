@@ -1,43 +1,28 @@
 // @vitest-environment node
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { PinReplyResponse, WorkbenchPinResponse, WorkbenchPinsListResponse } from '@open-design/contracts';
 import {
   apiRequest,
   createDaemonProject,
+  createDaemonRequirement,
   openSseStream,
   withToolsDevWorkbench,
 } from '@/vitest/workbench-api';
 
-interface PinReplyDto {
-  id: string;
-  pinId: string;
-  author: string;
-  body: string;
-  createdAt: string;
-}
-
-interface WorkbenchPinDto {
-  id: string;
-  projectId: string;
-  reqId: string;
-  screenId: string;
-  layerId: string;
-  layerLabel: string;
-  uiState: string;
-  xPct: number;
-  yPct: number;
-  body: string;
-  author: string;
-  resolved: boolean;
-  createdAt: string;
-  replies: PinReplyDto[];
+async function createPinProject(baseUrl: string, name: string, requirementIds: readonly string[] = ['r1']) {
+  const project = await createDaemonProject(baseUrl, name);
+  for (const id of requirementIds) {
+    await createDaemonRequirement(baseUrl, project.id, { id, title: 'Prototype feedback' });
+  }
+  return project;
 }
 
 describe('[F6] Pins & Pin Reply threads persistence', () => {
   it('[Tier 1][P0] creates a WorkbenchPin and fetches it via GET /api/projects/:id/pins', async () => {
     await withToolsDevWorkbench({ name: 'f6-t1-create' }, async ({ baseUrl }) => {
-      const project = await createDaemonProject(baseUrl, 'F6 Pin Create');
-      const created = await apiRequest<WorkbenchPinDto>(baseUrl, `/api/projects/${project.id}/pins`, {
+      const project = await createPinProject(baseUrl, 'F6 Pin Create', ['scale-policy']);
+      const created = await apiRequest<WorkbenchPinResponse>(baseUrl, `/api/projects/${project.id}/pins`, {
         method: 'POST',
         body: {
           reqId: 'scale-policy',
@@ -52,22 +37,22 @@ describe('[F6] Pins & Pin Reply threads persistence', () => {
         },
       });
       expect(created.status).toBe(201);
-      expect(created.json?.resolved).toBe(false);
-      expect(created.json?.replies).toEqual([]);
+      expect(created.json?.pin.resolved).toBe(false);
+      expect(created.json?.pin.replies).toEqual([]);
 
-      const listed = await apiRequest<{ items: WorkbenchPinDto[] }>(
+      const listed = await apiRequest<WorkbenchPinsListResponse>(
         baseUrl,
         `/api/projects/${project.id}/pins`,
       );
       expect(listed.status).toBe(200);
-      expect(listed.json?.items.some((p) => p.id === created.json?.id)).toBe(true);
+      expect(listed.json?.pins.some((p) => p.id === created.json?.pin.id)).toBe(true);
     });
   });
 
   it('[Tier 1][P0] appends a PinReplyDto via POST /pins/:pinId/replies', async () => {
     await withToolsDevWorkbench({ name: 'f6-t1-reply' }, async ({ baseUrl }) => {
-      const project = await createDaemonProject(baseUrl, 'F6 Pin Reply');
-      const pin = await apiRequest<WorkbenchPinDto>(baseUrl, `/api/projects/${project.id}/pins`, {
+      const project = await createPinProject(baseUrl, 'F6 Pin Reply', ['scale-policy']);
+      const pin = await apiRequest<WorkbenchPinResponse>(baseUrl, `/api/projects/${project.id}/pins`, {
         method: 'POST',
         body: {
           reqId: 'scale-policy',
@@ -81,19 +66,19 @@ describe('[F6] Pins & Pin Reply threads persistence', () => {
           author: 'Alice',
         },
       });
-      const reply = await apiRequest<PinReplyDto>(
+      const reply = await apiRequest<PinReplyResponse>(
         baseUrl,
-        `/api/projects/${project.id}/pins/${pin.json!.id}/replies`,
+        `/api/projects/${project.id}/pins/${pin.json!.pin.id}/replies`,
         { method: 'POST', body: { author: 'Bob', body: 'Updated padding and token' } },
       );
       expect(reply.status).toBe(201);
-      expect(reply.json?.pinId).toBe(pin.json!.id);
+      expect(reply.json?.reply.pinId).toBe(pin.json!.pin.id);
 
-      const listed = await apiRequest<{ items: WorkbenchPinDto[] }>(
+      const listed = await apiRequest<WorkbenchPinsListResponse>(
         baseUrl,
         `/api/projects/${project.id}/pins`,
       );
-      const updatedPin = listed.json?.items.find((p) => p.id === pin.json!.id);
+      const updatedPin = listed.json?.pins.find((p) => p.id === pin.json!.pin.id);
       expect(updatedPin?.replies).toHaveLength(1);
       expect(updatedPin?.replies[0]?.body).toBe('Updated padding and token');
     });
@@ -101,8 +86,8 @@ describe('[F6] Pins & Pin Reply threads persistence', () => {
 
   it('[Tier 1][P0] toggles pin resolved state via PATCH /pins/:pinId', async () => {
     await withToolsDevWorkbench({ name: 'f6-t1-resolve' }, async ({ baseUrl }) => {
-      const project = await createDaemonProject(baseUrl, 'F6 Pin Resolve');
-      const pin = await apiRequest<WorkbenchPinDto>(baseUrl, `/api/projects/${project.id}/pins`, {
+      const project = await createPinProject(baseUrl, 'F6 Pin Resolve', ['scale-policy']);
+      const pin = await apiRequest<WorkbenchPinResponse>(baseUrl, `/api/projects/${project.id}/pins`, {
         method: 'POST',
         body: {
           reqId: 'scale-policy',
@@ -116,27 +101,27 @@ describe('[F6] Pins & Pin Reply threads persistence', () => {
           author: 'Alice',
         },
       });
-      const resolved = await apiRequest<WorkbenchPinDto>(
+      const resolved = await apiRequest<WorkbenchPinResponse>(
         baseUrl,
-        `/api/projects/${project.id}/pins/${pin.json!.id}`,
+        `/api/projects/${project.id}/pins/${pin.json!.pin.id}`,
         { method: 'PATCH', body: { resolved: true } },
       );
       expect(resolved.status).toBe(200);
-      expect(resolved.json?.resolved).toBe(true);
+      expect(resolved.json?.pin.resolved).toBe(true);
 
-      const reopened = await apiRequest<WorkbenchPinDto>(
+      const reopened = await apiRequest<WorkbenchPinResponse>(
         baseUrl,
-        `/api/projects/${project.id}/pins/${pin.json!.id}`,
+        `/api/projects/${project.id}/pins/${pin.json!.pin.id}`,
         { method: 'PATCH', body: { resolved: false } },
       );
       expect(reopened.status).toBe(200);
-      expect(reopened.json?.resolved).toBe(false);
+      expect(reopened.json?.pin.resolved).toBe(false);
     });
   });
 
   it('[Tier 1][P1] filters pins by reqId or screenId query params', async () => {
     await withToolsDevWorkbench({ name: 'f6-t1-filter' }, async ({ baseUrl }) => {
-      const project = await createDaemonProject(baseUrl, 'F6 Filter');
+      const project = await createPinProject(baseUrl, 'F6 Filter', ['req-a', 'req-b']);
       await apiRequest(baseUrl, `/api/projects/${project.id}/pins`, {
         method: 'POST',
         body: { reqId: 'req-a', screenId: 'scr-a', layerId: 'l1', layerLabel: 'L1', uiState: 'default', xPct: 20, yPct: 20, body: 'A', author: 'A' },
@@ -146,12 +131,15 @@ describe('[F6] Pins & Pin Reply threads persistence', () => {
         body: { reqId: 'req-b', screenId: 'scr-b', layerId: 'l2', layerLabel: 'L2', uiState: 'default', xPct: 30, yPct: 30, body: 'B', author: 'B' },
       });
 
-      const filtered = await apiRequest<{ items: WorkbenchPinDto[] }>(
+      const filtered = await apiRequest<WorkbenchPinsListResponse>(
         baseUrl,
         `/api/projects/${project.id}/pins?reqId=req-a`,
       );
       expect(filtered.status).toBe(200);
-      expect(filtered.json?.items.every((p) => p.reqId === 'req-a')).toBe(true);
+      expect(filtered.json?.pins.map((pin) => pin.body)).toEqual(['A']);
+      const byScreen = await apiRequest<WorkbenchPinsListResponse>(baseUrl, `/api/projects/${project.id}/pins?screenId=scr-b`);
+      expect(byScreen.status).toBe(200);
+      expect(byScreen.json?.pins.map((pin) => pin.body)).toEqual(['B']);
     });
   });
 
@@ -163,13 +151,13 @@ describe('[F6] Pins & Pin Reply threads persistence', () => {
     await withToolsDevWorkbench({ name: 'f6-t1-restart-wrap' }, async ({ suite }) => {
       dataDir = join(suite.root, 'shared-f6');
       await withToolsDevWorkbench({ name: 'f6-t1-restart-1', dataDir }, async ({ baseUrl }) => {
-        const project = await createDaemonProject(baseUrl, 'F6 Restart');
+        const project = await createPinProject(baseUrl, 'F6 Restart', ['req-1']);
         projectId = project.id;
-        const pin = await apiRequest<WorkbenchPinDto>(baseUrl, `/api/projects/${project.id}/pins`, {
+        const pin = await apiRequest<WorkbenchPinResponse>(baseUrl, `/api/projects/${project.id}/pins`, {
           method: 'POST',
           body: { reqId: 'req-1', screenId: 'scr-1', layerId: 'l1', layerLabel: 'L1', uiState: 'default', xPct: 15, yPct: 25, body: 'Survives restart', author: 'Alice' },
         });
-        pinId = pin.json!.id;
+        pinId = pin.json!.pin.id;
         await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pinId}/replies`, {
           method: 'POST',
           body: { author: 'Bob', body: 'Reply survives too' },
@@ -178,11 +166,11 @@ describe('[F6] Pins & Pin Reply threads persistence', () => {
     });
 
     await withToolsDevWorkbench({ name: 'f6-t1-restart-2', dataDir }, async ({ baseUrl }) => {
-      const listed = await apiRequest<{ items: WorkbenchPinDto[] }>(
+      const listed = await apiRequest<WorkbenchPinsListResponse>(
         baseUrl,
         `/api/projects/${projectId}/pins`,
       );
-      const found = listed.json?.items.find((p) => p.id === pinId);
+      const found = listed.json?.pins.find((p) => p.id === pinId);
       expect(found?.body).toBe('Survives restart');
       expect(found?.replies[0]?.body).toBe('Reply survives too');
     });
@@ -224,15 +212,15 @@ describe('[F6] Pins & Pin Reply threads persistence', () => {
 
   it('[Tier 2][P1] isolates pins between separate projects (cross-project pinId returns 404)', async () => {
     await withToolsDevWorkbench({ name: 'f6-t2-cross-proj' }, async ({ baseUrl }) => {
-      const p1 = await createDaemonProject(baseUrl, 'F6 P1');
+      const p1 = await createPinProject(baseUrl, 'F6 P1');
       const p2 = await createDaemonProject(baseUrl, 'F6 P2');
-      const pin = await apiRequest<WorkbenchPinDto>(baseUrl, `/api/projects/${p1.id}/pins`, {
+      const pin = await apiRequest<WorkbenchPinResponse>(baseUrl, `/api/projects/${p1.id}/pins`, {
         method: 'POST',
         body: { reqId: 'r1', screenId: 's1', layerId: 'l1', layerLabel: 'L1', uiState: 'default', xPct: 10, yPct: 10, body: 'P1 only', author: 'A' },
       });
       const crossPatch = await apiRequest(
         baseUrl,
-        `/api/projects/${p2.id}/pins/${pin.json!.id}`,
+        `/api/projects/${p2.id}/pins/${pin.json!.pin.id}`,
         { method: 'PATCH', body: { resolved: true } },
       );
       expect(crossPatch.status).toBe(404);
@@ -241,12 +229,12 @@ describe('[F6] Pins & Pin Reply threads persistence', () => {
 
   it('[Tier 2][P2] deletes a pin cleanly via DELETE /pins/:pinId', async () => {
     await withToolsDevWorkbench({ name: 'f6-t2-delete' }, async ({ baseUrl }) => {
-      const project = await createDaemonProject(baseUrl, 'F6 Delete');
-      const pin = await apiRequest<WorkbenchPinDto>(baseUrl, `/api/projects/${project.id}/pins`, {
+      const project = await createPinProject(baseUrl, 'F6 Delete');
+      const pin = await apiRequest<WorkbenchPinResponse>(baseUrl, `/api/projects/${project.id}/pins`, {
         method: 'POST',
         body: { reqId: 'r1', screenId: 's1', layerId: 'l1', layerLabel: 'L1', uiState: 'default', xPct: 10, yPct: 10, body: 'Delete me', author: 'A' },
       });
-      const del = await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pin.json!.id}`, {
+      const del = await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pin.json!.pin.id}`, {
         method: 'DELETE',
       });
       expect([200, 204]).toContain(del.status);
@@ -388,14 +376,14 @@ describe('[F11] R2 PrototypeStage HTML/iframe preview & generation', () => {
 describe('[F12] R2 Pin create / resolve / reply SSE & multi-client sync', () => {
   it('[Tier 1][P0] broadcasts pin creation over project SSE stream', async () => {
     await withToolsDevWorkbench({ name: 'f12-t1-sse-pin' }, async ({ baseUrl }) => {
-      const project = await createDaemonProject(baseUrl, 'F12 SSE Pin');
+      const project = await createPinProject(baseUrl, 'F12 SSE Pin');
       const sse = await openSseStream(baseUrl, `/api/projects/${project.id}/events`);
       try {
         await apiRequest(baseUrl, `/api/projects/${project.id}/pins`, {
           method: 'POST',
           body: { reqId: 'r1', screenId: 's1', layerId: 'l1', layerLabel: 'Header', uiState: 'default', xPct: 12, yPct: 34, body: 'SSE Pin Body', author: 'Alice' },
         });
-        const frame = await sse.waitForFrame((f) => f.data.includes('pin') || f.data.includes('SSE Pin Body'));
+        const frame = await sse.waitForFrame((f) => f.event === 'pin-changed' && f.json?.action === 'created');
         expect(frame).toBeTruthy();
       } finally {
         sse.close();
@@ -405,18 +393,18 @@ describe('[F12] R2 Pin create / resolve / reply SSE & multi-client sync', () => 
 
   it('[Tier 1][P0] broadcasts pin reply addition over project SSE stream', async () => {
     await withToolsDevWorkbench({ name: 'f12-t1-sse-reply' }, async ({ baseUrl }) => {
-      const project = await createDaemonProject(baseUrl, 'F12 SSE Reply');
-      const pin = await apiRequest<WorkbenchPinDto>(baseUrl, `/api/projects/${project.id}/pins`, {
+      const project = await createPinProject(baseUrl, 'F12 SSE Reply');
+      const pin = await apiRequest<WorkbenchPinResponse>(baseUrl, `/api/projects/${project.id}/pins`, {
         method: 'POST',
         body: { reqId: 'r1', screenId: 's1', layerId: 'l1', layerLabel: 'Header', uiState: 'default', xPct: 12, yPct: 34, body: 'Parent', author: 'Alice' },
       });
       const sse = await openSseStream(baseUrl, `/api/projects/${project.id}/events`);
       try {
-        await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pin.json!.id}/replies`, {
+        await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pin.json!.pin.id}/replies`, {
           method: 'POST',
           body: { author: 'Bob', body: 'SSE Reply Broadcast' },
         });
-        const frame = await sse.waitForFrame((f) => f.data.includes('pin') || f.data.includes('SSE Reply Broadcast'));
+        const frame = await sse.waitForFrame((f) => f.event === 'pin-changed' && f.json?.action === 'replied' && f.json.pinId === pin.json!.pin.id);
         expect(frame).toBeTruthy();
       } finally {
         sse.close();
@@ -426,18 +414,18 @@ describe('[F12] R2 Pin create / resolve / reply SSE & multi-client sync', () => 
 
   it('[Tier 1][P0] broadcasts pin resolve toggle over project SSE stream', async () => {
     await withToolsDevWorkbench({ name: 'f12-t1-sse-resolve' }, async ({ baseUrl }) => {
-      const project = await createDaemonProject(baseUrl, 'F12 SSE Resolve');
-      const pin = await apiRequest<WorkbenchPinDto>(baseUrl, `/api/projects/${project.id}/pins`, {
+      const project = await createPinProject(baseUrl, 'F12 SSE Resolve');
+      const pin = await apiRequest<WorkbenchPinResponse>(baseUrl, `/api/projects/${project.id}/pins`, {
         method: 'POST',
         body: { reqId: 'r1', screenId: 's1', layerId: 'l1', layerLabel: 'Header', uiState: 'default', xPct: 12, yPct: 34, body: 'Resolve me', author: 'Alice' },
       });
       const sse = await openSseStream(baseUrl, `/api/projects/${project.id}/events`);
       try {
-        await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pin.json!.id}`, {
+        await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pin.json!.pin.id}`, {
           method: 'PATCH',
           body: { resolved: true },
         });
-        const frame = await sse.waitForFrame((f) => f.data.includes('pin') || f.data.includes(pin.json!.id));
+        const frame = await sse.waitForFrame((f) => f.event === 'pin-changed' && f.json?.action === 'updated' && f.json.pinId === pin.json!.pin.id);
         expect(frame).toBeTruthy();
       } finally {
         sse.close();
@@ -447,31 +435,31 @@ describe('[F12] R2 Pin create / resolve / reply SSE & multi-client sync', () => 
 
   it('[Tier 1][P1] supports multiple sequential replies in chronological order on a pin thread', async () => {
     await withToolsDevWorkbench({ name: 'f12-t1-thread-order' }, async ({ baseUrl }) => {
-      const project = await createDaemonProject(baseUrl, 'F12 Order');
-      const pin = await apiRequest<WorkbenchPinDto>(baseUrl, `/api/projects/${project.id}/pins`, {
+      const project = await createPinProject(baseUrl, 'F12 Order');
+      const pin = await apiRequest<WorkbenchPinResponse>(baseUrl, `/api/projects/${project.id}/pins`, {
         method: 'POST',
         body: { reqId: 'r1', screenId: 's1', layerId: 'l1', layerLabel: 'L1', uiState: 'default', xPct: 10, yPct: 10, body: 'Thread', author: 'A' },
       });
-      await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pin.json!.id}/replies`, {
+      await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pin.json!.pin.id}/replies`, {
         method: 'POST',
         body: { author: 'B', body: 'Reply #1' },
       });
-      await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pin.json!.id}/replies`, {
+      await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pin.json!.pin.id}/replies`, {
         method: 'POST',
         body: { author: 'A', body: 'Reply #2' },
       });
-      const listed = await apiRequest<{ items: WorkbenchPinDto[] }>(
+      const listed = await apiRequest<WorkbenchPinsListResponse>(
         baseUrl,
         `/api/projects/${project.id}/pins`,
       );
-      const found = listed.json?.items.find((p) => p.id === pin.json!.id);
+      const found = listed.json?.pins.find((p) => p.id === pin.json!.pin.id);
       expect(found?.replies.map((r) => r.body)).toEqual(['Reply #1', 'Reply #2']);
     });
   });
 
   it('[Tier 1][P1] distinguishes pins across uiState tabs (default vs drawer)', async () => {
     await withToolsDevWorkbench({ name: 'f12-t1-uistate' }, async ({ baseUrl }) => {
-      const project = await createDaemonProject(baseUrl, 'F12 UiState');
+      const project = await createPinProject(baseUrl, 'F12 UiState');
       await apiRequest(baseUrl, `/api/projects/${project.id}/pins`, {
         method: 'POST',
         body: { reqId: 'r1', screenId: 's1', layerId: 'l1', layerLabel: 'L1', uiState: 'default', xPct: 10, yPct: 10, body: 'Default pin', author: 'A' },
@@ -480,24 +468,24 @@ describe('[F12] R2 Pin create / resolve / reply SSE & multi-client sync', () => 
         method: 'POST',
         body: { reqId: 'r1', screenId: 's1', layerId: 'l2', layerLabel: 'L2', uiState: 'drawer', xPct: 20, yPct: 20, body: 'Drawer pin', author: 'A' },
       });
-      const listed = await apiRequest<{ items: WorkbenchPinDto[] }>(
+      const listed = await apiRequest<WorkbenchPinsListResponse>(
         baseUrl,
         `/api/projects/${project.id}/pins`,
       );
-      expect(listed.json?.items.map((p) => p.uiState).sort()).toEqual(['default', 'drawer']);
+      expect(listed.json?.pins.map((p) => p.uiState).sort()).toEqual(['default', 'drawer']);
     });
   });
 
-  it('[Tier 2][P0] rejects reply with missing author or whitespace body', async () => {
+  it('[Tier 2][P0] rejects a reply with a whitespace-only body', async () => {
     await withToolsDevWorkbench({ name: 'f12-t2-bad-reply' }, async ({ baseUrl }) => {
-      const project = await createDaemonProject(baseUrl, 'F12 Bad Reply');
-      const pin = await apiRequest<WorkbenchPinDto>(baseUrl, `/api/projects/${project.id}/pins`, {
+      const project = await createPinProject(baseUrl, 'F12 Bad Reply');
+      const pin = await apiRequest<WorkbenchPinResponse>(baseUrl, `/api/projects/${project.id}/pins`, {
         method: 'POST',
         body: { reqId: 'r1', screenId: 's1', layerId: 'l1', layerLabel: 'L1', uiState: 'default', xPct: 10, yPct: 10, body: 'Pin', author: 'A' },
       });
       const res = await apiRequest(
         baseUrl,
-        `/api/projects/${project.id}/pins/${pin.json!.id}/replies`,
+        `/api/projects/${project.id}/pins/${pin.json!.pin.id}/replies`,
         { method: 'POST', body: { author: 'B', body: '   ' } },
       );
       expect(res.status).toBe(400);
@@ -506,14 +494,14 @@ describe('[F12] R2 Pin create / resolve / reply SSE & multi-client sync', () => 
 
   it('[Tier 2][P1] rejects non-boolean resolved field on PATCH /pins/:pinId', async () => {
     await withToolsDevWorkbench({ name: 'f12-t2-bad-patch' }, async ({ baseUrl }) => {
-      const project = await createDaemonProject(baseUrl, 'F12 Bad Patch');
-      const pin = await apiRequest<WorkbenchPinDto>(baseUrl, `/api/projects/${project.id}/pins`, {
+      const project = await createPinProject(baseUrl, 'F12 Bad Patch');
+      const pin = await apiRequest<WorkbenchPinResponse>(baseUrl, `/api/projects/${project.id}/pins`, {
         method: 'POST',
         body: { reqId: 'r1', screenId: 's1', layerId: 'l1', layerLabel: 'L1', uiState: 'default', xPct: 10, yPct: 10, body: 'Pin', author: 'A' },
       });
       const res = await apiRequest(
         baseUrl,
-        `/api/projects/${project.id}/pins/${pin.json!.id}`,
+        `/api/projects/${project.id}/pins/${pin.json!.pin.id}`,
         { method: 'PATCH', body: { resolved: 'yes' } },
       );
       expect(res.status).toBe(400);
@@ -522,24 +510,24 @@ describe('[F12] R2 Pin create / resolve / reply SSE & multi-client sync', () => 
 
   it('[Tier 2][P1] handles concurrent replies on the same pin without dropping entries', async () => {
     await withToolsDevWorkbench({ name: 'f12-t2-concurrent-replies' }, async ({ baseUrl }) => {
-      const project = await createDaemonProject(baseUrl, 'F12 Concurrent Replies');
-      const pin = await apiRequest<WorkbenchPinDto>(baseUrl, `/api/projects/${project.id}/pins`, {
+      const project = await createPinProject(baseUrl, 'F12 Concurrent Replies');
+      const pin = await apiRequest<WorkbenchPinResponse>(baseUrl, `/api/projects/${project.id}/pins`, {
         method: 'POST',
         body: { reqId: 'r1', screenId: 's1', layerId: 'l1', layerLabel: 'L1', uiState: 'default', xPct: 10, yPct: 10, body: 'Concurrent', author: 'A' },
       });
       await Promise.all(
         [1, 2, 3].map((n) =>
-          apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pin.json!.id}/replies`, {
+          apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pin.json!.pin.id}/replies`, {
             method: 'POST',
             body: { author: `U${n}`, body: `Msg ${n}` },
           }),
         ),
       );
-      const listed = await apiRequest<{ items: WorkbenchPinDto[] }>(
+      const listed = await apiRequest<WorkbenchPinsListResponse>(
         baseUrl,
         `/api/projects/${project.id}/pins`,
       );
-      const found = listed.json?.items.find((p) => p.id === pin.json!.id);
+      const found = listed.json?.pins.find((p) => p.id === pin.json!.pin.id);
       expect(found?.replies).toHaveLength(3);
     });
   });
@@ -562,8 +550,8 @@ describe('[F12] R2 Pin create / resolve / reply SSE & multi-client sync', () => 
 
   it('[Tier 2][P2] preserves unresolved open pin count accurately when pins are toggled', async () => {
     await withToolsDevWorkbench({ name: 'f12-t2-open-count' }, async ({ baseUrl }) => {
-      const project = await createDaemonProject(baseUrl, 'F12 Open Count');
-      const p1 = await apiRequest<WorkbenchPinDto>(baseUrl, `/api/projects/${project.id}/pins`, {
+      const project = await createPinProject(baseUrl, 'F12 Open Count');
+      const p1 = await apiRequest<WorkbenchPinResponse>(baseUrl, `/api/projects/${project.id}/pins`, {
         method: 'POST',
         body: { reqId: 'r1', screenId: 's1', layerId: 'l1', layerLabel: 'L1', uiState: 'default', xPct: 10, yPct: 10, body: 'P1', author: 'A' },
       });
@@ -571,15 +559,15 @@ describe('[F12] R2 Pin create / resolve / reply SSE & multi-client sync', () => 
         method: 'POST',
         body: { reqId: 'r1', screenId: 's1', layerId: 'l2', layerLabel: 'L2', uiState: 'default', xPct: 20, yPct: 20, body: 'P2', author: 'A' },
       });
-      await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${p1.json!.id}`, {
+      await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${p1.json!.pin.id}`, {
         method: 'PATCH',
         body: { resolved: true },
       });
-      const listed = await apiRequest<{ items: WorkbenchPinDto[] }>(
+      const listed = await apiRequest<WorkbenchPinsListResponse>(
         baseUrl,
         `/api/projects/${project.id}/pins`,
       );
-      const openPins = listed.json?.items.filter((p) => !p.resolved) ?? [];
+      const openPins = listed.json?.pins.filter((p) => !p.resolved) ?? [];
       expect(openPins).toHaveLength(1);
     });
   });

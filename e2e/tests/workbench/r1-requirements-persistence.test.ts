@@ -1,26 +1,30 @@
 // @vitest-environment node
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { FeatureGroupResponse, FeatureGroupsListResponse } from '@open-design/contracts';
+import type {
+  DraftCheckpointResponse,
+  DraftCheckpointRollbackResponse,
+  DraftCheckpointsListResponse,
+  FeatureGroupResponse,
+  FeatureGroupsListResponse,
+  RequirementsConfirmResponse,
+  RequirementsListResponse,
+  RequirementsStatusResponse,
+  RequirementsVersionResponse,
+  WorkbenchRequirementSectionDto,
+} from '@open-design/contracts';
 import {
   apiRequest,
   createDaemonProject,
+  createDaemonRequirement,
   openSseStream,
   withToolsDevWorkbench,
 } from '@/vitest/workbench-api';
 
-interface DraftCheckpointDto {
-  id: string;
-  projectId: string;
-  reqId: string;
-  label: string;
-  summary: string;
-  trigger: 'ai_chat' | 'manual_edit' | 'rollback' | 'lock';
-  sectionsSnapshot: unknown[];
-  prototypeDataSnapshot: Record<string, unknown>;
-  pinsSnapshot: unknown[];
-  createdAt: string;
-}
+const thresholdSection = (percentage: number): WorkbenchRequirementSectionDto => ({
+  id: 'sec-goal', key: 'goal', title: { zh: '目标', en: 'Goal' },
+  body: { zh: `${percentage}%`, en: `${percentage}%` },
+});
 
 describe('[F4] Feature Groups persistence & API', () => {
   it('[Tier 1][P0] creates, lists, and fetches bilingual FeatureGroupRecord items', async () => {
@@ -224,43 +228,33 @@ describe('[F5] Requirements rich metadata & Draft Checkpoints', () => {
     await withToolsDevWorkbench({ name: 'f5-t1-req-meta' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F5 Rich Req');
       const reqId = 'scale-policy';
-      const created = await apiRequest<Record<string, unknown>>(
-        baseUrl,
-        `/api/projects/${project.id}/requirements`,
-        {
-          method: 'POST',
-          body: {
-            reqId,
-            groupId: 'grp-core',
-            titleI18n: { zh: '扩缩容策略', en: 'Autoscaling Policy' },
-            sections: [
-              { id: 'sec-goal', key: 'goal', title: { zh: '目标', en: 'Goal' }, body: { zh: '75%', en: '75%' } },
-            ],
-            draftPrototypeData: { threshold: 75 },
-          },
-        },
-      );
-      expect([200, 201]).toContain(created.status);
+      await createDaemonRequirement(baseUrl, project.id, {
+        id: reqId,
+        title: '扩缩容策略',
+        groupId: 'grp-core',
+        titleI18n: { zh: '扩缩容策略', en: 'Autoscaling Policy' },
+        sections: [thresholdSection(75)],
+        draftPrototypeData: { overview: { threshold: 75 } },
+      });
 
-      const fetched = await apiRequest<Record<string, unknown>>(
+      const fetched = await apiRequest<RequirementsStatusResponse>(
         baseUrl,
         `/api/projects/${project.id}/requirements/${reqId}`,
       );
       expect(fetched.status).toBe(200);
       expect(fetched.json?.groupId).toBe('grp-core');
       expect(fetched.json?.titleI18n).toEqual({ zh: '扩缩容策略', en: 'Autoscaling Policy' });
+      expect(fetched.json?.draftSections).toEqual([thresholdSection(75)]);
+      expect(fetched.json?.draftPrototypeData).toEqual({ overview: { threshold: 75 } });
     });
   });
 
-  it('[Tier 1][P0] records a DraftCheckpoint and lists it in chronological order', async () => {
+  it('[Tier 1][P0] records draft checkpoints and lists the newest first', async () => {
     await withToolsDevWorkbench({ name: 'f5-t1-ckpt-create' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F5 Ckpt Create');
       const reqId = 'ckpt-req';
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
-        method: 'POST',
-        body: { reqId, titleI18n: { zh: '检查点需求', en: 'Checkpoint Req' }, sections: [] },
-      });
-      const ckpt = await apiRequest<DraftCheckpointDto>(
+      await createDaemonRequirement(baseUrl, project.id, { id: reqId, title: '检查点需求' });
+      const ckpt = await apiRequest<DraftCheckpointResponse>(
         baseUrl,
         `/api/projects/${project.id}/requirements/${reqId}/checkpoints`,
         {
@@ -269,21 +263,26 @@ describe('[F5] Requirements rich metadata & Draft Checkpoints', () => {
             label: 'AI Edit #1',
             summary: 'Updated GPU threshold to 80%',
             trigger: 'ai_chat',
-            sectionsSnapshot: [{ id: 'sec-1', body: { zh: '80%', en: '80%' } }],
-            prototypeDataSnapshot: { threshold: 80 },
+            sectionsSnapshot: [thresholdSection(80)],
+            prototypeDataSnapshot: { overview: { threshold: 80 } },
             pinsSnapshot: [],
           },
         },
       );
       expect(ckpt.status).toBe(201);
-      expect(ckpt.json?.trigger).toBe('ai_chat');
+      expect(ckpt.json?.checkpoint.trigger).toBe('ai_chat');
+      const second = await apiRequest<DraftCheckpointResponse>(
+        baseUrl, `/api/projects/${project.id}/requirements/${reqId}/checkpoints`,
+        { method: 'POST', body: { label: 'AI Edit #2', trigger: 'ai_chat', sectionsSnapshot: [thresholdSection(90)] } },
+      );
+      expect(second.status).toBe(201);
 
-      const list = await apiRequest<{ items: DraftCheckpointDto[] }>(
+      const list = await apiRequest<DraftCheckpointsListResponse>(
         baseUrl,
         `/api/projects/${project.id}/requirements/${reqId}/checkpoints`,
       );
       expect(list.status).toBe(200);
-      expect(list.json?.items.some((c) => c.id === ckpt.json?.id)).toBe(true);
+      expect(list.json?.checkpoints.map((checkpoint) => checkpoint.id)).toEqual([second.json?.checkpoint.id, ckpt.json?.checkpoint.id]);
     });
   });
 
@@ -291,11 +290,10 @@ describe('[F5] Requirements rich metadata & Draft Checkpoints', () => {
     await withToolsDevWorkbench({ name: 'f5-t1-rollback' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F5 Rollback');
       const reqId = 'rb-req';
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
-        method: 'POST',
-        body: { reqId, titleI18n: { zh: '回滚测试', en: 'Rollback Test' }, sections: [] },
+      await createDaemonRequirement(baseUrl, project.id, {
+        id: reqId, title: '回滚测试', sections: [thresholdSection(75)], draftPrototypeData: { overview: { threshold: 75 } },
       });
-      const cp1 = await apiRequest<DraftCheckpointDto>(
+      const cp1 = await apiRequest<DraftCheckpointResponse>(
         baseUrl,
         `/api/projects/${project.id}/requirements/${reqId}/checkpoints`,
         {
@@ -304,36 +302,32 @@ describe('[F5] Requirements rich metadata & Draft Checkpoints', () => {
             label: 'v0-75%',
             summary: 'Baseline 75%',
             trigger: 'manual_edit',
-            sectionsSnapshot: [{ id: 'sec-1', body: { zh: '75%', en: '75%' } }],
-            prototypeDataSnapshot: { threshold: 75 },
+            sectionsSnapshot: [thresholdSection(75)],
+            prototypeDataSnapshot: { overview: { threshold: 75 } },
             pinsSnapshot: [],
           },
         },
       );
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements/${reqId}/checkpoints`, {
-        method: 'POST',
-        body: {
-          label: 'v0-90%',
-          summary: 'Mutated 90%',
-          trigger: 'ai_chat',
-          sectionsSnapshot: [{ id: 'sec-1', body: { zh: '90%', en: '90%' } }],
-          prototypeDataSnapshot: { threshold: 90 },
-          pinsSnapshot: [],
-        },
+      expect(cp1.status).toBe(201);
+      const changed = await apiRequest<RequirementsStatusResponse>(baseUrl, `/api/projects/${project.id}/requirements/${reqId}/draft`, {
+        method: 'PUT',
+        body: { sections: [thresholdSection(90)], draftPrototypeData: { overview: { threshold: 90 } } },
       });
+      expect(changed.status).toBe(200);
 
-      const rb = await apiRequest<{ checkpoint?: DraftCheckpointDto; requirement?: Record<string, unknown> }>(
+      const rb = await apiRequest<DraftCheckpointRollbackResponse>(
         baseUrl,
-        `/api/projects/${project.id}/requirements/${reqId}/checkpoints/${cp1.json!.id}/rollback`,
-        { method: 'POST', body: {} },
+        `/api/projects/${project.id}/requirements/${reqId}/checkpoints/${cp1.json!.checkpoint.id}/rollback`,
+        { method: 'POST', body: { expectedContentSha256: changed.json?.contentSha256 } },
       );
       expect(rb.status).toBe(200);
 
-      const current = await apiRequest<Record<string, unknown>>(
+      const current = await apiRequest<RequirementsStatusResponse>(
         baseUrl,
         `/api/projects/${project.id}/requirements/${reqId}`,
       );
-      expect(current.json?.draftPrototypeData).toEqual({ threshold: 75 });
+      expect(current.json?.draftPrototypeData).toEqual({ overview: { threshold: 75 } });
+      expect(current.json?.draftSections).toEqual([thresholdSection(75)]);
     });
   });
 
@@ -341,21 +335,18 @@ describe('[F5] Requirements rich metadata & Draft Checkpoints', () => {
     await withToolsDevWorkbench({ name: 'f5-t1-confirm' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F5 Confirm');
       const reqId = 'confirm-req';
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
-        method: 'POST',
-        body: {
-          reqId,
-          titleI18n: { zh: '版本锁定', en: 'Version Lock' },
-          sections: [{ id: 'sec-1', key: 'goal', title: { zh: '目标', en: 'Goal' }, body: { zh: '稳定', en: 'Stable' } }],
-        },
-      });
-      const confirmed = await apiRequest<{ sha256?: string; version?: number }>(
+      await createDaemonRequirement(baseUrl, project.id, { id: reqId, title: '版本锁定', sections: [thresholdSection(75)] });
+      const before = await apiRequest<RequirementsStatusResponse>(baseUrl, `/api/projects/${project.id}/requirements/${reqId}`);
+      const expectedSha = before.json?.contentSha256;
+      expect(expectedSha).toMatch(/^[0-9a-f]{64}$/u);
+      const confirmed = await apiRequest<RequirementsConfirmResponse>(
         baseUrl,
         `/api/projects/${project.id}/requirements/${reqId}/confirm`,
-        { method: 'POST', body: { note: 'Lock v1' } },
+        { method: 'POST', body: { mode: 'direct', expectedContentSha256: expectedSha, note: 'Lock v1' } },
       );
       expect(confirmed.status).toBe(200);
-      expect(confirmed.json?.sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(confirmed.json?.outcome).toBe('confirmed');
+      expect(confirmed.json?.status.versions[0]?.contentSha256).toBe(expectedSha);
     });
   });
 
@@ -368,11 +359,8 @@ describe('[F5] Requirements rich metadata & Draft Checkpoints', () => {
       await withToolsDevWorkbench({ name: 'f5-t1-restart-a', dataDir }, async ({ baseUrl }) => {
         const project = await createDaemonProject(baseUrl, 'F5 Restart');
         projectId = project.id;
-        await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
-          method: 'POST',
-          body: { reqId: 'persist-req', titleI18n: { zh: '持久', en: 'Persist' }, sections: [] },
-        });
-        const ckpt = await apiRequest<DraftCheckpointDto>(
+        await createDaemonRequirement(baseUrl, project.id, { id: 'persist-req', title: '持久' });
+        const ckpt = await apiRequest<DraftCheckpointResponse>(
           baseUrl,
           `/api/projects/${project.id}/requirements/persist-req/checkpoints`,
           {
@@ -382,22 +370,23 @@ describe('[F5] Requirements rich metadata & Draft Checkpoints', () => {
               summary: 'Saved before restart',
               trigger: 'manual_edit',
               sectionsSnapshot: [],
-              prototypeDataSnapshot: { k: 'v' },
+              prototypeDataSnapshot: { overview: { k: 'v' } },
               pinsSnapshot: [],
             },
           },
         );
-        ckptId = ckpt.json!.id;
+        expect(ckpt.status).toBe(201);
+        ckptId = ckpt.json!.checkpoint.id;
       });
     });
 
     await withToolsDevWorkbench({ name: 'f5-t1-restart-b', dataDir }, async ({ baseUrl }) => {
-      const list = await apiRequest<{ items: DraftCheckpointDto[] }>(
+      const list = await apiRequest<DraftCheckpointsListResponse>(
         baseUrl,
         `/api/projects/${projectId}/requirements/persist-req/checkpoints`,
       );
       expect(list.status).toBe(200);
-      expect(list.json?.items.some((c) => c.id === ckptId)).toBe(true);
+      expect(list.json?.checkpoints.some((c) => c.id === ckptId)).toBe(true);
     });
   });
 
@@ -405,10 +394,7 @@ describe('[F5] Requirements rich metadata & Draft Checkpoints', () => {
     await withToolsDevWorkbench({ name: 'f5-t2-cap-30' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F5 Cap');
       const reqId = 'cap-req';
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
-        method: 'POST',
-        body: { reqId, titleI18n: { zh: '上限测试', en: 'Cap Test' }, sections: [] },
-      });
+      await createDaemonRequirement(baseUrl, project.id, { id: reqId, title: '上限测试' });
       for (let i = 1; i <= 35; i += 1) {
         const res = await apiRequest(
           baseUrl,
@@ -420,28 +406,26 @@ describe('[F5] Requirements rich metadata & Draft Checkpoints', () => {
               summary: `Turn ${i}`,
               trigger: 'ai_chat',
               sectionsSnapshot: [],
-              prototypeDataSnapshot: { step: i },
+              prototypeDataSnapshot: { overview: { step: i } },
               pinsSnapshot: [],
             },
           },
         );
         expect(res.ok).toBe(true);
       }
-      const list = await apiRequest<{ items: DraftCheckpointDto[] }>(
+      const list = await apiRequest<DraftCheckpointsListResponse>(
         baseUrl,
         `/api/projects/${project.id}/requirements/${reqId}/checkpoints`,
       );
-      expect(list.json?.items.length).toBeLessThanOrEqual(30);
+      expect(list.json?.checkpoints).toHaveLength(30);
+      expect(list.json?.checkpoints.map((checkpoint) => checkpoint.label)).not.toContain('cp-1');
     });
   });
 
   it('[Tier 2][P0] rejects invalid checkpoint trigger enum value with 400', async () => {
     await withToolsDevWorkbench({ name: 'f5-t2-bad-trigger' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F5 Bad Trigger');
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
-        method: 'POST',
-        body: { reqId: 'bad-trig', titleI18n: { zh: 'a', en: 'a' }, sections: [] },
-      });
+      await createDaemonRequirement(baseUrl, project.id, { id: 'bad-trig', title: '检查点参数验证' });
       const res = await apiRequest(
         baseUrl,
         `/api/projects/${project.id}/requirements/bad-trig/checkpoints`,
@@ -513,31 +497,33 @@ describe('[F10] R1 Hydration, versions, checkpoints & real-time SSE', () => {
   it('[Tier 1][P0] emits SSE event when a requirement checkpoint is created or rolled back', async () => {
     await withToolsDevWorkbench({ name: 'f10-t1-sse-ckpt' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F10 SSE Ckpt');
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
-        method: 'POST',
-        body: { reqId: 'sse-req', titleI18n: { zh: '实时需求', en: 'SSE Req' }, sections: [] },
-      });
+      const path = `/api/projects/${project.id}/requirements/sse-req`;
+      await createDaemonRequirement(baseUrl, project.id, { id: 'sse-req', title: '实时需求', sections: [thresholdSection(75)] });
       const sse = await openSseStream(baseUrl, `/api/projects/${project.id}/events`);
       try {
-        await apiRequest(
-          baseUrl,
-          `/api/projects/${project.id}/requirements/sse-req/checkpoints`,
+        const created = await apiRequest<DraftCheckpointResponse>(
+          baseUrl, `${path}/checkpoints`,
           {
             method: 'POST',
             body: {
               label: 'SSE Checkpoint',
               summary: 'Checkpoint broadcast',
               trigger: 'manual_edit',
-              sectionsSnapshot: [],
+              sectionsSnapshot: [thresholdSection(75)],
               prototypeDataSnapshot: {},
               pinsSnapshot: [],
             },
           },
         );
-        const frame = await sse.waitForFrame(
-          (f) => f.data.includes('checkpoint') || f.data.includes('sse-req'),
-        );
-        expect(frame).toBeTruthy();
+        expect(created.status).toBe(201);
+        const id = created.json!.checkpoint.id;
+        await sse.waitForFrame((frame) => frame.event === 'checkpoint-changed' && frame.json?.checkpointId === id && frame.json.action === 'created');
+        const rolledBack = await apiRequest<DraftCheckpointRollbackResponse>(baseUrl, `${path}/checkpoints/${id}/rollback`, {
+          method: 'POST', body: {},
+        });
+        expect(rolledBack.status).toBe(200);
+        await sse.waitForFrame((frame) => frame.event === 'checkpoint-changed'
+          && frame.json?.checkpointId === rolledBack.json?.rollbackCheckpoint?.id && frame.json?.action === 'rolled_back');
       } finally {
         sse.close();
       }
@@ -551,19 +537,24 @@ describe('[F10] R1 Hydration, versions, checkpoints & real-time SSE', () => {
         method: 'POST',
         body: { name: { zh: '核心组', en: 'Core Group' }, order: 1 },
       });
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
-        method: 'POST',
-        body: { reqId: 'hyd-req', titleI18n: { zh: '水合需求', en: 'Hydrated Req' }, sections: [] },
+      await createDaemonRequirement(baseUrl, project.id, { id: 'hyd-req', title: '需求载入', sections: [thresholdSection(75)] });
+      const path = `/api/projects/${project.id}/requirements/hyd-req`;
+      const before = await apiRequest<RequirementsStatusResponse>(baseUrl, path);
+      const confirmed = await apiRequest<RequirementsConfirmResponse>(baseUrl, `${path}/confirm`, {
+        method: 'POST', body: { mode: 'direct', expectedContentSha256: before.json?.contentSha256 },
       });
+      expect(confirmed.status).toBe(200);
 
       const [groupsRes, reqsRes] = await Promise.all([
         apiRequest<FeatureGroupsListResponse>(baseUrl, `/api/projects/${project.id}/feature-groups`),
-        apiRequest<{ items: unknown[] }>(baseUrl, `/api/projects/${project.id}/requirements`),
+        apiRequest<RequirementsListResponse>(baseUrl, `/api/projects/${project.id}/requirements`),
       ]);
       expect(groupsRes.status).toBe(200);
       expect(reqsRes.status).toBe(200);
       expect(groupsRes.json?.groups.length).toBeGreaterThanOrEqual(1);
-      expect(reqsRes.json?.items.length).toBeGreaterThanOrEqual(1);
+      expect(reqsRes.json?.requirements).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'hyd-req', current: confirmed.json?.version }),
+      ]));
     });
   });
 
@@ -593,21 +584,22 @@ describe('[F10] R1 Hydration, versions, checkpoints & real-time SSE', () => {
   it('[Tier 1][P1] lists immutable confirmed versions for a requirement after confirm', async () => {
     await withToolsDevWorkbench({ name: 'f10-t1-versions' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F10 Versions');
-      const reqId = 'ver-req';
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
-        method: 'POST',
-        body: { reqId, titleI18n: { zh: '版本', en: 'Version' }, sections: [] },
+      const path = `/api/projects/${project.id}/requirements/ver-req`;
+      await createDaemonRequirement(baseUrl, project.id, { id: 'ver-req', title: '版本', sections: [thresholdSection(75)] });
+      const before = await apiRequest<RequirementsStatusResponse>(baseUrl, path);
+      const confirmed = await apiRequest<RequirementsConfirmResponse>(baseUrl, `${path}/confirm`, {
+        method: 'POST', body: { mode: 'direct', expectedContentSha256: before.json?.contentSha256, note: 'v1' },
       });
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements/${reqId}/confirm`, {
-        method: 'POST',
-        body: { note: 'v1' },
-      });
-      const reqDetail = await apiRequest<{ versions?: unknown[] }>(
-        baseUrl,
-        `/api/projects/${project.id}/requirements/${reqId}`,
-      );
+      expect(confirmed.status).toBe(200);
+      const modified = await apiRequest(baseUrl, `${path}/draft`, { method: 'PUT', body: { sections: [thresholdSection(90)] } });
+      expect(modified.status).toBe(200);
+      const reqDetail = await apiRequest<RequirementsStatusResponse>(baseUrl, path);
       expect(reqDetail.status).toBe(200);
-      expect(Array.isArray(reqDetail.json?.versions)).toBe(true);
+      expect(reqDetail.json?.versions.map((version) => version.version)).toEqual([confirmed.json?.version]);
+      const snapshot = await apiRequest<RequirementsVersionResponse>(baseUrl, `${path}/versions/${confirmed.json?.version}`);
+      expect(snapshot.status).toBe(200);
+      expect(snapshot.json?.content).toContain('75%');
+      expect(snapshot.json?.content).not.toContain('90%');
     });
   });
 
@@ -624,27 +616,36 @@ describe('[F10] R1 Hydration, versions, checkpoints & real-time SSE', () => {
       const pB = await createDaemonProject(baseUrl, 'F10 Proj B');
       const sseB = await openSseStream(baseUrl, `/api/projects/${pB.id}/events`);
       try {
-        await apiRequest(baseUrl, `/api/projects/${pA.id}/feature-groups`, {
+        const createdA = await apiRequest(baseUrl, `/api/projects/${pA.id}/feature-groups`, {
           method: 'POST',
           body: { name: { zh: '仅A可见', en: 'Only-A-Marker' }, order: 1 },
         });
-        await new Promise((r) => setTimeout(r, 400));
-        expect(sseB.frames.some((f) => f.data.includes('Only-A-Marker'))).toBe(false);
+        expect(createdA.status).toBe(201);
+        const createdB = await apiRequest(baseUrl, `/api/projects/${pB.id}/feature-groups`, {
+          method: 'POST',
+          body: { name: { zh: '仅B可见', en: 'Only-B-Marker' }, order: 1 },
+        });
+        expect(createdB.status).toBe(201);
+        await sseB.waitForFrame((frame) => frame.event === 'feature-groups-changed' && frame.json?.projectId === pB.id);
+        expect(sseB.frames.some((frame) => frame.json?.projectId === pA.id)).toBe(false);
       } finally {
         sseB.close();
       }
     });
   });
 
-  it('[Tier 2][P1] rejects confirming a locked requirement twice with identical payload gracefully or returns conflict', async () => {
+  it('[Tier 2][P1] rejects confirming identical text a second time', async () => {
     await withToolsDevWorkbench({ name: 'f10-t2-double-confirm' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F10 Confirm Edge');
-      const res = await apiRequest(
-        baseUrl,
-        `/api/projects/${project.id}/requirements/missing-req/confirm`,
-        { method: 'POST', body: {} },
-      );
-      expect(res.status).toBe(404);
+      const path = `/api/projects/${project.id}/requirements/confirm-edge`;
+      await createDaemonRequirement(baseUrl, project.id, { id: 'confirm-edge', title: '重复确认', sections: [thresholdSection(75)] });
+      const before = await apiRequest<RequirementsStatusResponse>(baseUrl, path);
+      const request = { method: 'POST', body: { mode: 'direct', expectedContentSha256: before.json?.contentSha256 } };
+      const first = await apiRequest(baseUrl, `${path}/confirm`, request);
+      expect(first.status).toBe(200);
+      const second = await apiRequest<{ error: { code: string } }>(baseUrl, `${path}/confirm`, request);
+      expect(second.status).toBe(409);
+      expect(second.json?.error.code).toBe('REQ_DOC_ALREADY_CONFIRMED');
     });
   });
 

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import type { RequirementsCreateRequest, RequirementSummary } from '@open-design/contracts';
 import {
   createCollabHubCore,
   listenCollabHub,
@@ -323,4 +324,16 @@ export async function createDaemonProject(baseUrl: string, name: string, headers
     throw new Error(`POST /api/projects returned no id: ${res.text}`);
   }
   return project;
+}
+
+export async function createDaemonRequirement(
+  baseUrl: string, projectId: string, body: RequirementsCreateRequest, headers: Record<string, string> = {},
+): Promise<RequirementSummary> {
+  const response = await apiRequest<RequirementSummary>(baseUrl, `/api/projects/${projectId}/requirements`, {
+    method: 'POST', headers, body,
+  });
+  if (response.status !== 201 || !response.json) {
+    throw new Error(`Creating a requirement failed (${response.status}): ${response.text}`);
+  }
+  return response.json;
 }
