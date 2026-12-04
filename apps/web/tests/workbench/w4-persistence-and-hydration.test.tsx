@@ -12,7 +12,7 @@ import {
 } from '../../src/workbench/persistence';
 import { INITIAL_COMMENTS, INITIAL_PROJECTS } from '../../src/workbench/seed';
 
-function workbenchDocument(projectId: string, reqId: string, title: string) {
+function workbenchDocument(projectId: string, reqId: string, title: string, feishu?: RequirementsStatusResponse['feishu']) {
   const markdown = `# ${title}\n\n## 验收标准\n从后台读取的真实草稿。\n`;
   const status: RequirementsStatusResponse = {
     reqId,
@@ -30,6 +30,7 @@ function workbenchDocument(projectId: string, reqId: string, title: string) {
     changesSinceBase: [],
     teamAhead: null,
     permissions: { canConfirm: true, reason: null },
+    ...(feishu ? { feishu } : {}),
   };
   const base = `/api/projects/${projectId}`;
   return (url: string, init?: RequestInit): Response | null => {
@@ -154,7 +155,14 @@ describe('Wave 4A persistence & daemon hydration', () => {
   });
 
   it('soft-hydrates daemon projects & Feishu targets and stays resilient when backend rejects', async () => {
-    const readDocument = workbenchDocument('daemon-billing-portal', 'billing-cycle', '计费周期');
+    const readDocument = workbenchDocument('daemon-billing-portal', 'billing-cycle', '计费周期', {
+      spaceId: 'sp-remote',
+      nodeToken: 'node-remote-document',
+      docToken: 'doc-billing-cycle',
+      title: '计费周期',
+      url: null,
+      versions: [],
+    });
     let submittedReply: string | null = null;
     let writeAttempts = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
