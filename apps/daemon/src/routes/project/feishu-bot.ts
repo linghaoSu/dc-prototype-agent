@@ -7,6 +7,7 @@
  *   GET  /api/projects/:id/feishu-bot/notifications
  */
 import { randomUUID } from 'node:crypto';
+import type Database from 'better-sqlite3';
 import type { Express, Request, Response } from 'express';
 import {
   type FeishuBotConfigDto,
@@ -30,14 +31,13 @@ import {
   upsertFeishuBotConfig,
   type FeishuBotConfigRow,
   type FeishuNotificationRow,
-  type SqliteDb,
 } from '../../db.js';
 import { sendApiError } from '../../http/api-errors.js';
 import { isSafeId } from '../../projects.js';
 
 export interface ProjectFeishuBotRouteDeps {
   multiUser: boolean;
-  db: SqliteDb;
+  db: Database.Database;
   getProject: (id: string) => { id: string; metadata?: Record<string, unknown> | null } | null | undefined;
   authorizeProjectRequest: AuthorizeProjectRequest;
   runActorForRequest: (req: Request) => RunActor | null;
@@ -163,7 +163,7 @@ function isEventEnabled(config: FeishuBotConfigDto, eventType: FeishuBotEventTyp
 }
 
 function extractHubError(result: HubHttpResult): string {
-  if (result.status === 0) return result.error === 'timeout' ? 'hub_timeout' : 'hub_network_error';
+  if ('error' in result) return result.error === 'timeout' ? 'hub_timeout' : 'hub_network_error';
   const body = (result as { body: unknown }).body;
   if (body && typeof body === 'object' && typeof (body as { error?: unknown }).error === 'string') {
     return (body as { error: string }).error;

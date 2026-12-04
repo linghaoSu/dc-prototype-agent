@@ -100,6 +100,7 @@ export interface RequirementItem {
   feishuTitle: string | null;
   updatedAt: string;
   draftSections: RequirementSection[];
+  contentSha256?: string | null;
   draftPrototypeData: Record<string, Record<string, unknown>>;
   versions: RequirementVersionSnapshot[];
 }

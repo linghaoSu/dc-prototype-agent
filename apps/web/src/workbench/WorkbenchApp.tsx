@@ -1,4 +1,4 @@
-import type { Routine } from '@open-design/contracts';
+import type { Routine, RequirementSummary } from '@open-design/contracts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FeishuLinkStatus } from '@open-design/contracts';
 import './workbench.css';
@@ -91,6 +91,10 @@ import {
 import {
   alignPageWithRequirements,
   confirmRequirements,
+  createWorkbenchFeatureGroup,
+  createWorkbenchRequirement,
+  fetchWorkbenchProjectPlan,
+  saveWorkbenchRequirementDraft,
 } from '../providers/requirements-doc';
 import { fetchAuthMe } from '../providers/daemon';
 import {
@@ -335,6 +339,8 @@ export function WorkbenchApp({
     () => persisted?.rules ?? INITIAL_RULES,
   );
   const [liveRoutines, setLiveRoutines] = useState<Routine[]>([]);
+  const intakePending = useRef(false);
+  const projectPlanEpoch = useRef(0);
   const [routinePending, setRoutinePending] = useState(false);
   const routineRequest = useRef(false);
   const [pendingJobs] = useState<PendingJobItem[]>(INITIAL_JOBS);
@@ -700,6 +706,51 @@ export function WorkbenchApp({
   function replaceLiveRoutine(routine: Routine) {
     setLiveRoutines((previous) => [routine, ...previous.filter((row) => row.id !== routine.id)]);
   }
+
+  const replaceProjectPlan = useCallback((
+    projectId: string,
+    groups: FeatureGroup[],
+    summaries: RequirementSummary[],
+  ) => {
+    const items: RequirementItem[] = summaries.filter((item) => !item.archived).map((item) => ({
+      id: item.id,
+      projectId,
+      groupId: item.groupId ?? '',
+      title: item.titleI18n ?? { zh: item.title, en: item.title },
+      status: item.status === 'in-review' ? 'in_review' : item.status === 'confirmed' ? 'confirmed' : 'draft',
+      currentVersion: item.current,
+      feishuDocToken: item.feishuDoc?.token ?? null,
+      feishuUrl: item.feishuDoc?.url ?? null,
+      feishuTitle: item.feishuDoc?.title ?? null,
+      updatedAt: item.updatedAt ?? item.createdAt ?? '',
+      draftSections: item.draftSections ?? [],
+      draftPrototypeData: item.draftPrototypeData ?? {},
+      versions: [],
+      contentSha256: item.contentSha256,
+    }));
+    setFeatureGroups((previous) => [...previous.filter((item) => item.projectId !== projectId), ...groups]);
+    setRequirements((previous) => [...previous.filter((item) => item.projectId !== projectId), ...items]);
+  }, []);
+
+  useEffect(() => {
+    if (skipRemoteHydration || !daemonProjectIds.includes(activeProject.id)
+      || (route.page !== 'project' && route.page !== 'requirement' && route.page !== 'intake')) return;
+    const controller = new AbortController();
+    const epoch = projectPlanEpoch.current;
+    void fetchWorkbenchProjectPlan(activeProject.id, controller.signal).then(
+      (plan) => {
+        if (!controller.signal.aborted && epoch === projectPlanEpoch.current) {
+          replaceProjectPlan(activeProject.id, plan.groups, plan.requirements);
+        }
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        const message = error instanceof Error ? error.message : String(error);
+        pushNotice('warning', isZh ? '加载需求失败：' + message : 'Could not load requirements: ' + message);
+      },
+    );
+    return () => controller.abort();
+  }, [activeProject.id, daemonProjectIds, isZh, pushNotice, replaceProjectPlan, route.page, skipRemoteHydration]);
 
   const projectGroups = useMemo(
     () => featureGroups.filter((g) => g.projectId === activeProject.id),
@@ -1453,6 +1504,53 @@ export function WorkbenchApp({
 
   const handleIntakeConfirm = useCallback(
     (payload: ConversationalIntakeConfirmPayload) => {
+      if (!skipRemoteHydration) {
+        const projectId = activeProject.id;
+        if (!daemonProjectIds.includes(projectId)) {
+          pushNotice('warning', isZh ? '请选择已连接的项目' : 'Select a connected project');
+          return;
+        }
+        if (intakePending.current) return;
+        intakePending.current = true;
+        projectPlanEpoch.current += 1;
+        void (async () => {
+          try {
+            let reqId: string;
+            if (payload.strategy === 'merge_existing') {
+              const item = projectRequirements.find((row) => row.id === payload.targetReqId);
+              if (!item || item.contentSha256 === undefined) {
+                throw new Error(isZh ? '请先加载已有需求的草稿' : 'Load the existing draft before merging');
+              }
+              await saveWorkbenchRequirementDraft(projectId, item.id, {
+                expectedContentSha256: item.contentSha256,
+                sections: [...item.draftSections, ...payload.proposal.draftSections.slice(1)],
+              });
+              reqId = item.id;
+            } else {
+              const groupId = payload.strategy === 'new_group' && payload.newGroupName
+                ? (await createWorkbenchFeatureGroup(projectId, { name: payload.newGroupName })).group.id
+                : payload.targetGroupId;
+              const draft = await createWorkbenchRequirement(projectId, {
+                title: payload.proposedTitle[locale],
+                titleI18n: payload.proposedTitle,
+                sections: payload.proposal.draftSections,
+                ...(groupId ? { groupId } : {}),
+              });
+              reqId = draft.id;
+            }
+            const plan = await fetchWorkbenchProjectPlan(projectId);
+            replaceProjectPlan(projectId, plan.groups, plan.requirements);
+            pushNotice('success', isZh ? '需求草稿已保存' : 'Requirement draft saved');
+            navigate({ page: 'requirement', projectId, reqId, mode: 'document', version: 'draft', contextTab: 'ai' });
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            pushNotice('warning', isZh ? '保存需求失败：' + message : 'Could not save requirement: ' + message);
+          } finally {
+            intakePending.current = false;
+          }
+        })();
+        return;
+      }
       let groupId = payload.targetGroupId;
       if (payload.strategy === 'new_group' && payload.newGroupName) {
         const newGrpId = `grp-${Date.now().toString(36)}`;
@@ -1542,7 +1640,7 @@ export function WorkbenchApp({
         contextTab: 'ai',
       });
     },
-    [activeProject.id, projectRequirements, applyAiRequirementUpdate, navigate, pushNotice, isZh],
+    [daemonProjectIds, locale, replaceProjectPlan, skipRemoteHydration, activeProject.id, projectRequirements, applyAiRequirementUpdate, navigate, pushNotice, isZh],
   );
 
   const handlePlacePin = useCallback(

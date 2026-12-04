@@ -1,5 +1,12 @@
 import type {
   ChatRequirementsDocRef,
+  FeatureGroupCreateRequest,
+  FeatureGroupResponse,
+  FeatureGroupsListResponse,
+  RequirementSummary,
+  RequirementsCreateRequest,
+  RequirementsDraftSaveRequest,
+  RequirementsListResponse,
   RequirementsConfirmMode,
   RequirementsConfirmPreview,
   RequirementsPageLink,
@@ -40,6 +47,42 @@ async function readJson<T>(resp: Response): Promise<T> {
 // Per requirement (`specs/current/multi-requirements.md`); `reqId` defaults to `main`
 // (`docs/requirements.md`), the document this UI was built around.
 const base = (projectId: string, reqId: string = 'main') => `/api/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(reqId)}`;
+
+const collectionPath = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}`;
+
+export async function fetchWorkbenchProjectPlan(projectId: string, signal?: AbortSignal) {
+  const path = collectionPath(projectId);
+  const init = { headers: headersFor(null), signal, cache: 'no-store' as const };
+  const [groups, requirements] = await Promise.all([
+    fetch(`${path}/feature-groups`, init).then(readJson<FeatureGroupsListResponse>),
+    fetch(`${path}/requirements`, init).then(readJson<RequirementsListResponse>),
+  ]);
+  return { groups: groups.groups, requirements: requirements.requirements };
+}
+
+export async function createWorkbenchFeatureGroup(projectId: string, body: FeatureGroupCreateRequest): Promise<FeatureGroupResponse> {
+  return readJson(await fetch(`${collectionPath(projectId)}/feature-groups`, {
+    method: 'POST',
+    headers: headersFor(null, true),
+    body: JSON.stringify(body),
+  }));
+}
+
+export async function createWorkbenchRequirement(projectId: string, body: RequirementsCreateRequest): Promise<RequirementSummary> {
+  return readJson(await fetch(`${collectionPath(projectId)}/requirements`, {
+    method: 'POST',
+    headers: headersFor(null, true),
+    body: JSON.stringify(body),
+  }));
+}
+
+export async function saveWorkbenchRequirementDraft(projectId: string, reqId: string, body: RequirementsDraftSaveRequest): Promise<RequirementsStatusResponse> {
+  return readJson(await fetch(`${base(projectId, reqId)}/draft`, {
+    method: 'PUT',
+    headers: headersFor(null, true),
+    body: JSON.stringify(body),
+  }));
+}
 
 export async function fetchRequirementsStatus(projectId: string, workspaceContext?: WorkspaceCollabContext | null, signal?: AbortSignal, reqId: string = 'main'): Promise<RequirementsStatusResponse | null> {
   try {

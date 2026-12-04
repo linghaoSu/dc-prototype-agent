@@ -7,6 +7,7 @@
  *   POST /api/projects/:id/dev-tickets/import
  */
 import { randomUUID } from 'node:crypto';
+import type Database from 'better-sqlite3';
 import type { Express, Request, Response } from 'express';
 import {
   FEISHU_LINK_ERROR_CODES,
@@ -40,30 +41,37 @@ import {
   listDevTickets,
   updateDevTicketSync,
   type DevTicketRow,
-  type SqliteDb,
 } from '../../db.js';
 import { sendApiError } from '../../http/api-errors.js';
 import { isGitLabBacked, isSafeId } from '../../projects.js';
 import type { GitLabApi, GitLabIssue } from '../../services/gitlab/gitlab-api.js';
-import type { GitLabTokenLeaseService } from '../../services/gitlab/token-lease.js';
+import type { TokenLeaseService } from '../../services/gitlab/token-lease.js';
 import { ProjectHistoryError } from '../../services/project-history/git.js';
 import { mapHubFailure } from '../user-settings.js';
 
 export interface ProjectDevTicketRouteDeps {
   multiUser: boolean;
-  db: SqliteDb;
+  db: Database.Database;
   getProject: (id: string) => { id: string; metadata?: Record<string, unknown> | null } | null | undefined;
   authorizeProjectRequest: AuthorizeProjectRequest;
   enforceWriteFiles?: (req: Request, res: Response, projectId: string) => Promise<boolean>;
   runActorForRequest: (req: Request) => RunActor | null;
   requireGitLabScope?: RequireGitLabScope | null;
-  gitlabLease: Pick<GitLabTokenLeaseService, 'withGitLabToken'>;
+  gitlabLease: Pick<TokenLeaseService, 'withGitLabToken'>;
   gitlabApi: Pick<GitLabApi, 'getIssue' | 'createIssue' | 'updateIssue'>;
   gitlabUrl: () => string | null;
   hubTargetFor: (req: Request) => HubTargetOutcome;
   clearSessionCookie: (res: Response) => void;
   emitProjectEvent?: (projectId: string, payload: Record<string, unknown>) => void;
   now?: () => number;
+}
+
+function boundGitLabProjectId(metadata: Record<string, unknown> | null | undefined): number | null {
+  const gitlab = metadata?.gitlab;
+  if (!isGitLabBacked(metadata) || !gitlab || typeof gitlab !== 'object' || !('projectId' in gitlab)) return null;
+  return typeof gitlab.projectId === 'number' && Number.isSafeInteger(gitlab.projectId) && gitlab.projectId > 0
+    ? gitlab.projectId
+    : null;
 }
 
 const VALID_STATUSES = new Set<DevTicketStatus>(['todo', 'in_progress', 'in_review', 'done']);
@@ -369,7 +377,7 @@ export function registerProjectDevTicketRoutes(app: Express, deps: ProjectDevTic
       sendApiError(res, 409, 'GITLAB_NOT_AVAILABLE_IN_LOCAL_MODE', 'GitLab issues require a multi-user Design Loom server');
       return null;
     }
-    const boundId = isGitLabBacked(project.metadata) ? project.metadata.gitlab.projectId : null;
+    const boundId = boundGitLabProjectId(project.metadata);
     const gitlabProjectId =
       typeof explicitProjectId === 'number' && Number.isInteger(explicitProjectId) && explicitProjectId > 0
         ? explicitProjectId
@@ -689,7 +697,7 @@ export function registerProjectDevTicketRoutes(app: Express, deps: ProjectDevTic
             typeof body.gitlabProjectId === 'number' && Number.isInteger(body.gitlabProjectId) && body.gitlabProjectId > 0
               ? body.gitlabProjectId
               : null;
-          targetRepo = explicitProj ?? (isGitLabBacked(project.metadata) ? project.metadata.gitlab.projectId : null);
+          targetRepo = explicitProj ?? (boundGitLabProjectId(project.metadata));
         } else if (!parsed.ok && parsed.reason === 'host') {
           if (!gitlabUrl) {
             return sendApiError(res, 409, 'GITLAB_HOST_NOT_CONFIGURED', 'no GitLab instance URL is configured');
@@ -787,7 +795,7 @@ export function registerProjectDevTicketRoutes(app: Express, deps: ProjectDevTic
           distillFeishuGroupMessages({
             groupName: groupName || chatId,
             lines,
-            topicHint,
+            ...(topicHint === undefined ? {} : { topicHint }),
             fetchedFromRemote: true,
           }),
         );
@@ -801,7 +809,7 @@ export function registerProjectDevTicketRoutes(app: Express, deps: ProjectDevTic
         distillFeishuGroupMessages({
           groupName,
           lines: messagesText.split(/\r?\n/u),
-          topicHint,
+          ...(topicHint === undefined ? {} : { topicHint }),
           fetchedFromRemote: false,
         }),
       );
