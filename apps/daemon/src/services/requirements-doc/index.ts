@@ -21,11 +21,16 @@ import {
   compareRequirements,
   decodeRequirementMeta,
   encodeRequirementMeta,
+  isDraftPrototypeData,
+  isLocalizedTextDto,
+  isRequirementFeishuDocMetaDto,
   isValidRequirementId,
+  isWorkbenchRequirementSectionDto,
   mergePageDesignedFrom,
   parseRequirementsPath,
   readPageDesignedFrom,
   readRequirementsDraftTexts,
+  renderWorkbenchSectionsToMarkdown,
   requirementIdFromTitle,
   requirementIdWithSuffix,
   unknownRequirementPageLink,
@@ -83,8 +88,12 @@ import {
   pickRequirementFeishuBinding,
   type FeishuDocRead,
   type FeishuDocsResults,
+  type LocalizedTextDto,
   type RequirementFeishuBinding,
+  type RequirementFeishuDocMetaDto,
+  type RequirementsDraftSaveRequest,
   type RequirementsFeishuWarning,
+  type WorkbenchRequirementSectionDto,
 } from '@open-design/contracts';
 
 import type { RunActor } from '../../auth/principal.js';
@@ -406,13 +415,24 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     return (await readMeta(ctx, reqId, view))?.title || requirementTitleFromDraft(reqId, working);
   }
 
-  function withFeishuStatus(st: RequirementsStatusResponse, meta: RequirementMeta | null): RequirementsStatusResponse {
-    if (!meta?.feishu) return st;
-    // A Feishu-backed requirement may have no local `requirements.md` draft; if a version is confirmed/pending, do not report `none`.
-    const effectiveStatus = st.status === 'none'
-      ? (st.current !== null ? 'confirmed' : st.pending !== null ? 'in-review' : 'none')
-      : st.status;
-    return { ...st, status: effectiveStatus, feishu: meta.feishu };
+  function withMetaStatus(st: RequirementsStatusResponse, meta: RequirementMeta | null): RequirementsStatusResponse {
+    let next: RequirementsStatusResponse = st;
+    if (meta?.feishu) {
+      // A Feishu-backed requirement may have no local `requirements.md` draft; if a version is confirmed/pending, do not report `none`.
+      const effectiveStatus = st.status === 'none'
+        ? (st.current !== null ? 'confirmed' : st.pending !== null ? 'in-review' : 'none')
+        : st.status;
+      next = { ...next, status: effectiveStatus, feishu: meta.feishu };
+    }
+    const groupId = meta?.groupId ?? meta?.group;
+    return {
+      ...next,
+      ...(meta?.titleI18n ? { titleI18n: meta.titleI18n } : {}),
+      ...(groupId !== undefined ? { groupId } : {}),
+      ...(meta?.sections !== undefined ? { draftSections: meta.sections } : {}),
+      ...(meta?.draftPrototypeData !== undefined ? { draftPrototypeData: meta.draftPrototypeData } : {}),
+      ...(meta?.feishuDoc !== undefined ? { feishuDoc: meta.feishuDoc } : {}),
+    };
   }
 
   async function status(ctx: RequirementsDocContext, access?: RequirementsAccess): Promise<RequirementsStatusResponse> {
@@ -420,7 +440,7 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     const view = await teamView(ctx);
     await assertExists(ctx, reqId, view);
     const [loaded, working, meta] = await Promise.all([loadVersions(ctx, reqId, view), readWorking(ctx, reqId), readMeta(ctx, reqId, view)]);
-    return withFeishuStatus(statusWith(ctx, reqId, loaded, working, access, meta?.title || requirementTitleFromDraft(reqId, working)), meta);
+    return withMetaStatus(statusWith(ctx, reqId, loaded, working, access, meta?.title || requirementTitleFromDraft(reqId, working)), meta);
   }
 
   async function version(ctx: RequirementsDocContext, n: number): Promise<RequirementsVersionResponse> {
@@ -671,12 +691,12 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
   async function restoreDraft(ctx: RequirementsDocContext, input: RequirementsDraftRequest, gitlab: RequirementsGitLabDeps | null = null): Promise<RequirementsStatusResponse> {
     await ctx.assertAuthorized?.();
     const reqId = reqOf(ctx);
-    await assertExists(ctx, reqId);
+    const view = await teamView(ctx);
+    await assertExists(ctx, reqId, view);
     const access = await assertCanMutate(ctx, gitlab);
-    const loaded = await loadVersions(ctx, reqId);
+    const [loaded, working, meta] = await Promise.all([loadVersions(ctx, reqId, view), readWorking(ctx, reqId), readMeta(ctx, reqId, view)]);
     const decoded = loaded.versions.get(input.fromVersion);
     if (!decoded || decoded.tampered) throw new RequirementsDocError('REQ_VERSION_NOT_FOUND', 404, `${label(reqId)} version v${input.fromVersion} does not exist`);
-    const working = await readWorking(ctx, reqId);
     const currentSha = working === null || normalizeRequirementsText(working).length === 0 ? null : requirementsContentSha(working);
     if (input.expectedContentSha256 !== undefined && input.expectedContentSha256 !== currentSha) {
       throw new RequirementsDocError('REQ_DOC_CHANGED', 409, 'the document changed since you opened it; check it again', { contentSha256: currentSha });
@@ -685,7 +705,7 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     await deps.writeProjectFile(projectsRoot, ctx.projectId, draftPath, decoded.content, { actor: ctx.actor }, ctx.metadata);
     await deps.recordHistory(ctx, [draftPath], `Start a ${label(reqId)} draft from v${input.fromVersion}`);
     emitChange(ctx.projectId, { type: 'requirements-changed', projectId: ctx.projectId, reqId, at: Date.now() });
-    return statusWith(ctx, reqId, loaded, decoded.content, access);
+    return withMetaStatus(statusWith(ctx, reqId, loaded, decoded.content, access, meta?.title || requirementTitleFromDraft(reqId, decoded.content)), meta);
   }
 
   // ------------------------------------------------------- the list ----
@@ -720,7 +740,7 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     const unique = [...new Set(ids)].filter(isValidRequirementId);
     const infos = await Promise.all(unique.map(async (reqId): Promise<ReqInfo> => {
       const [loaded, working, meta] = await Promise.all([loadVersions(ctx, reqId, view, { facts: opts.facts }), readWorking(ctx, reqId), readMeta(ctx, reqId, view)]);
-      const st = withFeishuStatus(statusWith(ctx, reqId, loaded, working, opts.access, meta?.title || requirementTitleFromDraft(reqId, working)), meta);
+      const st = withMetaStatus(statusWith(ctx, reqId, loaded, working, opts.access, meta?.title || requirementTitleFromDraft(reqId, working)), meta);
       const latest = st.current !== null ? { version: st.current, sections: loaded.versions.get(st.current)!.record.sections } : null;
       return { reqId, loaded, working, meta, st, latest, onLine: onLine.has(reqId) };
     }));
@@ -783,6 +803,7 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     const links = linked.flatMap((p) => (p.links[info.reqId] ? [linkFor(p.file, p.links[info.reqId]!, infos)] : []));
     const current = st.current !== null ? st.versions.find((v) => v.version === st.current) : undefined;
     const times = await timesOf(ctx, info);
+    const groupId = meta?.groupId ?? meta?.group;
     return {
       id: info.reqId,
       title: st.title,
@@ -803,7 +824,13 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
       // An archived requirement asks for no update.
       pagesNeedingUpdate: archived ? 0 : links.filter((l) => l.state === 'stale').length,
       onLine: info.onLine,
+      contentSha256: st.contentSha256,
       ...(meta?.feishu ? { feishu: meta.feishu } : {}),
+      ...(meta?.titleI18n ? { titleI18n: meta.titleI18n } : {}),
+      ...(groupId !== undefined ? { groupId } : {}),
+      ...(meta?.sections !== undefined ? { draftSections: meta.sections } : {}),
+      ...(meta?.draftPrototypeData !== undefined ? { draftPrototypeData: meta.draftPrototypeData } : {}),
+      ...(meta?.feishuDoc !== undefined ? { feishuDoc: meta.feishuDoc } : {}),
     };
   }
 
@@ -890,12 +917,69 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     return value;
   }
 
+  function cleanTitleI18n(value: unknown): LocalizedTextDto | undefined {
+    if (value === undefined) return undefined;
+    if (!isLocalizedTextDto(value)) throw new RequirementsDocError('BAD_REQUEST', 400, 'titleI18n must be { zh, en } strings');
+    const zh = value.zh.trim().slice(0, REQUIREMENTS_LIMITS.maxTitleChars);
+    const en = value.en.trim().slice(0, REQUIREMENTS_LIMITS.maxTitleChars);
+    return { zh, en };
+  }
+
+  function cleanGroupId(value: unknown): string | null | undefined {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    if (typeof value !== 'string') throw new RequirementsDocError('BAD_REQUEST', 400, 'groupId must be a string or null');
+    const trimmed = value.trim();
+    if (trimmed.length > REQUIREMENTS_LIMITS.maxGroupChars) throw new RequirementsDocError('BAD_REQUEST', 400, `groupId must be at most ${REQUIREMENTS_LIMITS.maxGroupChars} characters`);
+    return trimmed || null;
+  }
+
+  function cleanSections(value: unknown): WorkbenchRequirementSectionDto[] | undefined {
+    if (value === undefined) return undefined;
+    if (!Array.isArray(value) || value.length > REQUIREMENTS_LIMITS.maxSections || !value.every(isWorkbenchRequirementSectionDto)) {
+      throw new RequirementsDocError('BAD_REQUEST', 400, 'sections must be an array of valid workbench sections');
+    }
+    return value;
+  }
+
+  function cleanDraftPrototypeData(value: unknown): Record<string, Record<string, unknown>> | undefined {
+    if (value === undefined) return undefined;
+    if (!isDraftPrototypeData(value)) throw new RequirementsDocError('BAD_REQUEST', 400, 'draftPrototypeData must be a map of screen records');
+    return value;
+  }
+
+  function cleanFeishuDoc(value: unknown): RequirementFeishuDocMetaDto | null | undefined {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    if (!isRequirementFeishuDocMetaDto(value)) throw new RequirementsDocError('BAD_REQUEST', 400, 'feishuDoc must be valid Feishu doc metadata or null');
+    return value;
+  }
+
+  function cleanExpectedSha(value: unknown): string | null | undefined {
+    if (value === undefined || value === null) return value;
+    if (typeof value !== 'string' || !/^[0-9a-f]{64}$/.test(value)) {
+      throw new RequirementsDocError('BAD_REQUEST', 400, 'expectedContentSha256 must be a 64-character hex sha256 or null');
+    }
+    return value;
+  }
+
+  function draftShaOf(working: string | null): string | null {
+    if (working === null) return null;
+    const normalized = normalizeRequirementsText(working);
+    return normalized.length === 0 ? null : requirementsContentSha(normalized);
+  }
+
   /** A new requirement: its metadata, and the first draft when given. Needs only write access (like editing a draft). */
   async function create(ctx: RequirementsDocContext, input: RequirementsCreateRequest): Promise<RequirementSummary> {
     await ctx.assertAuthorized?.();
     const title = cleanTitle(input.title);
     const group = cleanGroup(input.group);
     const order = cleanOrder(input.order);
+    const titleI18n = cleanTitleI18n(input.titleI18n);
+    const groupId = cleanGroupId(input.groupId);
+    const sections = cleanSections(input.sections);
+    const draftPrototypeData = cleanDraftPrototypeData(input.draftPrototypeData);
+    const feishuDoc = cleanFeishuDoc(input.feishuDoc);
     const content = input.content === undefined ? null : typeof input.content === 'string' ? input.content : (() => { throw new RequirementsDocError('BAD_REQUEST', 400, 'content must be a string'); })();
     if (content !== null && Buffer.byteLength(content, 'utf8') > REQUIREMENTS_LIMITS.maxBytes) throw new RequirementsDocError('REQ_DOC_TOO_LARGE', 413, 'the requirements document is too large');
     const view = await teamView(ctx);
@@ -917,13 +1001,35 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
       const metas = await Promise.all([...taken].filter(isValidRequirementId).map((id) => readMeta(ctx, id, view)));
       nextOrder = Math.max(0, ...metas.map((m) => m?.order ?? 0)) + 1;
     }
-    const meta: RequirementMeta = { schema: 1, id: reqId, title, ...(group ? { group } : {}), order: nextOrder, createdAt: now() };
+    const effectiveGroup = group ?? (typeof groupId === 'string' ? groupId : undefined);
+    const meta: RequirementMeta = {
+      schema: 1,
+      id: reqId,
+      title,
+      ...(effectiveGroup ? { group: effectiveGroup } : {}),
+      order: nextOrder,
+      createdAt: now(),
+      ...(titleI18n ? { titleI18n } : {}),
+      ...(typeof groupId === 'string' ? { groupId } : {}),
+      ...(sections !== undefined ? { sections } : {}),
+      ...(draftPrototypeData !== undefined ? { draftPrototypeData } : {}),
+      ...(feishuDoc ? { feishuDoc } : {}),
+    };
     const metaPath = requirementsMetaPath(reqId);
     await deps.writeProjectFile(projectsRoot, ctx.projectId, metaPath, encodeRequirementMeta(meta), { actor: ctx.actor }, ctx.metadata);
     const paths = [metaPath];
-    if (content !== null && normalizeRequirementsText(content).length > 0) {
+    const initialDraft = content !== null
+      ? content
+      : sections && sections.length > 0
+        ? renderWorkbenchSectionsToMarkdown(title, sections)
+        : null;
+    if (initialDraft !== null && normalizeRequirementsText(initialDraft).length > 0) {
+      const normalized = normalizeRequirementsText(initialDraft);
+      if (Buffer.byteLength(normalized, 'utf8') > REQUIREMENTS_LIMITS.maxBytes) {
+        throw new RequirementsDocError('REQ_DOC_TOO_LARGE', 413, 'the requirements document is too large');
+      }
       const draftPath = requirementsDraftPath(reqId);
-      await deps.writeProjectFile(projectsRoot, ctx.projectId, draftPath, normalizeRequirementsText(content), { actor: ctx.actor }, ctx.metadata);
+      await deps.writeProjectFile(projectsRoot, ctx.projectId, draftPath, normalized, { actor: ctx.actor }, ctx.metadata);
       paths.push(draftPath);
     }
     await deps.recordHistory(ctx, paths, `Create requirement ${title}`);
@@ -931,7 +1037,7 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     return summary(ctx, reqId);
   }
 
-  /** Rename, regroup, reorder, archive / unarchive. The id never changes; nothing is deleted. */
+  /** Rename, regroup, reorder, archive / unarchive, or update rich metadata/draft. The id never changes; nothing is deleted. */
   async function update(ctx: RequirementsDocContext, input: RequirementsUpdateRequest): Promise<RequirementSummary> {
     await ctx.assertAuthorized?.();
     const reqId = reqOf(ctx);
@@ -940,8 +1046,26 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     const title = input.title === undefined ? undefined : cleanTitle(input.title);
     const order = cleanOrder(input.order);
     if (input.archived !== undefined && typeof input.archived !== 'boolean') throw new RequirementsDocError('BAD_REQUEST', 400, 'archived must be a boolean');
+    const titleI18n = cleanTitleI18n(input.titleI18n);
+    const groupId = cleanGroupId(input.groupId);
+    const sections = cleanSections(input.sections);
+    const draftPrototypeData = cleanDraftPrototypeData(input.draftPrototypeData);
+    const feishuDoc = cleanFeishuDoc(input.feishuDoc);
+    const expectedSha = cleanExpectedSha(input.expectedContentSha256);
+    const content = input.content === undefined
+      ? undefined
+      : typeof input.content === 'string'
+        ? input.content
+        : (() => { throw new RequirementsDocError('BAD_REQUEST', 400, 'content must be a string'); })();
+    const working = await readWorking(ctx, reqId);
+    if (expectedSha !== undefined) {
+      const currentSha = draftShaOf(working);
+      if (expectedSha !== currentSha) {
+        throw new RequirementsDocError('REQ_DOC_CHANGED', 409, 'the document changed since you opened it; check it again', { contentSha256: currentSha });
+      }
+    }
     const existing = await readMeta(ctx, reqId, view);
-    const base: RequirementMeta = existing ?? { schema: 1, id: reqId, title: requirementTitleFromDraft(reqId, await readWorking(ctx, reqId)), order: 0, createdAt: now() };
+    const base: RequirementMeta = existing ?? { schema: 1, id: reqId, title: requirementTitleFromDraft(reqId, working), order: 0, createdAt: now() };
     const next: RequirementMeta = { ...base, ...(title !== undefined ? { title } : {}), ...(order !== undefined ? { order } : {}) };
     if (input.group !== undefined) {
       const group = cleanGroup(input.group);
@@ -949,13 +1073,111 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     }
     if (input.archived === true) next.archived = true;
     if (input.archived === false) delete next.archived;
+    if (titleI18n !== undefined) next.titleI18n = titleI18n;
+    if (groupId !== undefined) {
+      if (groupId) next.groupId = groupId; else delete next.groupId;
+    }
+    if (sections !== undefined) next.sections = sections;
+    if (draftPrototypeData !== undefined) next.draftPrototypeData = draftPrototypeData;
+    if (feishuDoc !== undefined) {
+      if (feishuDoc) next.feishuDoc = feishuDoc; else delete next.feishuDoc;
+    }
     next.updatedAt = now();
     const metaPath = requirementsMetaPath(reqId);
     await deps.writeProjectFile(projectsRoot, ctx.projectId, metaPath, encodeRequirementMeta(next), { actor: ctx.actor }, ctx.metadata);
+    const paths = [metaPath];
+    const nextDraft = content !== undefined
+      ? content
+      : sections !== undefined && sections.length > 0
+        ? renderWorkbenchSectionsToMarkdown(next.title, sections)
+        : undefined;
+    if (nextDraft !== undefined) {
+      const normalized = normalizeRequirementsText(nextDraft);
+      if (Buffer.byteLength(normalized, 'utf8') > REQUIREMENTS_LIMITS.maxBytes) {
+        throw new RequirementsDocError('REQ_DOC_TOO_LARGE', 413, 'the requirements document is too large');
+      }
+      const draftPath = requirementsDraftPath(reqId);
+      await deps.writeProjectFile(projectsRoot, ctx.projectId, draftPath, normalized, { actor: ctx.actor }, ctx.metadata);
+      paths.push(draftPath);
+    }
     const what = input.archived === true ? 'Archive' : input.archived === false ? 'Restore' : 'Update';
-    await deps.recordHistory(ctx, [metaPath], `${what} requirement ${next.title}`);
+    await deps.recordHistory(ctx, paths, `${what} requirement ${next.title}`);
     emitChange(ctx.projectId, { type: 'requirements-changed', projectId: ctx.projectId, reqId, outcome: 'updated', at: Date.now() });
     return summary(ctx, reqId);
+  }
+
+  /** Saves rich draft markdown and/or structured metadata (`PUT /api/projects/:id/requirements/:reqId/draft`), enforcing optimistic SHA-256 concurrency when requested. */
+  async function saveDraft(ctx: RequirementsDocContext, input: RequirementsDraftSaveRequest, access?: RequirementsAccess): Promise<RequirementsStatusResponse> {
+    await ctx.assertAuthorized?.();
+    const reqId = reqOf(ctx);
+    const view = await teamView(ctx);
+    await assertExists(ctx, reqId, view);
+    const titleI18n = cleanTitleI18n(input.titleI18n);
+    const groupId = cleanGroupId(input.groupId);
+    const sections = cleanSections(input.sections);
+    const draftPrototypeData = cleanDraftPrototypeData(input.draftPrototypeData);
+    const feishuDoc = cleanFeishuDoc(input.feishuDoc);
+    const expectedSha = cleanExpectedSha(input.expectedContentSha256);
+    const content = input.content === undefined
+      ? undefined
+      : typeof input.content === 'string'
+        ? input.content
+        : (() => { throw new RequirementsDocError('BAD_REQUEST', 400, 'content must be a string'); })();
+    const working = await readWorking(ctx, reqId);
+    const currentSha = draftShaOf(working);
+    if (expectedSha !== undefined && expectedSha !== currentSha) {
+      throw new RequirementsDocError('REQ_DOC_CHANGED', 409, 'the document changed since you opened it; check it again', { contentSha256: currentSha });
+    }
+    const existing = await readMeta(ctx, reqId, view);
+    const effectiveTitle = titleI18n?.zh || titleI18n?.en || existing?.title || requirementTitleFromDraft(reqId, working);
+    const hasMetaUpdates =
+      titleI18n !== undefined
+      || groupId !== undefined
+      || sections !== undefined
+      || draftPrototypeData !== undefined
+      || feishuDoc !== undefined;
+    const paths: string[] = [];
+    if (hasMetaUpdates) {
+      const base: RequirementMeta = existing ?? { schema: 1, id: reqId, title: effectiveTitle, order: 0, createdAt: now() };
+      const next: RequirementMeta = { ...base };
+      if (titleI18n !== undefined) {
+        next.titleI18n = titleI18n;
+        if (!existing?.title && (titleI18n.zh || titleI18n.en)) {
+          next.title = (titleI18n.zh || titleI18n.en).slice(0, REQUIREMENTS_LIMITS.maxTitleChars);
+        }
+      }
+      if (groupId !== undefined) {
+        if (groupId) next.groupId = groupId; else delete next.groupId;
+      }
+      if (sections !== undefined) next.sections = sections;
+      if (draftPrototypeData !== undefined) next.draftPrototypeData = draftPrototypeData;
+      if (feishuDoc !== undefined) {
+        if (feishuDoc) next.feishuDoc = feishuDoc; else delete next.feishuDoc;
+      }
+      next.updatedAt = now();
+      const metaPath = requirementsMetaPath(reqId);
+      await deps.writeProjectFile(projectsRoot, ctx.projectId, metaPath, encodeRequirementMeta(next), { actor: ctx.actor }, ctx.metadata);
+      paths.push(metaPath);
+    }
+    const nextDraft = content !== undefined
+      ? content
+      : sections !== undefined
+        ? renderWorkbenchSectionsToMarkdown(effectiveTitle, sections)
+        : undefined;
+    if (nextDraft !== undefined) {
+      const normalized = normalizeRequirementsText(nextDraft);
+      if (Buffer.byteLength(normalized, 'utf8') > REQUIREMENTS_LIMITS.maxBytes) {
+        throw new RequirementsDocError('REQ_DOC_TOO_LARGE', 413, 'the requirements document is too large');
+      }
+      const draftPath = requirementsDraftPath(reqId);
+      await deps.writeProjectFile(projectsRoot, ctx.projectId, draftPath, normalized, { actor: ctx.actor }, ctx.metadata);
+      paths.push(draftPath);
+    }
+    if (paths.length > 0) {
+      await deps.recordHistory(ctx, paths, `Update ${label(reqId)} draft`);
+    }
+    emitChange(ctx.projectId, { type: 'requirements-changed', projectId: ctx.projectId, reqId, outcome: 'updated', at: Date.now() });
+    return status(ctx, access);
   }
 
   // ---------------------------------------------------------- re-id ----
@@ -1448,7 +1670,7 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
       working,
       title,
       loaded,
-      status: meta?.feishu ? { ...st, feishu: meta.feishu } : st,
+      status: withMetaStatus(st, meta),
     };
   }
 
@@ -1477,7 +1699,7 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     return clean;
   }
 
-  return { list, create, update, status, version, preview, confirm, withdraw, restoreDraft, pages, projectPages, outlineFacts, digest, align, promptContext, designedFromSnapshot, loadVersions, reid, resolveRequirementId, relocations, retiredIds, feishuContext, saveFeishuBinding, isRenumbering: (ctx: RequirementsDocContext) => renumbering.has(renumberLockKey(ctx)), exists: (ctx: RequirementsDocContext, reqId: string) => (isValidRequirementId(reqId) ? exists(ctx, reqId) : Promise.resolve(false)) };
+  return { list, create, update, saveDraft, status, version, preview, confirm, withdraw, restoreDraft, pages, projectPages, outlineFacts, digest, align, promptContext, designedFromSnapshot, loadVersions, reid, resolveRequirementId, relocations, retiredIds, feishuContext, saveFeishuBinding, isRenumbering: (ctx: RequirementsDocContext) => renumbering.has(renumberLockKey(ctx)), exists: (ctx: RequirementsDocContext, reqId: string) => (isValidRequirementId(reqId) ? exists(ctx, reqId) : Promise.resolve(false)), summary };
 }
 
 export type RequirementsDocService = ReturnType<typeof createRequirementsDocService>;

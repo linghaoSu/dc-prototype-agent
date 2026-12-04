@@ -30,7 +30,7 @@
 // `get_requirements` / `list_requirements`.
 
 import type { Express, Request, Response } from 'express';
-import { isValidRequirementId, type ApiErrorCode, type JsonValue, type RequirementsAlignRequest, type RequirementsConfirmRequest, type RequirementsCreateRequest, type RequirementsDraftRequest, type RequirementsReidRequest, type RequirementsUpdateRequest, type RequirementsWithdrawRequest } from '@open-design/contracts';
+import { isValidRequirementId, type ApiErrorCode, type JsonValue, type RequirementsAlignRequest, type RequirementsConfirmRequest, type RequirementsCreateRequest, type RequirementsDraftRequest, type RequirementsDraftSaveRequest, type RequirementsReidRequest, type RequirementsUpdateRequest, type RequirementsWithdrawRequest } from '@open-design/contracts';
 
 import { projectCaptureRouteContext, type ProjectCaptureRouteAuthorityDeps } from '../spec-snapshots.js';
 import { NativeWorkspaceAuthorityError } from '../../services/native-workspace-authority.js';
@@ -119,6 +119,11 @@ export function registerRequirementsDocRoutes(app: Express, ctx: RegisterRequire
       ...(body.group !== undefined ? { group: body.group } : {}),
       ...(body.order !== undefined ? { order: body.order } : {}),
       ...(body.content !== undefined ? { content: body.content } : {}),
+      ...(body.titleI18n !== undefined ? { titleI18n: body.titleI18n } : {}),
+      ...(body.groupId !== undefined ? { groupId: body.groupId } : {}),
+      ...(body.sections !== undefined ? { sections: body.sections } : {}),
+      ...(body.draftPrototypeData !== undefined ? { draftPrototypeData: body.draftPrototypeData } : {}),
+      ...(body.feishuDoc !== undefined ? { feishuDoc: body.feishuDoc } : {}),
     }));
   }, false));
 
@@ -139,12 +144,33 @@ export function registerRequirementsDocRoutes(app: Express, ctx: RegisterRequire
     if (body.title !== undefined && typeof body.title !== 'string') return sendApiError(res, 400, 'BAD_REQUEST', 'title must be a string');
     if (body.group !== undefined && body.group !== null && typeof body.group !== 'string') return sendApiError(res, 400, 'BAD_REQUEST', 'group must be a string or null');
     if (body.archived !== undefined && typeof body.archived !== 'boolean') return sendApiError(res, 400, 'BAD_REQUEST', 'archived must be a boolean');
-    if (body.title === undefined && body.group === undefined && body.order === undefined && body.archived === undefined) return sendApiError(res, 400, 'BAD_REQUEST', 'nothing to change');
+    if (body.content !== undefined && typeof body.content !== 'string') return sendApiError(res, 400, 'BAD_REQUEST', 'content must be a string');
+    if (
+      body.title === undefined
+      && body.group === undefined
+      && body.order === undefined
+      && body.archived === undefined
+      && body.titleI18n === undefined
+      && body.groupId === undefined
+      && body.sections === undefined
+      && body.draftPrototypeData === undefined
+      && body.feishuDoc === undefined
+      && body.content === undefined
+    ) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'nothing to change');
+    }
     return res.json(await ctx.requirementsDoc.update(context, {
       ...(body.title !== undefined ? { title: body.title } : {}),
       ...(body.group !== undefined ? { group: body.group } : {}),
       ...(body.order !== undefined ? { order: body.order } : {}),
       ...(body.archived !== undefined ? { archived: body.archived } : {}),
+      ...(body.titleI18n !== undefined ? { titleI18n: body.titleI18n } : {}),
+      ...(body.groupId !== undefined ? { groupId: body.groupId } : {}),
+      ...(body.sections !== undefined ? { sections: body.sections } : {}),
+      ...(body.draftPrototypeData !== undefined ? { draftPrototypeData: body.draftPrototypeData } : {}),
+      ...(body.feishuDoc !== undefined ? { feishuDoc: body.feishuDoc } : {}),
+      ...(body.content !== undefined ? { content: body.content } : {}),
+      ...(body.expectedContentSha256 !== undefined ? { expectedContentSha256: body.expectedContentSha256 } : {}),
     }));
   }));
 
@@ -199,8 +225,38 @@ export function registerRequirementsDocRoutes(app: Express, ctx: RegisterRequire
     return res.json(await ctx.requirementsDoc.reid(context, body.newId !== undefined ? { newId: body.newId } : {}));
   }));
 
+  const handleSaveDraft = async (req: Request, res: Response, context: RequirementsDocContext, project: Project) => {
+    const body = (req.body ?? {}) as Partial<RequirementsDraftSaveRequest>;
+    if (body.content !== undefined && typeof body.content !== 'string') return sendApiError(res, 400, 'BAD_REQUEST', 'content must be a string');
+    if (body.expectedContentSha256 !== undefined && body.expectedContentSha256 !== null && (typeof body.expectedContentSha256 !== 'string' || !SHA_RE.test(body.expectedContentSha256))) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'invalid expectedContentSha256');
+    }
+    const level = ctx.memberLevelForRequest ? await ctx.memberLevelForRequest(req, project) : undefined;
+    return res.json(await ctx.requirementsDoc.saveDraft(context, {
+      ...(body.content !== undefined ? { content: body.content } : {}),
+      ...(body.expectedContentSha256 !== undefined ? { expectedContentSha256: body.expectedContentSha256 } : {}),
+      ...(body.titleI18n !== undefined ? { titleI18n: body.titleI18n } : {}),
+      ...(body.groupId !== undefined ? { groupId: body.groupId } : {}),
+      ...(body.sections !== undefined ? { sections: body.sections } : {}),
+      ...(body.draftPrototypeData !== undefined ? { draftPrototypeData: body.draftPrototypeData } : {}),
+      ...(body.feishuDoc !== undefined ? { feishuDoc: body.feishuDoc } : {}),
+    }, accessOf(level)));
+  };
+
+  app.put('/api/projects/:id/requirements/:reqId/draft', handle(true, handleSaveDraft));
+
   app.post('/api/projects/:id/requirements/:reqId/draft', handle(true, async (req, res, context, project) => {
-    const body = (req.body ?? {}) as Partial<RequirementsDraftRequest>;
+    const body = (req.body ?? {}) as Partial<RequirementsDraftRequest> & Partial<RequirementsDraftSaveRequest>;
+    if (body.fromVersion === undefined) {
+      const hasRichSave =
+        body.content !== undefined
+        || body.sections !== undefined
+        || body.draftPrototypeData !== undefined
+        || body.titleI18n !== undefined
+        || body.groupId !== undefined
+        || body.feishuDoc !== undefined;
+      if (hasRichSave) return handleSaveDraft(req, res, context, project);
+    }
     if (!Number.isInteger(body.fromVersion) || (body.fromVersion as number) < 1 || (body.fromVersion as number) > 999_999) return sendApiError(res, 400, 'BAD_REQUEST', 'fromVersion must be a version number');
     if (body.expectedContentSha256 !== undefined && body.expectedContentSha256 !== null && (typeof body.expectedContentSha256 !== 'string' || !SHA_RE.test(body.expectedContentSha256))) return sendApiError(res, 400, 'BAD_REQUEST', 'invalid expectedContentSha256');
     const gitlab = ctx.gitlabForRequest ? await ctx.gitlabForRequest(req, res, project) : null;

@@ -1190,6 +1190,7 @@ export const zhCN: Dict = {
   "signOut.confirmMessage": "确定要退出登录吗？",
   "signOut.confirmAction": "退出登录",
   "entry.navRecents": "首页",
+  "entry.navRequirementsWorkbench": "需求工作台",
   "entry.navDashboard": "数据大盘",
   "entry.blankDraftsTitle": "开始一个私人草稿",
   "entry.blankDraftsDescription": "先在这里创建项目。移入团队空间之前，只有你自己可见。",

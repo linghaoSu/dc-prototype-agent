@@ -1,3 +1,4 @@
+import type { Routine } from '@open-design/contracts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FeishuLinkStatus } from '@open-design/contracts';
 import './workbench.css';
@@ -92,6 +93,13 @@ import {
   confirmRequirements,
 } from '../providers/requirements-doc';
 import { fetchAuthMe } from '../providers/daemon';
+import {
+  createWorkbenchRoutine,
+  deleteWorkbenchRoutine,
+  loadWorkbenchRoutines,
+  runWorkbenchRoutine,
+  updateWorkbenchRoutine,
+} from '../providers/workbench-routines';
 import { fetchAgents } from '../providers/registry';
 import {
   createConversation,
@@ -326,6 +334,9 @@ export function WorkbenchApp({
   const [rules, setRules] = useState<AutomationRule[]>(
     () => persisted?.rules ?? INITIAL_RULES,
   );
+  const [liveRoutines, setLiveRoutines] = useState<Routine[]>([]);
+  const [routinePending, setRoutinePending] = useState(false);
+  const routineRequest = useRef(false);
   const [pendingJobs] = useState<PendingJobItem[]>(INITIAL_JOBS);
 
   const [agents, setAgents] = useState<WorkbenchAgentConfig[]>(
@@ -628,6 +639,67 @@ export function WorkbenchApp({
     () => projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? INITIAL_PROJECTS[0]!,
     [projects, activeProjectId],
   );
+
+  const liveAutomationProjects = useMemo(
+    () => projects.filter((project) => daemonProjectIds.includes(project.id)),
+    [daemonProjectIds, projects],
+  );
+  const automationProject = route.page === 'automation'
+    ? liveAutomationProjects.find((project) => project.id === route.projectId
+      || project.name.zh === route.projectId || project.name.en === route.projectId)
+    : undefined;
+  const visibleLiveRules: AutomationRule[] = liveRoutines.flatMap((routine) => {
+    const { target, schedule } = routine;
+    if (target.mode !== 'reuse'
+      || !liveAutomationProjects.some((project) => project.id === target.projectId)) return [];
+    const triggerLabel = schedule.kind === 'hourly'
+      ? { zh: '每小时', en: 'Hourly' }
+      : { zh: '定时 ' + schedule.time, en: 'Scheduled ' + schedule.time };
+    return [{
+      id: routine.id,
+      projectId: target.projectId,
+      name: { zh: routine.name, en: routine.name },
+      description: { zh: routine.prompt, en: routine.prompt },
+      triggerLabel,
+      active: routine.enabled,
+      lastRunAt: routine.lastRun ? new Date(routine.lastRun.startedAt).toLocaleString() : null,
+    }];
+  });
+
+  useEffect(() => {
+    if (skipRemoteHydration || route.page !== 'automation') return;
+    const controller = new AbortController();
+    void loadWorkbenchRoutines(controller.signal).then(
+      ({ routines }) => { if (!controller.signal.aborted) setLiveRoutines(routines); },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        const message = error instanceof Error ? error.message : String(error);
+        pushNotice('warning', isZh ? '加载自动化失败：' + message : 'Could not load automations: ' + message);
+      },
+    );
+    return () => controller.abort();
+  }, [isZh, pushNotice, route.page, skipRemoteHydration]);
+
+  async function mutateRoutine(action: () => Promise<void>): Promise<boolean> {
+    if (routineRequest.current) return false;
+    routineRequest.current = true;
+    setRoutinePending(true);
+    try {
+      await action();
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '自动化操作失败：' + message : 'Automation action failed: ' + message);
+      return false;
+    } finally {
+      routineRequest.current = false;
+      setRoutinePending(false);
+    }
+  }
+
+  function replaceLiveRoutine(routine: Routine) {
+    setLiveRoutines((previous) => [routine, ...previous.filter((row) => row.id !== routine.id)]);
+  }
 
   const projectGroups = useMemo(
     () => featureGroups.filter((g) => g.projectId === activeProject.id),
@@ -1816,10 +1888,26 @@ export function WorkbenchApp({
       {route.page === 'automation' ? (
         <AutomationView
           locale={locale}
-          projects={projects}
-          selectedProjectId={activeProject.id}
-          rules={rules}
-          onCreateRuleFromPrompt={(projectId, prompt) => {
+          projects={skipRemoteHydration ? projects : liveAutomationProjects}
+          selectedProjectId={skipRemoteHydration ? activeProject.id : automationProject?.id}
+          rules={skipRemoteHydration ? rules : visibleLiveRules}
+          scheduled={!skipRemoteHydration}
+          busy={routinePending}
+          onCreateRuleFromPrompt={(projectId, prompt, time) => {
+            if (!skipRemoteHydration) {
+              if (!time || !daemonProjectIds.includes(projectId)) return;
+              return mutateRoutine(async () => {
+                const { routine } = await createWorkbenchRoutine({
+                  name: prompt.slice(0, 60),
+                  prompt,
+                  schedule: { kind: 'daily', time, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+                  target: { mode: 'reuse', projectId },
+                  agentId: activeAgent,
+                  enabled: false,
+                });
+                replaceLiveRoutine(routine);
+              });
+            }
             setRules((prev) => [
               {
                 id: `rule-${Date.now().toString(36)}`,
@@ -1834,15 +1922,40 @@ export function WorkbenchApp({
               ...prev,
             ]);
           }}
-          onToggleRule={(id) =>
-            setRules((prev) => prev.map((r) => (r.id === id ? { ...r, active: !r.active } : r)))
-          }
-          onRunRule={(id) =>
+          onToggleRule={(id) => {
+            if (!skipRemoteHydration) {
+              const row = liveRoutines.find((routine) => routine.id === id);
+              if (row) void mutateRoutine(async () => {
+                const { routine } = await updateWorkbenchRoutine(id, { enabled: !row.enabled });
+                replaceLiveRoutine(routine);
+              });
+              return;
+            }
+            setRules((prev) => prev.map((r) => (r.id === id ? { ...r, active: !r.active } : r)));
+          }}
+          onRunRule={(id) => {
+            if (!skipRemoteHydration) {
+              void mutateRoutine(async () => {
+                const { routine } = await runWorkbenchRoutine(id);
+                replaceLiveRoutine(routine);
+                pushNotice('success', isZh ? '自动化任务已启动' : 'Automation run started');
+              });
+              return;
+            }
             setRules((prev) =>
               prev.map((r) => (r.id === id ? { ...r, lastRunAt: '2026-12-02' } : r)),
-            )
-          }
-          onDeleteRule={(id) => setRules((prev) => prev.filter((r) => r.id !== id))}
+            );
+          }}
+          onDeleteRule={(id) => {
+            if (!skipRemoteHydration) {
+              void mutateRoutine(async () => {
+                await deleteWorkbenchRoutine(id);
+                setLiveRoutines((previous) => previous.filter((row) => row.id !== id));
+              });
+              return;
+            }
+            setRules((prev) => prev.filter((r) => r.id !== id));
+          }}
         />
       ) : null}
 

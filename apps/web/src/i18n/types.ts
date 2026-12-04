@@ -1075,6 +1075,7 @@ export interface Dict {
   'signOut.confirmMessage': string;
   'signOut.confirmAction': string;
   'entry.navRecents': string;
+  'entry.navRequirementsWorkbench': string;
   'entry.navDashboard': string;
   'entry.blankDraftsTitle': string;
   'entry.blankDraftsDescription': string;

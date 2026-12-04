@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      workbench_e2e:
+        description: Run the complete Workbench integration suites
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -47,3 +52,28 @@ jobs:
         env:
           VALIDATION_LANE: ${{ matrix.lane }}
         run: bash .github/scripts/validate.sh "$VALIDATION_LANE"
+
+
+  workbench-e2e:
+    if: inputs.workbench_e2e == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Install workspace
+        run: |
+          export npm_config_nodedir="$(node deploy/ci/validate-node-headers.ts)"
+          pnpm install --frozen-lockfile
+      - name: Build the Native Hub for isolated integration tests
+        run: pnpm --filter @open-design/tools-od-hub build
+      - name: Run Workbench integration suites
+        run: pnpm --filter @open-design/e2e exec vitest run -c vitest.config.ts tests/workbench

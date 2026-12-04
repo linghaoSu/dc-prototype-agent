@@ -31,6 +31,7 @@ import { registerProjectFlowRoutes } from '../routes/project-flow.js';
 import { registerDevHandoffRoutes } from '../routes/project/dev-handoff.js';
 import { registerProjectSpecRoutes } from '../routes/project/spec.js';
 import { registerRequirementsDocRoutes } from '../routes/project/requirements.js';
+import { registerProjectWorkbenchRoutes } from '../routes/project/workbench.js';
 import { createRequirementsFeishuDeps, type FeishuTargetAuthDeps } from '../routes/project/feishu-requirements.js';
 import { registerProjectOutlineRoutes } from '../routes/project/outline.js';
 import { registerSpecSnapshotRoutes } from '../routes/spec-snapshots.js';
@@ -313,6 +314,17 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
     ...(host.requirementsFeishu
       ? { feishuForRequest: (req, res) => createRequirementsFeishuDeps(req, res, host.requirementsFeishu!) }
       : {}),
+  });
+  registerProjectWorkbenchRoutes(host.app, {
+    ...projectCaptureRouteDeps,
+    requirementsDoc: requirementsDocService,
+    emitProjectEvent: (projectId, payload) => { host.emitProjectEvent(projectId, payload); },
+    callerDisplayName: (req) => {
+      const actor = host.projectActorForRequest(req);
+      return actor ? actor.displayName || actor.username || null : null;
+    },
+    callerUserId: (req) => host.projectActorForRequest(req)?.hubUserId ?? null,
+    awaitGitLabCloneReady: (req, project) => host.gitlabWarm.ready(req, project),
   });
   // Project outline: files grouped by purpose; curation is the append-only log
   // `.od-outline/log/` (versioned with the project, written only here, one

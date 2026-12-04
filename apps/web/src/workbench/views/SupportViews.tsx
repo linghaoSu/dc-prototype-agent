@@ -235,7 +235,9 @@ export interface AutomationViewProps {
   projects: ProjectSummary[];
   selectedProjectId?: string;
   rules: AutomationRule[];
-  onCreateRuleFromPrompt: (projectId: string, prompt: string) => void;
+  scheduled?: boolean;
+  busy?: boolean;
+  onCreateRuleFromPrompt: (projectId: string, prompt: string, time?: string) => void | Promise<boolean>;
   onToggleRule: (id: string) => void;
   onRunRule?: (id: string) => void;
   onDeleteRule?: (id: string) => void;
@@ -246,6 +248,8 @@ export function AutomationView({
   projects,
   selectedProjectId,
   rules,
+  scheduled = false,
+  busy = false,
   onCreateRuleFromPrompt,
   onToggleRule,
   onRunRule,
@@ -253,6 +257,7 @@ export function AutomationView({
 }: AutomationViewProps) {
   const isZh = locale === 'zh';
   const [promptInput, setPromptInput] = useState('');
+  const [scheduleTime, setScheduleTime] = useState('');
   const [targetProjectId, setTargetProjectId] = useState<string>(
     selectedProjectId ?? projects[0]?.id ?? '',
   );
@@ -265,12 +270,22 @@ export function AutomationView({
     return map;
   }, [projects]);
 
-  const handleCreate = () => {
+  useEffect(() => {
+    if (selectedProjectId && projectById.has(selectedProjectId)) {
+      setTargetProjectId(selectedProjectId);
+      return;
+    }
+    setTargetProjectId((previous) => projectById.has(previous) ? previous : projects[0]?.id ?? '');
+  }, [projectById, projects, selectedProjectId]);
+
+  const handleCreate = async () => {
     const trimmed = promptInput.trim();
     const pid = targetProjectId || projects[0]?.id || '';
-    if (!trimmed || !pid) return;
-    onCreateRuleFromPrompt(pid, trimmed);
-    setPromptInput('');
+    if (!trimmed || !pid || busy || (scheduled && !scheduleTime)) return;
+    const created = await (scheduled
+      ? onCreateRuleFromPrompt(pid, trimmed, scheduleTime)
+      : onCreateRuleFromPrompt(pid, trimmed));
+    if (created !== false) setPromptInput('');
   };
 
   return (
@@ -281,9 +296,10 @@ export function AutomationView({
             {isZh ? '需求与原型自动化' : 'Workflow Automation'}
           </h1>
           <p className="wb-home-subtitle" style={{ marginTop: 4 }}>
-            {isZh
-              ? '用自然语言配置飞书文档同步、原型漂移检测与版本确认后的自动通知规则。'
-              : 'Describe triggers in natural language to automate Feishu sync, prototype checks, and alerts.'}
+            {scheduled
+              ? isZh ? '为项目设定每天执行的自动化任务。' : 'Schedule daily automation for a project.'
+              : isZh ? '用自然语言配置飞书文档同步、原型漂移检测与版本确认后的自动通知规则。'
+                : 'Describe triggers in natural language to automate Feishu sync, prototype checks, and alerts.'}
           </p>
         </div>
       </header>
@@ -309,22 +325,30 @@ export function AutomationView({
           value={promptInput}
           onChange={(event) => setPromptInput(event.target.value)}
           placeholder={
-            isZh
-              ? '例如：当需求确认锁定新版本时，自动检测关联原型是否漂移并向飞书群发送摘要…'
-              : 'e.g., When a requirement version is confirmed, check linked prototypes for drift and notify Feishu…'
+            scheduled
+              ? isZh ? '例如：检查本项目的需求和原型是否一致，并列出差异。'
+                : 'For example, check this project’s requirements and prototypes and list any differences.'
+              : isZh ? '例如：当需求确认锁定新版本时，自动检测关联原型是否漂移并向飞书群发送摘要…'
+                : 'e.g., When a requirement version is confirmed, check linked prototypes for drift and notify Feishu…'
           }
         />
 
         <div className="wb-composer-actions">
-          <span className="wb-soft" style={{ fontSize: 12 }}>
-            {isZh
-              ? '支持触发器：版本确认 / 飞书评论 / 原型漂移 / 定时巡检'
-              : 'Triggers: Version Confirm / Feishu Comment / Drift / Schedule'}
-          </span>
+          {scheduled ? (
+            <label className="wb-soft">
+              {isZh ? '每日执行时间' : 'Daily run time'}{' '}
+              <input type="time" value={scheduleTime} onChange={(event) => setScheduleTime(event.target.value)} />
+            </label>
+          ) : (
+            <span className="wb-soft" style={{ fontSize: 12 }}>
+              {isZh ? '支持触发器：版本确认 / 飞书评论 / 原型漂移 / 定时巡检'
+                : 'Triggers: Version Confirm / Feishu Comment / Drift / Schedule'}
+            </span>
+          )}
           <button
             type="button"
             className="wb-btn-primary wb-btn-sm"
-            disabled={!promptInput.trim() || !targetProjectId}
+            disabled={busy || !promptInput.trim() || !targetProjectId || (scheduled && !scheduleTime)}
             onClick={handleCreate}
           >
             {isZh ? '创建规则' : 'Create Rule'}
@@ -370,7 +394,8 @@ export function AutomationView({
                     <button
                       type="button"
                       className="wb-btn wb-btn-sm"
-                      onClick={() => onRunRule(rule.id)}
+                      disabled={busy}
+                    onClick={() => onRunRule(rule.id)}
                     >
                       {isZh ? '立即运行' : 'Run Now'}
                     </button>
@@ -382,6 +407,7 @@ export function AutomationView({
                     aria-checked={rule.active}
                     aria-label={rule.name[locale]}
                     className={`wb-switch ${rule.active ? 'is-on' : ''}`}
+                    disabled={busy}
                     onClick={() => onToggleRule(rule.id)}
                   >
                     <span className="wb-switch-thumb" />
@@ -391,7 +417,8 @@ export function AutomationView({
                     <button
                       type="button"
                       className="wb-btn-ghost wb-btn-sm"
-                      onClick={() => onDeleteRule(rule.id)}
+                      disabled={busy}
+                    onClick={() => onDeleteRule(rule.id)}
                     >
                       {isZh ? '删除' : 'Delete'}
                     </button>

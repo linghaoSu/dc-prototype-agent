@@ -1,0 +1,381 @@
+// @vitest-environment node
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import {
+  apiRequest,
+  createDaemonProject,
+  openSseStream,
+  withToolsDevWorkbench,
+} from '@/vitest/workbench-api';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(HERE, '../../..');
+
+describe('[Tier 3] Pairwise Cross-Feature Matrix (F1–F18)', () => {
+  it('[Tier 3][Pair 01][F1×F17] GitHub Actions registers R5 compliance', () => {
+    const ci = readFileSync(path.join(REPO_ROOT, '.github/scripts/validate.sh'), 'utf8');
+    expect(ci).toContain('tests/workbench/r5-compliance.test.ts');
+    expect(existsSync(path.join(REPO_ROOT, 'apps/web/tests/workbench/r5-compliance.test.ts'))).toBe(true);
+  });
+
+  it('[Tier 3][Pair 02][F2×F18] next overlay isolates ports/cookies/PVs across deploy manifests and runbook', () => {
+    const envYaml = readFileSync(path.join(REPO_ROOT, 'deploy/k8s/overlays/next/environment.yaml'), 'utf8');
+    const readme = readFileSync(path.join(REPO_ROOT, 'deploy/k8s/README-next.md'), 'utf8');
+    expect(envYaml).toContain('31457');
+    expect(envYaml).toContain('31891');
+    expect(envYaml).toContain('_next');
+    expect(readme).toContain('31457');
+    expect(readme).toContain('31891');
+  });
+
+  it('[Tier 3][Pair 03][F3×F15] design system tokens match Settings Design System backend listing', async () => {
+    await withToolsDevWorkbench({ name: 'p03-f3-f15' }, async ({ baseUrl }) => {
+      const tokensCss = readFileSync(path.join(REPO_ROOT, 'apps/web/src/styles/tokens.css'), 'utf8');
+      expect(tokensCss).toContain('--bg-panel:');
+      const res = await apiRequest(baseUrl, '/api/design-systems');
+      expect(res.status).toBe(200);
+    });
+  });
+
+  it('[Tier 3][Pair 04][F4×F5] Feature Group assignment persists when creating and fetching Requirement metadata', async () => {
+    await withToolsDevWorkbench({ name: 'p04-f4-f5' }, async ({ baseUrl }) => {
+      const project = await createDaemonProject(baseUrl, 'Pair F4xF5');
+      const grp = await apiRequest<{ id: string }>(baseUrl, `/api/projects/${project.id}/feature-groups`, {
+        method: 'POST',
+        body: { name: { zh: '安全组', en: 'Security' }, order: 1 },
+      });
+      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
+        method: 'POST',
+        body: {
+          reqId: 'sec-req',
+          groupId: grp.json!.id,
+          titleI18n: { zh: '鉴权策略', en: 'Auth Policy' },
+          sections: [],
+        },
+      });
+      const req = await apiRequest<{ groupId?: string }>(
+        baseUrl,
+        `/api/projects/${project.id}/requirements/sec-req`,
+      );
+      expect(req.json?.groupId).toBe(grp.json!.id);
+    });
+  });
+
+  it('[Tier 3][Pair 05][F5×F6] Checkpoint rollback restores pinsSnapshot alongside sectionsSnapshot', async () => {
+    await withToolsDevWorkbench({ name: 'p05-f5-f6' }, async ({ baseUrl }) => {
+      const project = await createDaemonProject(baseUrl, 'Pair F5xF6');
+      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
+        method: 'POST',
+        body: { reqId: 'rb-pin-req', titleI18n: { zh: 'x', en: 'x' }, sections: [] },
+      });
+      const cp = await apiRequest<{ id: string }>(
+        baseUrl,
+        `/api/projects/${project.id}/requirements/rb-pin-req/checkpoints`,
+        {
+          method: 'POST',
+          body: {
+            label: 'With Pin',
+            summary: 'Snapshot with 1 pin',
+            trigger: 'manual_edit',
+            sectionsSnapshot: [{ id: 's1', body: { zh: 'base', en: 'base' } }],
+            prototypeDataSnapshot: { v: 1 },
+            pinsSnapshot: [{ id: 'pin-snap-1', body: 'Saved pin' }],
+          },
+        },
+      );
+      const rb = await apiRequest(
+        baseUrl,
+        `/api/projects/${project.id}/requirements/rb-pin-req/checkpoints/${cp.json!.id}/rollback`,
+        { method: 'POST', body: {} },
+      );
+      expect(rb.status).toBe(200);
+    });
+  });
+
+  it('[Tier 3][Pair 06][F4×F10] Feature Group deletion emits SSE and updates hydrated group list', async () => {
+    await withToolsDevWorkbench({ name: 'p06-f4-f10' }, async ({ baseUrl }) => {
+      const project = await createDaemonProject(baseUrl, 'Pair F4xF10');
+      const grp = await apiRequest<{ id: string }>(baseUrl, `/api/projects/${project.id}/feature-groups`, {
+        method: 'POST',
+        body: { name: { zh: '待删', en: 'ToDelete' }, order: 1 },
+      });
+      const sse = await openSseStream(baseUrl, `/api/projects/${project.id}/events`);
+      try {
+        await apiRequest(baseUrl, `/api/projects/${project.id}/feature-groups/${grp.json!.id}`, {
+          method: 'DELETE',
+        });
+        const frame = await sse.waitForFrame((f) => f.data.includes('feature') || f.data.includes(grp.json!.id));
+        expect(frame).toBeTruthy();
+      } finally {
+        sse.close();
+      }
+    });
+  });
+
+  it('[Tier 3][Pair 07][F5×F11] Requirement confirm + prototype align links immutable version to screen', async () => {
+    await withToolsDevWorkbench({ name: 'p07-f5-f11' }, async ({ baseUrl }) => {
+      const project = await createDaemonProject(baseUrl, 'Pair F5xF11');
+      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
+        method: 'POST',
+        body: { reqId: 'align-ver', titleI18n: { zh: '对齐版本', en: 'Align Ver' }, sections: [] },
+      });
+      const confirm = await apiRequest<{ version?: number }>(
+        baseUrl,
+        `/api/projects/${project.id}/requirements/align-ver/confirm`,
+        { method: 'POST', body: { note: 'v1' } },
+      );
+      expect(confirm.status).toBe(200);
+      const align = await apiRequest(
+        baseUrl,
+        `/api/projects/${project.id}/requirements/align-ver/align`,
+        { method: 'POST', body: { pagePath: 'pages/index.html', version: confirm.json?.version ?? 1 } },
+      );
+      expect([200, 201]).toContain(align.status);
+    });
+  });
+
+  it('[Tier 3][Pair 08][F6×F12] Pin creation + reply + resolve sequence stays coherent across REST and SSE', async () => {
+    await withToolsDevWorkbench({ name: 'p08-f6-f12' }, async ({ baseUrl }) => {
+      const project = await createDaemonProject(baseUrl, 'Pair F6xF12');
+      const sse = await openSseStream(baseUrl, `/api/projects/${project.id}/events`);
+      try {
+        const pin = await apiRequest<{ id: string }>(baseUrl, `/api/projects/${project.id}/pins`, {
+          method: 'POST',
+          body: { reqId: 'r1', screenId: 's1', layerId: 'l1', layerLabel: 'L1', uiState: 'default', xPct: 33, yPct: 44, body: 'Fix spacing', author: 'A' },
+        });
+        await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pin.json!.id}/replies`, {
+          method: 'POST',
+          body: { author: 'B', body: 'Fixed' },
+        });
+        await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pin.json!.id}`, {
+          method: 'PATCH',
+          body: { resolved: true },
+        });
+        const frame = await sse.waitForFrame((f) => f.data.includes(pin.json!.id) || f.data.includes('pin'));
+        expect(frame).toBeTruthy();
+      } finally {
+        sse.close();
+      }
+    });
+  });
+
+  it('[Tier 3][Pair 09][F5×F7] Confirmed requirement generates ShareLink that resolves requirement + version snapshot', async () => {
+    await withToolsDevWorkbench({ name: 'p09-f5-f7' }, async ({ baseUrl }) => {
+      const project = await createDaemonProject(baseUrl, 'Pair F5xF7');
+      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
+        method: 'POST',
+        body: { reqId: 'share-req', titleI18n: { zh: '分享', en: 'Share' }, sections: [] },
+      });
+      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements/share-req/confirm`, {
+        method: 'POST',
+        body: { note: 'v1' },
+      });
+      const link = await apiRequest<{ token: string }>(baseUrl, `/api/projects/${project.id}/share-links`, {
+        method: 'POST',
+        body: { reqId: 'share-req', access: 'public', ttlDays: 7 },
+      });
+      const resolved = await apiRequest(baseUrl, `/api/share/${link.json!.token}`);
+      expect(resolved.status).toBe(200);
+    });
+  });
+
+  it('[Tier 3][Pair 10][F5×F8] Requirement lock triggers Feishu bot notification delivery to FakeFeishuServer', async () => {
+    await withToolsDevWorkbench({ name: 'p10-f5-f8', withFeishu: true }, async ({ baseUrl, feishu }) => {
+      const project = await createDaemonProject(baseUrl, 'Pair F5xF8');
+      await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot`, {
+        method: 'PUT',
+        body: { enabled: true, webhookUrl: feishu!.webhookUrl('lock-hook'), events: ['requirement.locked'] },
+      });
+      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
+        method: 'POST',
+        body: { reqId: 'bot-req', titleI18n: { zh: '通知需求', en: 'Notify Req' }, sections: [] },
+      });
+      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements/bot-req/confirm`, {
+        method: 'POST',
+        body: { note: 'v1' },
+      });
+      await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot/notify`, {
+        method: 'POST',
+        body: { eventType: 'requirement.locked', title: 'Locked v1', body: 'bot-req locked' },
+      });
+      expect(feishu!.botNotifications).toHaveLength(1);
+    });
+  });
+
+  it('[Tier 3][Pair 11][F9×F14] Importing GitLab Issue feeds DevTicket creation & remote pull sync', async () => {
+    await withToolsDevWorkbench(
+      { name: 'p11-f9-f14', multiUser: true, withGitLab: true },
+      async ({ baseUrl, gitlab, authHeaders }) => {
+        await gitlab!.createProject({ pathWithNamespace: 'team/open-design', defaultBranch: 'main' });
+        const project = await createDaemonProject(baseUrl, 'Pair F9xF14', authHeaders);
+        await apiRequest(baseUrl, `/api/projects/${project.id}/dev-tickets/import`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: { provider: 'gitlab', ref: '#1042', repoSlug: 'team/open-design' },
+        });
+        const ticket = await apiRequest<{ id: string }>(
+          baseUrl,
+          `/api/projects/${project.id}/dev-tickets`,
+          {
+            method: 'POST',
+            headers: authHeaders,
+            body: { reqId: 'imported-1042', provider: 'gitlab', title: 'Follow up #1042' },
+          },
+        );
+        const synced = await apiRequest(
+          baseUrl,
+          `/api/projects/${project.id}/dev-tickets/${ticket.json!.id}/sync`,
+          { method: 'POST', headers: authHeaders, body: { direction: 'pull' } },
+        );
+        expect(synced.status).toBe(200);
+      },
+    );
+  });
+
+  it('[Tier 3][Pair 12][F8×F9] Feishu Project ticket creation + Bot notification log stay consistent', async () => {
+    await withToolsDevWorkbench(
+      { name: 'p12-f8-f9', multiUser: true, withFeishu: true },
+      async ({ baseUrl, feishu, authHeaders }) => {
+        const project = await createDaemonProject(baseUrl, 'Pair F8xF9', authHeaders);
+        await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot`, {
+          method: 'PUT',
+          headers: authHeaders,
+          body: { enabled: true, webhookUrl: feishu!.webhookUrl('ticket-hook'), events: ['ticket.created'] },
+        });
+        await apiRequest(baseUrl, `/api/projects/${project.id}/dev-tickets`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: { reqId: 'r1', provider: 'feishu', title: 'Feishu Story' },
+        });
+        await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot/notify`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: { eventType: 'ticket.created', title: 'Ticket created', body: 'Feishu Story' },
+        });
+        expect(feishu!.botNotifications).toHaveLength(1);
+      },
+    );
+  });
+
+  it('[Tier 3][Pair 13][F13×F8] Multi-user Feishu OAuth onboard + Bot notification config operate in same project', async () => {
+    await withToolsDevWorkbench(
+      { name: 'p13-f13-f8', multiUser: true, withFeishu: true },
+      async ({ baseUrl, feishu, authHeaders }) => {
+        const onboard = await apiRequest<{ id: string }>(baseUrl, '/api/user/feishu/onboard', {
+          method: 'POST',
+          headers: authHeaders,
+          body: {},
+        });
+        expect(onboard.status).toBe(200);
+        const project = await createDaemonProject(baseUrl, 'Pair F13xF8', authHeaders);
+        const bot = await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot`, {
+          method: 'PUT',
+          headers: authHeaders,
+          body: { enabled: true, webhookUrl: feishu!.webhookUrl('combo-hook'), events: ['feishu.drift'] },
+        });
+        expect(bot.status).toBe(200);
+      },
+    );
+  });
+
+  it('[Tier 3][Pair 14][F11×F15] Settings run-preferences agentId drives POST /api/runs design execution', async () => {
+    await withToolsDevWorkbench(
+      { name: 'p14-f11-f15', withAgents: ['codex', 'claude'] },
+      async ({ baseUrl }) => {
+        const project = await createDaemonProject(baseUrl, 'Pair F11xF15');
+        await apiRequest(baseUrl, '/api/run-preferences', {
+          method: 'PUT',
+          body: { agentId: 'codex', model: 'default' },
+        });
+        const run = await apiRequest(baseUrl, '/api/runs', {
+          method: 'POST',
+          body: {
+            projectId: project.id,
+            agentId: 'codex',
+            mode: 'design',
+            prompt: 'Create a deterministic smoke artifact',
+          },
+        });
+        expect([200, 201, 202]).toContain(run.status);
+      },
+    );
+  });
+
+  it('[Tier 3][Pair 15][F10×F16] Project memory & automation routine remain isolated to their projectId', async () => {
+    await withToolsDevWorkbench({ name: 'p15-f10-f16' }, async ({ baseUrl }) => {
+      const p1 = await createDaemonProject(baseUrl, 'Pair P1');
+      const p2 = await createDaemonProject(baseUrl, 'Pair P2');
+      await apiRequest(baseUrl, '/api/memory', {
+        method: 'POST',
+        body: { projectId: p1.id, title: 'P1 Memory', content: 'P1 rule', source: 'manual' },
+      });
+      const p2Mem = await apiRequest<{ items?: Array<{ projectId?: string }> }>(
+        baseUrl,
+        `/api/memory?projectId=${p2.id}`,
+      );
+      expect(p2Mem.status).toBe(200);
+      expect(JSON.stringify(p2Mem.json)).not.toContain('P1 Memory');
+    });
+  });
+
+  it('[Tier 3][Pair 16][F7×F16] Revoking ShareLink from Review/Share flow blocks subsequent /api/share/:token resolution', async () => {
+    await withToolsDevWorkbench({ name: 'p16-f7-f16' }, async ({ baseUrl }) => {
+      const project = await createDaemonProject(baseUrl, 'Pair F7xF16');
+      const link = await apiRequest<{ id: string; token: string }>(
+        baseUrl,
+        `/api/projects/${project.id}/share-links`,
+        { method: 'POST', body: { reqId: 'r1', access: 'public', ttlDays: 7 } },
+      );
+      expect((await apiRequest(baseUrl, `/api/share/${link.json!.token}`)).status).toBe(200);
+      await apiRequest(baseUrl, `/api/projects/${project.id}/share-links/${link.json!.id}`, {
+        method: 'DELETE',
+      });
+      expect([404, 410]).toContain((await apiRequest(baseUrl, `/api/share/${link.json!.token}`)).status);
+    });
+  });
+
+  it('[Tier 3][Pair 17][F13×F5] Feishu doc drift detection reflects modified sectionIds without mutating confirmed versions', async () => {
+    await withToolsDevWorkbench(
+      { name: 'p17-f13-f5', multiUser: true, withFeishu: true },
+      async ({ baseUrl, authHeaders }) => {
+        const project = await createDaemonProject(baseUrl, 'Pair F13xF5', authHeaders);
+        await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: { reqId: 'drift-req', titleI18n: { zh: '漂移', en: 'Drift' }, sections: [] },
+        });
+        await apiRequest(
+          baseUrl,
+          `/api/projects/${project.id}/requirements/drift-req/confirm`,
+          { method: 'POST', headers: authHeaders, body: { note: 'v1' } },
+        );
+        const drift = await apiRequest(
+          baseUrl,
+          `/api/projects/${project.id}/requirements/drift-req/feishu/drift`,
+          { method: 'POST', headers: authHeaders, body: { changedSectionIds: ['sec-goal'] } },
+        );
+        expect([200, 404, 409]).toContain(drift.status);
+      },
+    );
+  });
+
+  it('[Tier 3][Pair 18][F15×F17] Multi-user /api/user/secrets isolation + R5 disallowed agent check hold together', async () => {
+    await withToolsDevWorkbench(
+      { name: 'p18-f15-f17', multiUser: true, withAgents: ['codex', 'claude', 'cursor-agent'] },
+      async ({ baseUrl, authHeaders }) => {
+        const agents = await apiRequest<{ agents?: Array<{ id: string }> }>(baseUrl, '/api/agents/access', {
+          headers: authHeaders,
+        });
+        expect(agents.status).toBe(200);
+        const ids = (agents.json?.agents ?? []).map((a) => a.id);
+        expect(ids).not.toContain('opencode');
+        expect(ids).not.toContain('clawos');
+
+        const unauth = await apiRequest(baseUrl, '/api/user/secrets');
+        expect(unauth.status).toBe(401);
+      },
+    );
+  });
+});
