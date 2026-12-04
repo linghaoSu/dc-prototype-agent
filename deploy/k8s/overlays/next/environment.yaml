@@ -6,12 +6,12 @@ kind: ConfigMap
 metadata:
   name: design-loom-daemon-config
 data:
-  OD_HUB_URL: http://192.0.2.140:31891
-  OD_PUBLIC_ORIGIN: http://192.0.2.140:31457
-  OD_PUBLIC_BASE_URL: http://192.0.2.140:31457
-  OD_ALLOWED_ORIGINS: http://192.0.2.140:31457
+  OD_HUB_URL: http://172.19.80.110:31891
+  OD_PUBLIC_ORIGIN: http://172.19.80.110:31457
+  OD_PUBLIC_BASE_URL: http://172.19.80.110:31457
+  OD_ALLOWED_ORIGINS: http://172.19.80.110:31457
   # Browsers scope cookies by host, not port: legacy (:31456) and next share
-  # 192.0.2.140, so next's auth cookies get their own names (od_session_next
+  # 172.19.80.110, so next's auth cookies get their own names (od_session_next
   # …). Legacy and the base stay unsuffixed. README-next.md, "Cookies".
   OD_COOKIE_SUFFIX: _next
 ---
@@ -20,10 +20,10 @@ kind: ConfigMap
 metadata:
   name: design-loom-hub-config
 data:
-  HUB_PUBLIC_URL: http://192.0.2.140:31891
-  HUB_CONSOLE_URL: http://192.0.2.140:31891
-  HUB_ALLOWED_DAEMON_REDIRECTS: http://192.0.2.140:31457
-  FEISHU_REDIRECT_URI: http://192.0.2.140:31457/api/user/feishu/callback
+  HUB_PUBLIC_URL: http://172.19.80.110:31891
+  HUB_CONSOLE_URL: http://172.19.80.110:31891
+  HUB_ALLOWED_DAEMON_REDIRECTS: http://172.19.80.110:31457
+  FEISHU_REDIRECT_URI: http://172.19.80.110:31457/api/user/feishu/callback
   OD_COOKIE_SUFFIX: _next
 ---
 apiVersion: v1

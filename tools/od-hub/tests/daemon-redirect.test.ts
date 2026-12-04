@@ -26,7 +26,7 @@ describe('parseAllowedDaemonRedirects', () => {
 
   it('HUB_ALLOW_INSECURE_DAEMON_REDIRECTS widens http to private IPv4 literals only', () => {
     const opts = { allowInsecurePrivate: true };
-    expect(parseAllowedDaemonRedirects('http://192.0.2.120:7456', opts)).toEqual(['http://192.0.2.120:7456']);
+    expect(parseAllowedDaemonRedirects('http://172.19.80.100:7456', opts)).toEqual(['http://172.19.80.100:7456']);
     expect(parseAllowedDaemonRedirects('http://10.0.0.5:17456', opts)).toEqual(['http://10.0.0.5:17456']);
     expect(parseAllowedDaemonRedirects('http://192.168.1.2', opts)).toEqual(['http://192.168.1.2']);
     // Public literals, DNS names and 172.32.x stay refused even with the flag.
@@ -34,7 +34,7 @@ describe('parseAllowedDaemonRedirects', () => {
       expect(() => parseAllowedDaemonRedirects(entry, opts), entry).toThrow(/invalid entry/);
     }
     // Without the flag the private literal is still refused (existing behaviour).
-    expect(() => parseAllowedDaemonRedirects('http://192.0.2.120:7456')).toThrow(/invalid entry/);
+    expect(() => parseAllowedDaemonRedirects('http://172.19.80.100:7456')).toThrow(/invalid entry/);
   });
 
   it('rejects anything that is not a bare origin', () => {

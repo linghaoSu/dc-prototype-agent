@@ -195,7 +195,7 @@ test('NodePort origins, OAuth return and all three image replacements stay coher
   assert.equal(hub.HUB_ALLOWED_DAEMON_REDIRECTS, daemon.OD_PUBLIC_ORIGIN);
   assert.equal(hub.HUB_PUBLIC_URL, hub.HUB_CONSOLE_URL);
   assert.equal(hub.GITLAB_WORKSPACE_GROUP_MODE, 'include-subgroups', 'visible nested GitLab groups must appear as Workspaces');
-  assert.equal(daemon.OD_HUB_URL, 'http://192.0.2.140:31891');
+  assert.equal(daemon.OD_HUB_URL, 'http://172.19.80.110:31891');
   assert.equal(daemon.OD_HUB_URL, hub.HUB_PUBLIC_URL, 'the browser login redirect must use a reachable Hub origin');
   const kustomization = nextOverlay.kustomization;
   assert.equal(kustomization.namespace, 'design-loom-next');
@@ -288,8 +288,8 @@ test('next environment: own namespace, origins, ports, volumes and image reposit
 
   const daemon = get('ConfigMap', 'design-loom-daemon-config').data;
   const hub = get('ConfigMap', 'design-loom-hub-config').data;
-  const origin = `http://192.0.2.140:${env.daemonPort}`;
-  const hubOrigin = `http://192.0.2.140:${env.hubPort}`;
+  const origin = `http://172.19.80.110:${env.daemonPort}`;
+  const hubOrigin = `http://172.19.80.110:${env.hubPort}`;
   // Every value that embeds a public origin.
   assert.deepEqual([daemon.OD_PUBLIC_ORIGIN, daemon.OD_PUBLIC_BASE_URL, daemon.OD_ALLOWED_ORIGINS, hub.HUB_ALLOWED_DAEMON_REDIRECTS], [origin, origin, origin, origin]);
   assert.deepEqual([daemon.OD_HUB_URL, hub.HUB_PUBLIC_URL, hub.HUB_CONSOLE_URL], [hubOrigin, hubOrigin, hubOrigin]);
