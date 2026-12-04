@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { useMemo, useState } from 'react';
 import { WorkbenchDropdown } from './WorkbenchDropdown';
 import type {
@@ -57,6 +57,7 @@ export interface ReviewStageProps {
   comments: readonly FeishuCommentItem[];
   feishuGate?: FeishuGateSummary | null;
   feishuWarning?: FeishuWarningInfo | string | null;
+  feishuDrift?: ReactNode;
   sectionChanges?: readonly ReviewSectionChange[];
   note?: string;
   onNoteChange?: (note: string) => void;
@@ -252,6 +253,7 @@ export function ReviewStage({
   comments,
   feishuGate = null,
   feishuWarning = null,
+  feishuDrift,
   sectionChanges,
   note,
   onNoteChange,
@@ -364,6 +366,7 @@ export function ReviewStage({
           retrying={isRetryingFeishu}
         />
       )}
+      {feishuDrift}
 
       <div className="wb-review-layout">
         <section

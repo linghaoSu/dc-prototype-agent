@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import type { AutomationEvolutionProposalResponse, ShareLinkResponse } from '@open-design/contracts';
+import type {
+  AutomationEvolutionProposalResponse,
+  FeishuRequirementDocResponse,
+  FeishuRequirementDriftResponse,
+  RequirementsStatusResponse,
+  ShareLinkResponse,
+} from '@open-design/contracts';
 import { expect, test } from '@/playwright/suite';
 import { T } from '@/timeouts';
 
@@ -158,4 +164,110 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await page.goto('/settings?section=design-system');
   await expect(page.getByRole('link', { name: /管理与导入|Manage and import/ }))
     .toHaveAttribute('href', '/design-systems?legacy=1', { timeout: T.long });
+});
+
+test('shows current Feishu changes and only the affected prototype from the daemon', async ({ page }, testInfo) => {
+  test.setTimeout(T.xlong);
+  const projectId = randomUUID();
+  const projectPath = `/api/projects/${projectId}`;
+  const requirementPath = `${projectPath}/requirements/orders`;
+  const docPath = `${requirementPath}/feishu/doc`;
+  const impactPath = `${requirementPath}/feishu/refs/drift`;
+  const project = await page.request.post('/api/projects', {
+    data: { id: projectId, name: '订单评审项目', skillId: null, designSystemId: null },
+  });
+  expect(project.ok(), await project.text()).toBeTruthy();
+  const draft = await page.request.post(`${projectPath}/requirements`, {
+    data: { id: 'orders', title: '订单查询', content: '# 订单查询\n\n## 验收标准\n支持订单编号。\n' },
+  });
+  expect(draft.status(), await draft.text()).toBe(201);
+  const status = await page.request.get(requirementPath);
+  expect(status.ok(), await status.text()).toBeTruthy();
+  const { contentSha256 } = await status.json() as RequirementsStatusResponse;
+  const confirmed = await page.request.post(`${requirementPath}/confirm`, {
+    data: { mode: 'direct', expectedContentSha256: contentSha256 },
+  });
+  expect(confirmed.ok(), await confirmed.text()).toBeTruthy();
+
+  const binding = {
+    spaceId: 'fixture-space', nodeToken: 'wiki-orders', docToken: 'doc-orders',
+    title: '订单查询', url: 'https://example.com/wiki/orders', versions: [],
+  };
+  for (const [name, blockId] of [['order-search.html', 'block-search'], ['order-summary.html', 'block-summary']] as const) {
+    const file = await page.request.post(`${projectPath}/files`, {
+      data: {
+        name,
+        content: '<!doctype html><html lang="zh-CN"><title>订单原型</title><p>订单原型</p></html>',
+        artifactManifest: {
+          kind: 'html',
+          renderer: 'html',
+          exports: ['html'],
+          metadata: { feishuRefs: { orders: { docToken: binding.docToken, blockIds: [blockId] } } },
+        },
+      },
+    });
+    expect(file.ok(), await file.text()).toBeTruthy();
+  }
+
+  // The local browser runner has no Feishu credentials. Keep the prototype impact request on the daemon.
+  await page.route(`**${requirementPath}`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), feishu: binding } });
+  });
+  let documentState: 'baseline-missing' | 'changed' | 'unavailable' = 'baseline-missing';
+  await page.route(`**${docPath}`, async (route) => {
+    if (documentState === 'unavailable') {
+      await route.fulfill({ status: 503, json: { error: { code: 'FEISHU_UNAVAILABLE' } } });
+      return;
+    }
+    const changed = documentState === 'changed';
+    const response: FeishuRequirementDocResponse = {
+      feishu: binding,
+      doc: { ...binding, hasChild: true, revision: 8 },
+      revision: 8,
+      markdown: '## 查询规则\n支持批量订单查询。',
+      contentSha256: 'fixture',
+      sections: [],
+      statusBlockId: null,
+      blockCount: 2,
+      drift: {
+        checked: changed,
+        drifted: changed,
+        confirmedVersion: 1,
+        changedSections: changed ? [{ key: 'block-search', heading: '查询规则', change: 'changed' }] : [],
+      },
+      snapshotDrift: changed ? { version: 1, checked: true, missing: true, drifted: true, changedSections: [] } : null,
+    };
+    await route.fulfill({ json: response });
+  });
+
+  await page.goto(`/projects/${projectId}/req/orders?mode=review`);
+  const panel = page.getByRole('region', { name: '飞书文档变更' });
+  await expect(panel.getByText('当前确认版本没有可比对的飞书基线。')).toBeVisible({ timeout: T.long });
+  const refresh = panel.getByRole('button', { name: '重新核验飞书' });
+  documentState = 'changed';
+  const [impact] = await Promise.all([
+    page.waitForResponse((response) => new URL(response.url()).pathname === impactPath && response.request().method() === 'POST'),
+    refresh.click(),
+  ]);
+  expect(impact.ok(), await impact.text()).toBeTruthy();
+  expect(impact.request().postDataJSON()).toEqual({ changedSectionIds: ['block-search'] });
+  expect(await impact.json() as FeishuRequirementDriftResponse).toMatchObject({
+    affectedPages: ['order-search.html'],
+    unaffectedPages: ['order-summary.html'],
+  });
+  await expect(panel.getByText('查询规则', { exact: true })).toBeVisible();
+  await expect(panel.getByText('order-search.html', { exact: true })).toBeVisible();
+  await expect(panel.getByText('order-summary.html', { exact: true })).toHaveCount(0);
+  await expect(panel.getByText('v1 的飞书锁定副本已丢失。')).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath('workbench-feishu-review-1440x900.png'),
+    animations: 'disabled',
+    style: 'nextjs-portal { visibility: hidden; }',
+  });
+
+  documentState = 'unavailable';
+  await refresh.click();
+  await expect(panel.getByText('暂时无法读取飞书文档。')).toBeVisible();
+  await expect(panel.getByText('order-search.html', { exact: true })).toHaveCount(0);
 });

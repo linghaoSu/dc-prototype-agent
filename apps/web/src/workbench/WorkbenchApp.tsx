@@ -61,6 +61,7 @@ import { WorkbenchShell, type WorkbenchBreadcrumb } from './components/Workbench
 import { ProductFeatureTree, type FeatureTreeFilter } from './components/ProductFeatureTree';
 import { DocumentStage, type PrdCheckKey } from './components/DocumentStage';
 import { CompareStage } from './components/CompareStage';
+import { LiveRequirementFeishuDrift } from './components/LiveRequirementFeishuDrift';
 import {
   ReviewStage,
   type ConfirmLockPayload,
@@ -2988,6 +2989,14 @@ export function WorkbenchApp({
                   comments={activeComments}
                   feishuGate={skipRemoteHydration || currentDetail?.status.feishu ? feishuGate : null}
                   feishuWarning={feishuWarning?.projectId === activeReq.projectId && feishuWarning.reqId === activeReq.id ? feishuWarning : null}
+                  feishuDrift={liveProjectId && liveReqId && currentDetail?.status.feishu ? (
+                    <LiveRequirementFeishuDrift
+                      key={JSON.stringify([liveProjectId, liveReqId, currentDetail.status.feishu.docToken, currentDetail.status.current])}
+                      projectId={liveProjectId}
+                      reqId={liveReqId}
+                      locale={locale}
+                    />
+                  ) : null}
                   note={reviewNote}
                   live={!skipRemoteHydration}
                   isLocking={isConfirming}
