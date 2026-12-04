@@ -145,6 +145,20 @@ clusterTest('persists Workbench settings and previews an imported project throug
       await clusterTest.step('create, rename, and refresh a persisted feature group', () => {
         return verifyProjectFeatureGroups(page, projectPage, workspaceHeaders, testInfo);
       });
+      await clusterTest.step('read real prototype links in the project flow', async () => {
+        const canvas = page.getByTestId('wb-userflow-canvas');
+        await expect(canvas.getByText('2 页面 · 0 流转', { exact: true })).toBeVisible({ timeout: T.long });
+        const updatedFile = await page.request.post(`/api${projectPage}/files`, {
+          headers: workspaceHeaders,
+          data: {
+            name: 'index.html',
+            content: '<!doctype html><meta charset="utf-8"><h1>模型服务</h1><a href="details.html">查看服务详情</a>',
+          },
+        });
+        expect(updatedFile.ok(), await updatedFile.text()).toBeTruthy();
+        await expect(canvas.getByText('2 页面 · 1 流转', { exact: true })).toBeVisible({ timeout: T.long });
+        await expect(canvas.getByText('index.html → details.html（查看服务详情）', { exact: true })).toBeVisible();
+      });
       expect(browserErrors).toEqual([]);
     } finally {
       await runtime.close();
@@ -260,7 +274,11 @@ async function verifyProjectFeatureGroups(page: Page, projectPage: string, heade
   const otherClient = await page.request.patch(groupPath, { headers, data: { name: changed } });
   expect(otherClient.ok(), await otherClient.text()).toBeTruthy();
   await expect(page.getByRole('heading', { name: changed.zh })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath('workbench-feature-groups-1440x900.png'), animations: 'disabled' });
+  await page.screenshot({
+    path: testInfo.outputPath('workbench-feature-groups-1440x900.png'),
+    animations: 'disabled',
+    style: 'nextjs-portal { visibility: hidden; }',
+  });
 }
 
 test('reads a saved PRD and prototype, saves workbench changes, and manages a share link', async ({ page }, testInfo) => {

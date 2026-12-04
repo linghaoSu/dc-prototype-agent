@@ -1,3 +1,4 @@
+import type { ProjectFlowResponse } from '@open-design/contracts';
 import type {
   FeatureGroup,
   FeishuCommentItem,
@@ -22,13 +23,14 @@ export const DEFAULT_SKETCH_OVERRIDE: SketchStyleOverride = {
 };
 
 /**
- * Builds a cross-screen User Flow graph for a project using parent hierarchy,
- * shared requirement dependencies, and primary navigation order.
+ * Project overview shows page-to-page relations. The demo data supplies its
+ * own sample flow when a Daemon graph is unavailable in fixture mode.
  */
 export function buildProjectUserFlowGraph(
   groups: readonly FeatureGroup[],
   requirements: readonly RequirementItem[],
   screens: readonly PrototypeScreen[],
+  flow?: ProjectFlowResponse,
 ): UserFlowGraph {
   const groupById = new Map(groups.map((g) => [g.id, g]));
   const reqById = new Map(requirements.map((r) => [r.id, r]));
@@ -48,6 +50,19 @@ export function buildProjectUserFlowGraph(
   });
 
   const screenIds = new Set(screens.map((s) => s.id));
+  if (flow) {
+    const fileByNodeId = new Map(flow.nodes.filter((node) => !node.retired).map((node) => [node.id, node.file]));
+    const edges = flow.edges.flatMap((edge): UserFlowEdge[] => {
+      if (!edge.to || edge.hidden || edge.mergedInto) return [];
+      const fromScreenId = fileByNodeId.get(edge.from);
+      const toScreenId = fileByNodeId.get(edge.to);
+      if (!fromScreenId || !toScreenId || fromScreenId === toScreenId
+        || !screenIds.has(fromScreenId) || !screenIds.has(toScreenId)) return [];
+      return [{ id: edge.id, fromScreenId, toScreenId, label: { zh: edge.label, en: edge.label } }];
+    });
+    return { nodes, edges };
+  }
+
   const edges: UserFlowEdge[] = [];
   const edgeKeys = new Set<string>();
 

@@ -5,6 +5,7 @@ import {
   type DraftCheckpointDto,
   type FeishuBotConfigDto,
   type FeishuNotificationDto,
+  type ProjectFlowResponse,
   type UpdateFeishuBotConfigRequest,
   type RequirementSummary,
   type RequirementsStatusResponse,
@@ -107,6 +108,7 @@ import {
 } from '../providers/feishu-workbench';
 import { fetchFeishuLinkStatus } from '../providers/feishu';
 import { useProjectFileEvents } from '../providers/project-events';
+import { fetchProjectFlow } from '../providers/project-flow';
 import {
   alignPageWithRequirements,
   confirmRequirements,
@@ -463,6 +465,7 @@ function WorkbenchSurface({
   const [feishuDraftWriting, setFeishuDraftWriting] = useState(false);
   const [prototypeRefresh, setPrototypeRefresh] = useState(0);
   const [prototypeListResult, setPrototypeListResult] = useState<{ projectId: string; status: 'ready' | 'error' } | null>(null);
+  const [projectFlowResult, setProjectFlowResult] = useState<{ projectId: string; flow: ProjectFlowResponse | null } | null>(null);
   const [projectPlanRefresh, setProjectPlanRefresh] = useState(0);
   const [checkpointRefresh, setCheckpointRefresh] = useState(0);
   const [pinRefresh, setPinRefresh] = useState(0);
@@ -1022,6 +1025,7 @@ function WorkbenchSurface({
   );
 
   const prototypeProjectId = route.page === 'intake' ? null : liveWorkbenchProjectId;
+  const overviewProjectId = route.page === 'project' && route.view !== 'prototype' ? liveWorkbenchProjectId : null;
   const showProjectPins = route.page === 'requirement';
 
   useEffect(() => {
@@ -1042,6 +1046,21 @@ function WorkbenchSurface({
     );
     return () => controller.abort();
   }, [isZh, prototypeProjectId, prototypeRefresh, pushNotice]);
+
+  useEffect(() => {
+    if (!overviewProjectId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void fetchProjectFlow(overviewProjectId, { signal, workspaceContext }).then(
+      (flow) => {
+        if (!signal.aborted) setProjectFlowResult({ projectId: overviewProjectId, flow });
+      },
+      () => {
+        if (!signal.aborted) setProjectFlowResult({ projectId: overviewProjectId, flow: null });
+      },
+    );
+    return () => controller.abort();
+  }, [overviewProjectId, prototypeRefresh, workspaceContext]);
 
   useEffect(() => {
     if (!prototypeProjectId || !showProjectPins) return;
@@ -1394,10 +1413,12 @@ function WorkbenchSurface({
     return matched.map((item) => ({ ...item, selected: chosenSet.has(item.id) }));
   }, [activeReq, locale, projectScreens, activeProject.id, projects, departments, screens, promotedComponents, selectedRefIdsByReq]);
 
-  const projectUserFlow = useMemo(
-    () => buildProjectUserFlowGraph(projectGroups, projectRequirements, projectScreens),
-    [projectGroups, projectRequirements, projectScreens],
-  );
+  const overviewFlow = projectFlowResult?.projectId === overviewProjectId ? projectFlowResult : null;
+  const projectUserFlow = useMemo(() => {
+    if (overviewFlow?.flow) return buildProjectUserFlowGraph(projectGroups, projectRequirements, projectScreens, overviewFlow.flow);
+    return skipRemoteHydration ? buildProjectUserFlowGraph(projectGroups, projectRequirements, projectScreens) : undefined;
+  }, [overviewFlow, projectGroups, projectRequirements, projectScreens, skipRemoteHydration]);
+  const userFlowStatus = overviewProjectId && !projectUserFlow ? (overviewFlow ? 'error' : 'loading') : undefined;
 
   const activeVerificationReport = useMemo(
     () =>
@@ -2620,6 +2641,7 @@ function WorkbenchSurface({
           requirements={projectRequirements}
           screens={projectScreens}
           userFlow={projectUserFlow}
+          {...(userFlowStatus ? { userFlowStatus } : {})}
           feishuGate={feishuGate}
           onNewRequirement={() => navigate({ page: 'intake', projectId: activeProject.id })}
           {...(liveWorkbenchProjectId ? {

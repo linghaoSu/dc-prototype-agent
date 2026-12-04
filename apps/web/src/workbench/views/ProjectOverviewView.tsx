@@ -20,6 +20,7 @@ export interface ProjectOverviewViewProps {
   requirements: RequirementItem[];
   screens: PrototypeScreen[];
   userFlow?: UserFlowGraph;
+  userFlowStatus?: 'loading' | 'error';
   feishuGate?: FeishuGateSummary;
   onNewRequirement: () => void;
   onSaveFeatureGroup?: (name: LocalizedText, groupId?: string) => Promise<void>;
@@ -128,6 +129,7 @@ export function ProjectOverviewView({
   requirements,
   screens,
   userFlow,
+  userFlowStatus,
   feishuGate,
   onNewRequirement,
   onSaveFeatureGroup,
@@ -364,6 +366,12 @@ export function ProjectOverviewView({
         </div>
       ))}
 
+      {screens.length > 0 && userFlowStatus ? (
+        <p className="wb-muted" role="status">{userFlowStatus === 'loading'
+          ? (isZh ? '正在读取原型流程…' : 'Loading prototype flow…')
+          : (isZh ? '暂时无法读取原型流程。' : 'The prototype flow is currently unavailable.')}</p>
+      ) : null}
+
       {userFlow && userFlow.nodes.length > 0 ? (
         <section className="wb-group-block" data-testid="wb-userflow-canvas">
           <div className="wb-section-head">
@@ -402,7 +410,8 @@ export function ProjectOverviewView({
                   const toNode = userFlow.nodes.find((n) => n.screenId === edge.toScreenId);
                   return (
                     <span key={edge.id} className="wb-badge">
-                      {fromNode?.title[locale] ?? edge.fromScreenId} → {toNode?.title[locale] ?? edge.toScreenId}（{edge.label[locale]}）
+                      {fromNode?.title[locale] ?? edge.fromScreenId} → {toNode?.title[locale] ?? edge.toScreenId}
+                      {edge.label[locale] ? `（${edge.label[locale]}）` : ''}
                     </span>
                   );
                 })}
