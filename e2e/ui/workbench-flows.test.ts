@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { projectRequirementFeishuCommentsPath } from '@open-design/contracts';
 import type {
   AutomationEvolutionProposalResponse,
   FeishuRequirementDocResponse,
@@ -227,7 +228,8 @@ test('shows current Feishu changes and only the affected prototype from the daem
     await route.fulfill({ response, json: { ...await response.json(), feishu: binding } });
   });
   let commentsAvailable = false;
-  await page.route(`**${requirementPath}/feishu/comments?*`, async (route) => {
+  const commentsPath = projectRequirementFeishuCommentsPath(projectId, 'orders');
+  await page.route((url) => url.pathname === commentsPath, async (route) => {
     if (!commentsAvailable) {
       await route.fulfill({ status: 503, json: { error: { code: 'FEISHU_UNAVAILABLE' } } });
       return;
