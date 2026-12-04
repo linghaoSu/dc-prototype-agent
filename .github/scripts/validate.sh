@@ -209,6 +209,7 @@ case "$1" in
       tests/components/App.project-create-race.test.tsx \
       tests/components/ProjectView.run-isolation.test.tsx --testTimeout=40000 --hookTimeout=60000 -t 'GitLab scaffold gated beyond the local handoff deadline|unsettled local creation handoff|restores only a same-turn owned document intent after reload|durably queues one retry when the conversation becomes busy'
     pnpm --filter @open-design/web exec vitest run -c vitest.config.ts \
+      tests/principal-gate.test.ts \
       tests/runtime/gitlab/share-link.test.ts \
       tests/components/ShareLinkSection.test.tsx \
       tests/runtime/toolbar-overflow.test.ts \
