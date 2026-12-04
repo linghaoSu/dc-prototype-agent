@@ -1,6 +1,7 @@
 import {
   renderWorkbenchSectionsToMarkdown,
   type DevTicketDto,
+  type DraftCheckpointDto,
   type FeishuBotConfigDto,
   type FeishuNotificationDto,
   type UpdateFeishuBotConfigRequest,
@@ -92,17 +93,19 @@ import {
   postRequirementComment,
   resolveRequirementComment,
   updateProjectFeishuTarget,
-  writeRequirementFeishuDoc,
 } from '../providers/feishu-workbench';
 import { fetchFeishuLinkStatus } from '../providers/feishu';
 import {
   alignPageWithRequirements,
   confirmRequirements,
+  createWorkbenchCheckpoint,
   createWorkbenchFeatureGroup,
   createWorkbenchRequirement,
   fetchRequirementsVersion,
   fetchWorkbenchProjectPlan,
   fetchWorkbenchRequirementStatus,
+  loadWorkbenchCheckpoints,
+  rollbackWorkbenchCheckpoint,
   saveWorkbenchRequirementDraft,
 } from '../providers/requirements-doc';
 import { fetchAuthMe } from '../providers/daemon';
@@ -155,6 +158,7 @@ import type {
   AutomationRule,
   DepartmentInfo,
   DevTicketDraft,
+  DraftCheckpoint,
   DevTicketItem,
   DevTicketProvider,
   DevTicketStatus,
@@ -184,6 +188,20 @@ import type {
 } from './types';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+function mapWorkbenchCheckpoint(checkpoint: DraftCheckpointDto): DraftCheckpoint {
+  return {
+    id: checkpoint.id,
+    projectId: checkpoint.projectId,
+    reqId: checkpoint.reqId,
+    label: checkpoint.label,
+    createdAt: checkpoint.createdAt,
+    sections: checkpoint.sectionsSnapshot,
+    prototypeData: checkpoint.prototypeDataSnapshot,
+    feishuSynced: checkpoint.feishuSynced,
+    ...(checkpoint.rolledBack ? { rolledBack: true } : {}),
+  };
+}
 
 function mapWorkbenchTicket(ticket: DevTicketDto): DevTicketItem {
   return {
@@ -489,6 +507,8 @@ export function WorkbenchApp({
   } | null>(null);
   const [requirementLoadError, setRequirementLoadError] = useState<{ projectId: string; reqId: string; message: string } | null>(null);
   const [requirementRefresh, setRequirementRefresh] = useState(0);
+  const [remoteCheckpoints, setRemoteCheckpoints] = useState<{ projectId: string; reqId: string; items: DraftCheckpoint[] } | null>(null);
+  const rollbackPending = useRef(false);
   const [isConfirming, setIsConfirming] = useState(false);
   const confirmPending = useRef(false);
   const pinMutationPending = useRef(false);
@@ -943,6 +963,22 @@ export function WorkbenchApp({
     return () => controller.abort();
   }, [isLiveReview, liveProjectId, liveReqId, liveVersion, requirementRefresh]);
 
+  useEffect(() => {
+    if (!liveProjectId || !liveReqId) return;
+    const controller = new AbortController();
+    void loadWorkbenchCheckpoints(liveProjectId, liveReqId, controller.signal).then(
+      ({ checkpoints }) => {
+        if (!controller.signal.aborted) setRemoteCheckpoints({
+          projectId: liveProjectId, reqId: liveReqId, items: checkpoints.map(mapWorkbenchCheckpoint),
+        });
+      },
+      (error: Error) => {
+        if (!controller.signal.aborted) pushNotice('warning', isZh ? '无法读取草稿检查点：' + error.message : 'Could not load draft checkpoints: ' + error.message);
+      },
+    );
+    return () => controller.abort();
+  }, [isZh, liveProjectId, liveReqId, pushNotice, requirementRefresh]);
+
   const activeReq = currentDetail?.item
     ?? projectRequirements.find((item) => item.id === liveReqId)
     ?? projectRequirements[0]
@@ -1237,14 +1273,6 @@ export function WorkbenchApp({
         ),
       );
 
-      // Best-effort live Feishu direct write (never blocks UX when offline/unlinked).
-      if (feishuGate.allowedWrite && !skipRemoteHydration) {
-        const md = nextSections.map((s) => `## ${s.title.zh}\n${s.body.zh}`).join('\n\n');
-        void writeRequirementFeishuDoc(req.projectId, req.id, { markdown: md }).catch(() => {
-          // Non-fatal in local preview
-        });
-      }
-
       if (implicitRule) {
         const memId = `mem_${Date.now().toString(36)}`;
         setMemories((prev) => [
@@ -1282,7 +1310,7 @@ export function WorkbenchApp({
         [req.id]: [...(prev[req.id] ?? []), assistantMsg],
       }));
     },
-    [checkpointStore, screens, feishuGate.allowedWrite, skipRemoteHydration, isZh],
+    [checkpointStore, screens, isZh],
   );
 
   const dispatchLiveAiRun = useCallback(
@@ -1291,6 +1319,7 @@ export function WorkbenchApp({
       checkpointLabel: string,
       resolveItemsOnSuccess?: { pinIds: string[]; commentIds: string[] },
     ) => {
+      if (!currentDetail || currentDetail.item.projectId !== activeReq.projectId || currentDetail.item.id !== activeReq.id) return;
       if (activeRunAbortRef.current) {
         activeRunAbortRef.current.abort();
       }
@@ -1300,6 +1329,7 @@ export function WorkbenchApp({
       const targetReq = activeReq;
       const targetProjectId = targetReq.projectId;
       const targetAgent = activeAgent;
+      const originalStatus = currentDetail.status;
       const priorMessages = chatByReq[targetReq.id] ?? [];
       const assistantMsgId = `msg_${Date.now().toString(36)}_live`;
 
@@ -1320,6 +1350,17 @@ export function WorkbenchApp({
 
       void (async () => {
         try {
+          const startingDraft = await readWorkbenchRequirementDraft(targetProjectId, originalStatus, controller.signal);
+          if (controller.signal.aborted) return;
+          const { checkpoint } = await createWorkbenchCheckpoint(targetProjectId, targetReq.id, {
+            label: checkpointLabel,
+            trigger: 'ai_chat',
+            sectionsSnapshot: startingDraft.sections,
+            draftMarkdown: originalStatus.contentSha256 ? startingDraft.markdown : null,
+            prototypeDataSnapshot: originalStatus.draftPrototypeData ?? {},
+          }, controller.signal);
+          if (controller.signal.aborted) return;
+          setRequirementRefresh((value) => value + 1);
           let conversationId = conversationIdByProjectRef.current[targetProjectId] ?? null;
           if (!conversationId) {
             const existing = await listConversations(targetProjectId).catch(() => []);
@@ -1335,6 +1376,8 @@ export function WorkbenchApp({
           }
 
           let streamedText = '';
+          let finalText: string | undefined;
+          let executionError: Error | undefined;
           await runWorkbenchAiViaDaemon({
             projectId: targetProjectId,
             conversationId,
@@ -1354,86 +1397,46 @@ export function WorkbenchApp({
                 ),
               }));
             },
-            onDone: (fullText) => {
-              const finalText = fullText || streamedText;
-              const result = buildRuleSectionsFromPrompt(promptText, targetReq.draftSections);
-              const checkpointResult = createCheckpoint(checkpointStore, {
-                projectId: targetProjectId,
-                reqId: targetReq.id,
-                label: checkpointLabel,
-                sections: targetReq.draftSections,
-                prototypeData: targetReq.draftPrototypeData,
-                feishuSynced: Boolean(targetReq.feishuDocToken),
-              });
-              setCheckpointStore(checkpointResult.store);
-
-              setRequirements((prev) =>
-                prev.map((item) =>
-                  item.id === targetReq.id
-                    ? {
-                        ...item,
-                        draftSections: result.nextSections,
-                        updatedAt: new Date().toISOString().slice(0, 10),
-                        status: item.status === 'confirmed' ? 'drifted' : item.status,
-                      }
-                    : item,
-                ),
-              );
-
-              if (resolveItemsOnSuccess) {
-                if (resolveItemsOnSuccess.pinIds.length > 0) {
-                  const pinSet = new Set(resolveItemsOnSuccess.pinIds);
-                  setPins((prev) => prev.map((p) => (pinSet.has(p.id) ? { ...p, resolved: true } : p)));
-                }
-                if (resolveItemsOnSuccess.commentIds.length > 0) {
-                  const cmtSet = new Set(resolveItemsOnSuccess.commentIds);
-                  setComments((prev) => prev.map((c) => (cmtSet.has(c.id) ? { ...c, resolved: true } : c)));
-                  for (const cid of resolveItemsOnSuccess.commentIds) {
-                    void resolveRequirementComment(targetProjectId, targetReq.id, cid, true).catch(() => {});
-                  }
-                }
-              }
-
-              setChatByReq((prev) => ({
-                ...prev,
-                [targetReq.id]: (prev[targetReq.id] ?? []).map((msg) =>
-                  msg.id === assistantMsgId
-                    ? {
-                        ...msg,
-                        text: finalText || (isZh ? '后台代理已完成执行。' : 'Daemon agent run completed.'),
-                        checkpointId: checkpointResult.checkpoint.id,
-                      }
-                    : msg,
-                ),
-              }));
-              setIsSending(false);
-              pushNotice(
-                'success',
-                isZh ? '后台 AI 代理已完成执行并存档检查点' : 'Daemon AI agent completed and saved checkpoint',
-              );
-            },
-            onError: (err) => {
-              setChatByReq((prev) => ({
-                ...prev,
-                [targetReq.id]: (prev[targetReq.id] ?? []).map((msg) =>
-                  msg.id === assistantMsgId
-                    ? {
-                        ...msg,
-                        text: isZh
-                          ? `后台执行失败：${err.message}`
-                          : `Daemon execution failed: ${err.message}`,
-                      }
-                    : msg,
-                ),
-              }));
-              setIsSending(false);
-              pushNotice(
-                'warning',
-                isZh ? `AI 代理执行失败：${err.message}` : `AI agent run failed: ${err.message}`,
-              );
-            },
+            onDone: (fullText) => { finalText = fullText || streamedText; },
+            onError: (error) => { executionError = error; },
           });
+          if (controller.signal.aborted) return;
+          if (executionError) throw executionError;
+          if (finalText === undefined) throw new Error(isZh ? '代理执行未返回完成状态' : 'Agent did not report completion');
+          const completed = await fetchWorkbenchRequirementStatus(targetProjectId, targetReq.id, controller.signal);
+          if (controller.signal.aborted) return;
+          const draftChanged = completed.contentSha256 !== originalStatus.contentSha256;
+          setRequirementRefresh((value) => value + 1);
+          setChatByReq((prev) => ({
+            ...prev,
+            [targetReq.id]: (prev[targetReq.id] ?? []).map((msg) => msg.id === assistantMsgId ? {
+              ...msg,
+              text: finalText || (isZh ? '后台代理已完成执行。' : 'Daemon agent completed.'),
+              checkpointId: checkpoint.id,
+            } : msg),
+          }));
+
+          if (draftChanged && resolveItemsOnSuccess) {
+            const outcomes = await Promise.allSettled([
+              ...resolveItemsOnSuccess.pinIds.map(async (pinId) => {
+                const { pin } = await patchWorkbenchPin(targetProjectId, pinId, { resolved: true });
+                const item = mapLivePin(pin);
+                setPins((prev) => [...prev.filter((row) => row.id !== item.id || row.projectId !== item.projectId), item]);
+              }),
+              ...resolveItemsOnSuccess.commentIds.map(async (commentId) => {
+                await resolveRequirementComment(targetProjectId, targetReq.id, commentId, true);
+                setComments((prev) => prev.map((comment) => comment.id === commentId ? { ...comment, resolved: true } : comment));
+              }),
+            ]);
+            if (outcomes.some((outcome) => outcome.status === 'rejected')) {
+              pushNotice('warning', isZh ? '部分批注状态同步失败' : 'Some annotation statuses could not be synced');
+            }
+          }
+          pushNotice('success', draftChanged
+            ? (isZh ? '草稿已更新，修改前的检查点已保存' : 'Draft updated and previous checkpoint saved')
+            : (isZh ? '代理已完成，草稿内容未变更' : 'Agent completed with no draft changes'));
         } catch (err) {
+          if (controller.signal.aborted) return;
           const message = err instanceof Error ? err.message : String(err);
           setChatByReq((prev) => ({
             ...prev,
@@ -1448,14 +1451,14 @@ export function WorkbenchApp({
           }));
           pushNotice('warning', isZh ? `AI 代理执行失败：${message}` : `AI agent run failed: ${message}`);
         } finally {
-          setIsSending(false);
           if (activeRunAbortRef.current === controller) {
+            setIsSending(false);
             activeRunAbortRef.current = null;
           }
         }
       })();
     },
-    [activeReq, activeAgent, chatByReq, isZh, route, locale, checkpointStore, pushNotice],
+    [activeReq, activeAgent, chatByReq, isZh, route, locale, currentDetail, pushNotice],
   );
 
   const handleSendAiMessage = useCallback(
@@ -1474,7 +1477,7 @@ export function WorkbenchApp({
       if (route.page === 'requirement' && route.version !== 'draft') {
         navigate({ ...route, version: 'draft' });
       }
-      if (backendMode === 'live' && !skipRemoteHydration && daemonProjectIds.includes(activeProject.id)) {
+      if (!skipRemoteHydration) {
         dispatchLiveAiRun(text, text.slice(0, 32));
         return;
       }
@@ -1484,10 +1487,7 @@ export function WorkbenchApp({
     },
     [
       activeReq,
-      activeProject.id,
       applyAiRequirementUpdate,
-      backendMode,
-      daemonProjectIds,
       dispatchLiveAiRun,
       isZh,
       route,
@@ -1499,6 +1499,21 @@ export function WorkbenchApp({
 
   const handleRollback = useCallback(
     (checkpointId: string) => {
+      if (!skipRemoteHydration) {
+        if (!currentDetail || rollbackPending.current || activeRunAbortRef.current) return;
+        const { projectId, id: reqId } = currentDetail.item;
+        rollbackPending.current = true;
+        void rollbackWorkbenchCheckpoint(projectId, reqId, checkpointId, {
+          expectedContentSha256: currentDetail.status.contentSha256,
+        }).then(
+          () => pushNotice('success', isZh ? '需求草稿已回滚' : 'Requirement draft restored'),
+          (error: Error) => pushNotice('warning', isZh ? '回滚失败：' + error.message : 'Rollback failed: ' + error.message),
+        ).finally(() => {
+          rollbackPending.current = false;
+          setRequirementRefresh((value) => value + 1);
+        });
+        return;
+      }
       const restored = rollbackToCheckpoint(checkpointStore, activeReq.id, checkpointId);
       if (!restored) return;
       setCheckpointStore(restored.store);
@@ -1526,12 +1541,19 @@ export function WorkbenchApp({
       }));
       pushNotice('info', isZh ? '已回滚至所选检查点' : 'Rolled back to selected checkpoint');
     },
-    [checkpointStore, activeReq.id, isZh, pushNotice],
+    [checkpointStore, activeReq.id, isZh, pushNotice, currentDetail, skipRemoteHydration],
   );
 
   const handleAiCompleteMissingPrd = useCallback(
     (missingKeys: (PrdCheckKey | ReviewMissingCheckKey)[]) => {
       if (missingKeys.length === 0) return;
+      if (!skipRemoteHydration) {
+        dispatchLiveAiRun(
+          isZh ? `请补全需求草稿中的这些章节：${missingKeys.join('、')}` : `Complete these requirement sections: ${missingKeys.join(', ')}`,
+          isZh ? '补全需求草稿' : 'Complete requirement draft',
+        );
+        return;
+      }
       const nextSections = appendMissingPrdSections(missingKeys, activeReq.draftSections);
       applyAiRequirementUpdate(
         activeReq,
@@ -1540,13 +1562,22 @@ export function WorkbenchApp({
       );
       pushNotice('success', isZh ? `已自动补全 ${missingKeys.length} 项 PRD 要素并存档` : `Added ${missingKeys.length} missing PRD sections`);
     },
-    [activeReq, applyAiRequirementUpdate, isZh, pushNotice],
+    [activeReq, applyAiRequirementUpdate, dispatchLiveAiRun, isZh, pushNotice, skipRemoteHydration],
   );
 
   const handleTriageAnnotations = useCallback(() => {
     const unresolvedComments = activeComments.filter((c) => !c.resolved);
     if (unresolvedComments.length === 0) {
       pushNotice('info', isZh ? '当前没有待处理的未解决评论' : 'No open comments to triage');
+      return;
+    }
+    if (!skipRemoteHydration) {
+      const context = unresolvedComments.map((comment) => comment.body).join('\n');
+      dispatchLiveAiRun(
+        isZh ? `请根据评审评论修改需求草稿。\n${context}` : `Revise the requirement draft using these review comments.\n${context}`,
+        isZh ? '处理评审评论' : 'Address review comments',
+        { pinIds: [], commentIds: unresolvedComments.map((comment) => comment.id) },
+      );
       return;
     }
     const nextSections = buildRuleSectionsFromPrompt(
@@ -1557,18 +1588,13 @@ export function WorkbenchApp({
     setComments((prev) =>
       prev.map((c) => (c.reqId === activeReq.id && !c.resolved ? { ...c, resolved: true } : c)),
     );
-    if (!skipRemoteHydration && typeof fetch === 'function') {
-      for (const c of unresolvedComments) {
-        void resolveRequirementComment(activeReq.projectId, activeReq.id, c.id, true).catch(() => {});
-      }
-    }
     pushNotice(
       'success',
       isZh
         ? `已自动消化 ${unresolvedComments.length} 条评论并同步更新文档与原型`
         : `Triaged ${unresolvedComments.length} comments into draft & prototype`,
     );
-  }, [activeComments, activeReq, applyAiRequirementUpdate, skipRemoteHydration, isZh, pushNotice]);
+  }, [activeComments, activeReq, applyAiRequirementUpdate, dispatchLiveAiRun, skipRemoteHydration, isZh, pushNotice]);
 
   const handleBatchSendToAi = useCallback(
     ({ pinIds, commentIds }: { pinIds: string[]; commentIds: string[] }) => {
@@ -1614,7 +1640,7 @@ export function WorkbenchApp({
       }
       setContextPanelOpen(true);
 
-      if (backendMode === 'live' && !skipRemoteHydration && daemonProjectIds.includes(activeProject.id)) {
+      if (!skipRemoteHydration) {
         dispatchLiveAiRun(
           combinedPrompt,
           isZh ? `批量处理 ${totalCount} 条疑问` : `Batch resolve ${totalCount} items`,
@@ -1673,9 +1699,6 @@ export function WorkbenchApp({
       activeReq,
       applyAiRequirementUpdate,
       skipRemoteHydration,
-      backendMode,
-      daemonProjectIds,
-      activeProject.id,
       dispatchLiveAiRun,
       route,
       navigate,
@@ -2914,7 +2937,9 @@ export function WorkbenchApp({
                   });
                 }}
                 messages={chatByReq[activeReq.id] ?? []}
-                checkpoints={checkpointStore[activeReq.id] ?? []}
+                checkpoints={skipRemoteHydration ? checkpointStore[activeReq.id] ?? []
+                  : remoteCheckpoints?.projectId === activeReq.projectId && remoteCheckpoints.reqId === activeReq.id
+                    ? remoteCheckpoints.items : []}
                 agentProvider={activeAgent}
                 onAgentProviderChange={setActiveAgent}
                 onSendMessage={handleSendAiMessage}
