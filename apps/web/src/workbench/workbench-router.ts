@@ -1,3 +1,4 @@
+import { FEISHU_RETURN_QUERY, isFeishuReturnResult } from '@open-design/contracts';
 import type {
   ContextPanelTab,
   VersionSelector,
@@ -83,7 +84,7 @@ export function parseWorkbenchRoute(pathname: string, search: string = ''): Work
   }
 
   if (first === 'settings') {
-    const rawSection = params.get('section');
+    const rawSection = isFeishuReturnResult(params.get(FEISHU_RETURN_QUERY)) ? 'feishu' : params.get('section');
     return isSettingsSection(rawSection)
       ? { page: 'settings', section: rawSection }
       : { page: 'settings' };

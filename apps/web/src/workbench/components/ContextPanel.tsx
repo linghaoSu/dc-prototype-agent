@@ -42,6 +42,7 @@ export interface ContextPanelProps {
   onOpenSketch?: () => void;
   sketchSummary?: string | null;
   isSending?: boolean;
+  liveDraft?: boolean;
   onTriageAnnotations?: () => void;
 
   /* Unified Annotations & Comments */
@@ -60,7 +61,7 @@ export interface ContextPanelProps {
   onJumpToComment: (comment: FeishuCommentItem) => void;
   onJumpToPin: (pin: LayerPinAnnotation) => void;
   onToggleResolveComment: (commentId: string) => void;
-  onReplyComment: (commentId: string, body: string) => void;
+  onReplyComment: (commentId: string, body: string) => void | Promise<boolean>;
   onToggleResolvePin: (pinId: string) => void;
   onReplyPin?: (pinId: string, body: string) => void;
   onBatchSendToAi?: (payload: { pinIds: string[]; commentIds: string[] }) => void;
@@ -112,6 +113,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
   onOpenSketch,
   sketchSummary = null,
   isSending = false,
+  liveDraft = false,
   onTriageAnnotations,
   comments,
   pins,
@@ -137,6 +139,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
   const [pendingPinBody, setPendingPinBody] = useState('');
   const [replyTargetId, setReplyTargetId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
+  const [replyPending, setReplyPending] = useState(false);
   const [selectedPinIds, setSelectedPinIds] = useState<string[]>([]);
   const [selectedCommentIds, setSelectedCommentIds] = useState<string[]>([]);
 
@@ -207,9 +210,18 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
 
   const handleSubmitReply = (kind: 'comment' | 'pin', id: string) => {
     const trimmed = replyText.trim();
-    if (!trimmed) return;
+    if (!trimmed || replyPending) return;
     if (kind === 'comment') {
-      onReplyComment(id, trimmed);
+      const submission = onReplyComment(id, trimmed);
+      if (submission) {
+        setReplyPending(true);
+        void submission.then((saved) => {
+          if (!saved) return;
+          setReplyText((current) => current.trim() === trimmed ? '' : current);
+          setReplyTargetId((current) => current === id ? null : current);
+        }, () => {}).finally(() => setReplyPending(false));
+        return;
+      }
     } else {
       onReplyPin?.(id, trimmed);
     }
@@ -308,14 +320,15 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
             {messages.length === 0 ? (
               <div className="wb-empty-state wb-empty-state--compact">
                 <p className="wb-empty-title">
-                  {locale === 'en'
-                    ? 'Iterate directly on Feishu draft & prototype'
-                    : '直接对话修改飞书草稿并同步原型'}
+                  {liveDraft
+                    ? (locale === 'en' ? 'Work on the project draft' : '对话协作修改项目草稿')
+                    : (locale === 'en' ? 'Iterate directly on Feishu draft & prototype' : '直接对话修改飞书草稿并同步原型')}
                 </p>
                 <p className="wb-empty-desc">
-                  {locale === 'en'
-                    ? 'Every turn writes directly to draft with an automatic checkpoint rollback.'
-                    : '每轮对话自动写入飞书草稿并同步原型，支持随时一键回滚检查点。'}
+                  {liveDraft
+                    ? (locale === 'en' ? 'A checkpoint is saved before the agent runs.' : '代理执行前会保存草稿检查点。')
+                    : (locale === 'en' ? 'Every turn writes directly to draft with an automatic checkpoint rollback.'
+                      : '每轮对话自动写入飞书草稿并同步原型，支持随时一键回滚检查点。')}
                 </p>
               </div>
             ) : (
@@ -441,9 +454,10 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                   }
                 }}
                 placeholder={
-                  locale === 'en'
-                    ? 'Describe requirement or prototype changes (auto-writes to draft)…'
-                    : '输入需求或原型修改指令（直接写入草稿并同步原型，无需手动确认）…'
+                  liveDraft
+                    ? (locale === 'en' ? 'Describe requirement or prototype changes…' : '输入需求或原型修改指令…')
+                    : (locale === 'en' ? 'Describe requirement or prototype changes (auto-writes to draft)…'
+                      : '输入需求或原型修改指令（直接写入草稿并同步原型，无需手动确认）…')
                 }
               />
               <button
@@ -692,6 +706,12 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                       </div>
 
                       <p className="wb-annotation-body">{pin.body}</p>
+                      {pin.replies?.map((reply) => (
+                        <div key={reply.id} className="wb-annotation-layer-meta">
+                          <span className="wb-annotation-author">{reply.author}</span>
+                          <p className="wb-annotation-body">{reply.body}</p>
+                        </div>
+                      ))}
 
                       <div
                         className="wb-annotation-actions"
@@ -858,13 +878,14 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                             type="text"
                             className="wb-input wb-input--sm"
                             value={replyText}
+                            disabled={replyPending}
                             onChange={(e) => setReplyText(e.target.value)}
                             placeholder={locale === 'en' ? 'Reply to comment…' : '输入评论回复…'}
                           />
                           <button
                             type="button"
                             className="wb-btn wb-btn--primary wb-btn--xs"
-                            disabled={!replyText.trim()}
+                            disabled={replyPending || !replyText.trim()}
                             onClick={() => handleSubmitReply('comment', comment.id)}
                           >
                             {locale === 'en' ? 'Send' : '发送'}

@@ -16,6 +16,10 @@ case "$1" in
     ;;
   daemon)
     pnpm --filter @open-design/tools-od-hub build
+    pnpm --filter @open-design/daemon exec vitest run -c vitest.config.ts \
+      tests/routes/requirements-rich-draft.test.ts \
+      tests/routes/workbench-routes.test.ts \
+      tests/gitlab/gitlab-api-issues.test.ts
     node deploy/ci/warm-browser.ts
     pnpm --filter @open-design/daemon exec vitest run -c vitest.config.ts --project daemon-browser \
       tests/auth/project-flow-multi-user.test.ts
@@ -180,6 +184,7 @@ case "$1" in
       tests/workbench/w2-m5-features.test.tsx \
       tests/workbench/w3-m6-features.test.tsx \
       tests/workbench/w4-persistence-and-hydration.test.tsx \
+      tests/workbench/r5-compliance.test.ts \
       tests/components/auto-open-file.housekeeping.test.ts \
       tests/providers/chat-attachment-files.test.ts \
       tests/i18n/detect-initial-locale.test.ts \

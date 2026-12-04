@@ -1,5 +1,17 @@
 import type {
   ChatRequirementsDocRef,
+  DraftCheckpointCreateRequest,
+  DraftCheckpointResponse,
+  DraftCheckpointRollbackRequest,
+  DraftCheckpointRollbackResponse,
+  DraftCheckpointsListResponse,
+  FeatureGroupCreateRequest,
+  FeatureGroupResponse,
+  FeatureGroupsListResponse,
+  RequirementSummary,
+  RequirementsCreateRequest,
+  RequirementsDraftSaveRequest,
+  RequirementsListResponse,
   RequirementsConfirmMode,
   RequirementsConfirmPreview,
   RequirementsPageLink,
@@ -41,6 +53,75 @@ async function readJson<T>(resp: Response): Promise<T> {
 // (`docs/requirements.md`), the document this UI was built around.
 const base = (projectId: string, reqId: string = 'main') => `/api/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(reqId)}`;
 
+const collectionPath = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}`;
+
+export async function fetchWorkbenchProjectPlan(projectId: string, signal?: AbortSignal) {
+  const path = collectionPath(projectId);
+  const init: RequestInit = { headers: headersFor(null), cache: 'no-store', ...(signal ? { signal } : {}) };
+  const [groups, requirements] = await Promise.all([
+    fetch(`${path}/feature-groups`, init).then(readJson<FeatureGroupsListResponse>),
+    fetch(`${path}/requirements`, init).then(readJson<RequirementsListResponse>),
+  ]);
+  return { groups: groups.groups, requirements: requirements.requirements };
+}
+
+export async function createWorkbenchFeatureGroup(projectId: string, body: FeatureGroupCreateRequest): Promise<FeatureGroupResponse> {
+  return readJson(await fetch(`${collectionPath(projectId)}/feature-groups`, {
+    method: 'POST',
+    headers: headersFor(null, true),
+    body: JSON.stringify(body),
+  }));
+}
+
+export async function createWorkbenchRequirement(projectId: string, body: RequirementsCreateRequest): Promise<RequirementSummary> {
+  return readJson(await fetch(`${collectionPath(projectId)}/requirements`, {
+    method: 'POST',
+    headers: headersFor(null, true),
+    body: JSON.stringify(body),
+  }));
+}
+
+export async function saveWorkbenchRequirementDraft(projectId: string, reqId: string, body: RequirementsDraftSaveRequest): Promise<RequirementsStatusResponse> {
+  return readJson(await fetch(`${base(projectId, reqId)}/draft`, {
+    method: 'PUT',
+    headers: headersFor(null, true),
+    body: JSON.stringify(body),
+  }));
+}
+
+export async function loadWorkbenchCheckpoints(projectId: string, reqId: string, signal: AbortSignal): Promise<DraftCheckpointsListResponse> {
+  return readJson(await fetch(`${base(projectId, reqId)}/checkpoints`, {
+    headers: headersFor(null),
+    cache: 'no-store',
+    signal,
+  }));
+}
+
+export async function createWorkbenchCheckpoint(projectId: string, reqId: string, body: DraftCheckpointCreateRequest, signal: AbortSignal): Promise<DraftCheckpointResponse> {
+  return readJson(await fetch(`${base(projectId, reqId)}/checkpoints`, {
+    method: 'POST',
+    headers: headersFor(null, true),
+    body: JSON.stringify(body),
+    signal,
+  }));
+}
+
+export async function rollbackWorkbenchCheckpoint(projectId: string, reqId: string, id: string, body: DraftCheckpointRollbackRequest): Promise<DraftCheckpointRollbackResponse> {
+  return readJson(await fetch(`${base(projectId, reqId)}/checkpoints/${encodeURIComponent(id)}/rollback`, {
+    method: 'POST',
+    headers: headersFor(null, true),
+    body: JSON.stringify(body),
+  }));
+}
+
+export async function fetchWorkbenchRequirementStatus(projectId: string, reqId: string, signal?: AbortSignal): Promise<RequirementsStatusResponse> {
+  return readJson(await fetch(base(projectId, reqId), {
+    headers: headersFor(null),
+    cache: 'no-store',
+    ...(signal ? { signal } : {}),
+  }));
+}
+
 export async function fetchRequirementsStatus(projectId: string, workspaceContext?: WorkspaceCollabContext | null, signal?: AbortSignal, reqId: string = 'main'): Promise<RequirementsStatusResponse | null> {
   try {
     const resp = await fetch(workspaceResourceUrl(base(projectId, reqId), workspaceContext ?? null), { headers: headersFor(workspaceContext), ...(signal ? { signal } : {}) });
@@ -51,8 +132,11 @@ export async function fetchRequirementsStatus(projectId: string, workspaceContex
   }
 }
 
-export async function fetchRequirementsVersion(projectId: string, version: number, workspaceContext?: WorkspaceCollabContext | null, reqId: string = 'main'): Promise<RequirementsVersionResponse> {
-  return readJson(await fetch(workspaceResourceUrl(`${base(projectId, reqId)}/versions/${version}`, workspaceContext ?? null), { headers: headersFor(workspaceContext) }));
+export async function fetchRequirementsVersion(projectId: string, version: number, workspaceContext?: WorkspaceCollabContext | null, reqId: string = 'main', signal?: AbortSignal): Promise<RequirementsVersionResponse> {
+  return readJson(await fetch(workspaceResourceUrl(`${base(projectId, reqId)}/versions/${version}`, workspaceContext ?? null), {
+    headers: headersFor(workspaceContext),
+    ...(signal ? { signal } : {}),
+  }));
 }
 
 export async function fetchRequirementsPages(projectId: string, workspaceContext?: WorkspaceCollabContext | null, signal?: AbortSignal, reqId: string = 'main'): Promise<RequirementsPagesResponse | null> {

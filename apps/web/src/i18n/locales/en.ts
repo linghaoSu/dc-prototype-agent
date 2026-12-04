@@ -1287,6 +1287,7 @@ export const en: Dict = {
   "signOut.confirmMessage": "Are you sure you want to sign out?",
   "signOut.confirmAction": "Sign out",
   "entry.navRecents": "Home",
+  "entry.navRequirementsWorkbench": "Requirements workbench",
   "entry.navDashboard": "Dashboard",
   "entry.blankDraftsTitle": "Start a private draft",
   "entry.blankDraftsDescription": "Create a project here first. It stays private until you move it into the team space.",

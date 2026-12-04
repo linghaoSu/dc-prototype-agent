@@ -100,6 +100,7 @@ export interface RequirementItem {
   feishuTitle: string | null;
   updatedAt: string;
   draftSections: RequirementSection[];
+  contentSha256?: string | null;
   draftPrototypeData: Record<string, Record<string, unknown>>;
   versions: RequirementVersionSnapshot[];
 }
@@ -159,6 +160,7 @@ export interface LayerPinAnnotation {
   author: string;
   createdAt: string;
   resolved: boolean;
+  replies?: Array<{ id: string; author: string; body: string; createdAt: string }>;
 }
 
 export interface FeishuCommentItem {
@@ -347,14 +349,15 @@ export type FeishuNotificationChannel =
   | 'review_ready'
   | 'prototype_outdated'
   | 'comment_mention'
-  | 'bot_intake';
+  | 'bot_intake'
+  | 'test';
 
 export interface FeishuNotificationEvent {
   id: string;
   channel: FeishuNotificationChannel;
   title: LocalizedText;
   summary: LocalizedText;
-  status: 'sent' | 'simulated' | 'disabled';
+  status: 'sent' | 'simulated' | 'disabled' | 'failed' | 'unconfigured';
   createdAt: string;
 }
 

@@ -65,6 +65,7 @@ import { FeishuApiError, FeishuUnavailableError, type FeishuHttp } from './feish
 import { FeishuAuthorizeRateLimitedError, FeishuAuthorizeService, FeishuAuthorizeUnavailableError, FeishuUserAuthClient, FeishuUserTokens } from './feishu-user-auth.js';
 import { FeishuDocError, FeishuDocService } from './feishu-docs.js';
 import { FEISHU_DOC_OPS, parseAllowEntry, parseProjectKey, runFeishuDocOp } from './feishu-doc-ops.js';
+import { FeishuBotError, FeishuBotService } from './feishu-bot.js';
 import { validateUserSettingsDoc } from './user-settings.js';
 import { effectiveSettings, validatePut as validateWorkspaceSettingsPut, WorkspaceSettingsService } from './workspace-settings-service.js';
 import { WorkspaceMemberService, WorkspaceMemberServiceError } from './workspace-member-service.js';
@@ -569,6 +570,14 @@ export function createHubServer(options: HubServerOptions): HubServer {
     log,
     ...(options.feishuHttp ? { http: options.feishuHttp } : {}),
     ...(options.feishuSleep ? { sleep: options.feishuSleep } : {}),
+  });
+  const feishuBot = new FeishuBotService({
+    config: config.feishu,
+    links: feishu,
+    appendAudit: (entry) => store.appendAudit(entry),
+    now,
+    log,
+    ...(options.feishuHttp ? { http: options.feishuHttp } : {}),
   });
   // Daily keep-alive: a user token unused for 7 days would otherwise need a new scan.
   let keepAliveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1502,6 +1511,143 @@ export function createHubServer(options: HubServerOptions): HubServer {
       json(ctx.res, 200, await runFeishuDocOp(feishuDocs, ctx.principal!.user.id, op, body));
     } catch (error) {
       feishuDocError(ctx, error);
+    }
+  });
+
+  // ---- Feishu Bot, IM group import, and Task v2 ticket bridge ----------------------------------
+  const feishuBotError = (ctx: RequestContext, error: unknown): void => {
+    if (error instanceof FeishuBotError) {
+      if (error.detail.retryAfterSec) ctx.res.setHeader('retry-after', String(error.detail.retryAfterSec));
+      return json(ctx.res, error.status, {
+        error: error.code,
+        ...(error.detail.reason ? { reason: error.detail.reason } : {}),
+        ...(error.detail.missing ? { missing: error.detail.missing } : {}),
+        ...(error.detail.feishuCode != null ? { feishuCode: error.detail.feishuCode } : {}),
+        ...(error.detail.retryAfterSec ? { retryAfterSec: error.detail.retryAfterSec } : {}),
+      });
+    }
+    throw error;
+  };
+
+  route('POST', '/api/v1/me/feishu/bot/notify', true, async (ctx) => {
+    if (!controlKeyOr403(ctx)) {
+      ctx.req.resume();
+      return;
+    }
+    const body = await readJsonBody(ctx.req, 64 * 1024);
+    try {
+      const channel = body.channel === 'webhook' || body.channel === 'app' || body.channel === 'auto' ? body.channel : 'auto';
+      const result = await feishuBot.notifyBot(ctx.principal!.user.id, {
+        channel,
+        ...(typeof body.webhookUrl === 'string' ? { webhookUrl: body.webhookUrl } : {}),
+        ...(typeof body.webhookSecret === 'string' ? { webhookSecret: body.webhookSecret } : {}),
+        ...(typeof body.chatId === 'string' ? { chatId: body.chatId } : {}),
+        eventType: typeof body.eventType === 'string' ? body.eventType : 'test',
+        title: typeof body.title === 'string' ? body.title : 'Design Loom Notification',
+        summary: typeof body.summary === 'string' ? body.summary : '',
+        ...(typeof body.actionUrl === 'string' ? { actionUrl: body.actionUrl } : {}),
+      }, auditBase(ctx));
+      json(ctx.res, 200, result);
+    } catch (error) {
+      feishuBotError(ctx, error);
+    }
+  });
+
+  route('POST', '/api/v1/me/feishu/im/chats', true, async (ctx) => {
+    if (!controlKeyOr403(ctx)) {
+      ctx.req.resume();
+      return;
+    }
+    if (!feishu.enabled) {
+      ctx.req.resume();
+      return json(ctx.res, 404, { error: 'feishu_not_configured' });
+    }
+    const body = await readJsonBody(ctx.req, 4 * 1024);
+    try {
+      const pageSize = typeof body.pageSize === 'number' && Number.isFinite(body.pageSize) ? Math.min(100, Math.max(1, Math.floor(body.pageSize))) : undefined;
+      const pageToken = typeof body.pageToken === 'string' ? body.pageToken : undefined;
+      json(ctx.res, 200, await feishuBot.listImChats(ctx.principal!.user.id, { pageSize, pageToken }));
+    } catch (error) {
+      feishuBotError(ctx, error);
+    }
+  });
+
+  route('POST', '/api/v1/me/feishu/im/messages', true, async (ctx) => {
+    if (!controlKeyOr403(ctx)) {
+      ctx.req.resume();
+      return;
+    }
+    if (!feishu.enabled) {
+      ctx.req.resume();
+      return json(ctx.res, 404, { error: 'feishu_not_configured' });
+    }
+    const body = await readJsonBody(ctx.req, 4 * 1024);
+    const chatId = typeof body.chatId === 'string' ? body.chatId.trim() : '';
+    if (!chatId) return json(ctx.res, 400, { error: 'feishu_invalid_request', reason: 'chatId_required' });
+    try {
+      const pageSize = typeof body.pageSize === 'number' && Number.isFinite(body.pageSize) ? Math.min(50, Math.max(1, Math.floor(body.pageSize))) : undefined;
+      const pageToken = typeof body.pageToken === 'string' ? body.pageToken : undefined;
+      json(ctx.res, 200, await feishuBot.listImMessages(ctx.principal!.user.id, { chatId, pageSize, pageToken }));
+    } catch (error) {
+      feishuBotError(ctx, error);
+    }
+  });
+
+  route('POST', '/api/v1/me/feishu/tickets', true, async (ctx) => {
+    if (!controlKeyOr403(ctx)) {
+      ctx.req.resume();
+      return;
+    }
+    if (!feishu.enabled) {
+      ctx.req.resume();
+      return json(ctx.res, 404, { error: 'feishu_not_configured' });
+    }
+    const body = await readJsonBody(ctx.req, 32 * 1024);
+    try {
+      const ticket = await feishuBot.createTicket(ctx.principal!.user.id, {
+        summary: typeof body.summary === 'string' ? body.summary : (typeof body.title === 'string' ? body.title : ''),
+        ...(typeof body.description === 'string' ? { description: body.description } : {}),
+        ...(typeof body.actionUrl === 'string' ? { actionUrl: body.actionUrl } : {}),
+        ...(typeof body.backend === 'string' ? { backend: body.backend } : {}),
+      }, auditBase(ctx));
+      json(ctx.res, 200, ticket);
+    } catch (error) {
+      feishuBotError(ctx, error);
+    }
+  });
+
+  route('GET', '/api/v1/me/feishu/tickets/:id', true, async (ctx) => {
+    ctx.req.resume();
+    if (!controlKeyOr403(ctx)) return;
+    if (!feishu.enabled) return json(ctx.res, 404, { error: 'feishu_not_configured' });
+    try {
+      json(ctx.res, 200, await feishuBot.getTicket(ctx.principal!.user.id, ctx.params.id));
+    } catch (error) {
+      feishuBotError(ctx, error);
+    }
+  });
+
+  route('PATCH', '/api/v1/me/feishu/tickets/:id', true, async (ctx) => {
+    if (!controlKeyOr403(ctx)) {
+      ctx.req.resume();
+      return;
+    }
+    if (!feishu.enabled) {
+      ctx.req.resume();
+      return json(ctx.res, 404, { error: 'feishu_not_configured' });
+    }
+    const body = await readJsonBody(ctx.req, 16 * 1024);
+    try {
+      const status = body.status === 'todo' || body.status === 'in_progress' || body.status === 'in_review' || body.status === 'done'
+        ? body.status
+        : undefined;
+      json(ctx.res, 200, await feishuBot.updateTicket(ctx.principal!.user.id, ctx.params.id, {
+        ...(status !== undefined ? { status } : {}),
+        ...(typeof body.summary === 'string' ? { summary: body.summary } : {}),
+        ...(typeof body.description === 'string' ? { description: body.description } : {}),
+      }));
+    } catch (error) {
+      feishuBotError(ctx, error);
     }
   });
 

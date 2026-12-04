@@ -443,7 +443,9 @@ interface NavigationOptions {
 }
 
 function commitNavigation(route: Route, opts: NavigationOptions = {}): void {
-  const target = buildPath(route);
+  const path = buildPath(route);
+  const useLegacy = new URLSearchParams(window.location.search).get('legacy') === '1';
+  const target = useLegacy ? path + (path.includes('?') ? '&' : '?') + 'legacy=1' : path;
   if (target === window.location.pathname
     || target === window.location.pathname + window.location.search) return;
   const index = readHistoryIndex();

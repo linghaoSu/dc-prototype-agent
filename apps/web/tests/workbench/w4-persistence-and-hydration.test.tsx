@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { parseRequirementSections, requirementsContentSha, type RequirementsStatusResponse } from '@open-design/contracts';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkbenchApp } from '../../src/workbench/WorkbenchApp';
@@ -10,6 +11,40 @@ import {
   mergeRemoteFeishuComments,
 } from '../../src/workbench/persistence';
 import { INITIAL_COMMENTS, INITIAL_PROJECTS } from '../../src/workbench/seed';
+
+function workbenchDocument(projectId: string, reqId: string, title: string) {
+  const markdown = `# ${title}\n\n## 验收标准\n从后台读取的真实草稿。\n`;
+  const status: RequirementsStatusResponse = {
+    reqId,
+    title,
+    path: `docs/requirements/${reqId}/requirements.md`,
+    status: 'draft',
+    contentSha256: requirementsContentSha(markdown),
+    sections: parseRequirementSections(markdown),
+    basedOn: null,
+    current: null,
+    pending: null,
+    versions: [],
+    openAnnotations: 0,
+    team: false,
+    changesSinceBase: [],
+    teamAhead: null,
+    permissions: { canConfirm: true, reason: null },
+  };
+  const base = `/api/projects/${projectId}`;
+  return (url: string, init?: RequestInit): Response | null => {
+    if (url.startsWith(`${base}/raw/${status.path}`)) return new Response(markdown);
+    if (url === `${base}/requirements/${reqId}`) return Response.json(status);
+    if (url === `${base}/requirements/${reqId}/checkpoints`) {
+      return init?.method === 'POST'
+        ? Response.json({ checkpoint: { id: 'checkpoint-1' } })
+        : Response.json({ checkpoints: [] });
+    }
+    if (url === `${base}/requirements`) return Response.json({ requirements: [], team: false, permissions: status.permissions });
+    if (url === `${base}/feature-groups`) return Response.json({ groups: [] });
+    return null;
+  };
+}
 
 afterEach(() => {
   cleanup();
@@ -119,6 +154,9 @@ describe('Wave 4A persistence & daemon hydration', () => {
   });
 
   it('soft-hydrates daemon projects & Feishu targets and stays resilient when backend rejects', async () => {
+    const readDocument = workbenchDocument('daemon-billing-portal', 'billing-cycle', '计费周期');
+    let submittedReply: string | null = null;
+    let writeAttempts = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.endsWith('/api/projects')) {
@@ -138,10 +176,12 @@ describe('Wave 4A persistence & daemon hydration', () => {
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
+      const documentResponse = readDocument(url, init);
+      if (documentResponse) return documentResponse;
       if (url.includes('/feishu/target') && (!init?.method || init.method === 'GET')) {
         return new Response(
           JSON.stringify({
-            projectKey: 'sample-serving-console',
+            projectKey: 'daemon-billing-portal',
             target: {
               spaceId: 'sp-remote',
               parentNodeToken: 'node-remote-folder',
@@ -167,6 +207,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
                     text: '请补充按小时结算的精度说明',
                     createdAt: '2026-12-03T01:02:00Z',
                   },
+                  ...(submittedReply ? [{ replyId: 'rep-remote', text: submittedReply, userId: 'ou_author' }] : []),
                 ],
               },
             ],
@@ -175,6 +216,11 @@ describe('Wave 4A persistence & daemon hydration', () => {
         );
       }
       if (url.includes('/comments') && init?.method === 'POST') {
+        writeAttempts += 1;
+        if (writeAttempts === 1) {
+          return new Response(JSON.stringify({ error: { code: 'OFFLINE', message: 'offline' } }), { status: 503 });
+        }
+        submittedReply = JSON.parse(String(init.body)).text;
         return new Response(
           JSON.stringify({ action: 'reply', commentId: 'fc-remote-hydrated', replyId: 'rep-remote' }),
           { status: 200, headers: { 'content-type': 'application/json' } },
@@ -193,8 +239,8 @@ describe('Wave 4A persistence & daemon hydration', () => {
         disablePersistence
         initialRoute={{
           page: 'requirement',
-          projectId: 'sample-serving-console',
-          reqId: 'scale-policy',
+          projectId: 'daemon-billing-portal',
+          reqId: 'billing-cycle',
           mode: 'document',
           version: 'draft',
           contextTab: 'annotations',
@@ -206,21 +252,19 @@ describe('Wave 4A persistence & daemon hydration', () => {
       expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('/api/projects'))).toBe(true);
     });
 
-    // Replying to a comment updates UI optimistically and invokes the Feishu comment API.
+    // Keep the unsent reply visible until Feishu accepts it.
     const replyButtons = await screen.findAllByRole('button', { name: '回复' });
     fireEvent.click(replyButtons[replyButtons.length - 1]!);
     const replyInput = screen.getByPlaceholderText('输入评论回复…');
     fireEvent.change(replyInput, { target: { value: '已按评审意见补充冷却窗口' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await screen.findByText(/无法更新飞书评论/);
+    expect(screen.getByPlaceholderText('输入评论回复…')).toHaveValue('已按评审意见补充冷却窗口');
+    await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
 
-    await waitFor(() => {
-      expect(
-        fetchMock.mock.calls.some(
-          (call) => String(call[0]).includes('/comments') && call[1]?.method === 'POST',
-        ),
-      ).toBe(true);
-    });
-    expect(screen.getByText('已按评审意见补充冷却窗口')).toBeTruthy();
+    expect(await screen.findByText('已按评审意见补充冷却窗口')).toBeTruthy();
+    expect(writeAttempts).toBe(2);
   });
 
   it('places pins via inline floating canvas popover and opens floating thread popover on pin click', async () => {
@@ -353,6 +397,50 @@ describe('Wave 4A persistence & daemon hydration', () => {
     expect(mapped[2]?.status).toBe('unconnected');
   });
 
+  it('loads a scoped project preview and saves a positioned pin through the daemon', async () => {
+    const projectId = 'live-preview-project';
+    const reqId = 'orders';
+    const file = 'pages/orders.html';
+    const base = `/api/projects/${projectId}`;
+    const readDocument = workbenchDocument(projectId, reqId, '订单页');
+    let pinPayload: unknown;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const document = readDocument(url, init);
+      if (document) return document;
+      if (url === '/api/projects') return Response.json({
+        projects: [{ id: projectId, name: '订单中心', createdAt: 1733000000000, updatedAt: 1733100000000 }],
+      });
+      if (url === `${base}/files`) return Response.json({
+        files: [{ name: file, type: 'file', kind: 'html', size: 84, mtime: 1733100000000 }],
+      });
+      if (url === `${base}/requirements/pages`) return Response.json({ pages: [], stale: 0 });
+      if (url.startsWith(`${base}/preview-url?`)) return Response.json({ url: `${base}/preview/test-scope/${file}` });
+      if (url === `${base}/pins`) {
+        if (init?.method !== 'POST') return Response.json({ pins: [] });
+        const body = JSON.parse(String(init.body));
+        pinPayload = body;
+        return Response.json({
+          pin: { ...body, id: 'pin-stored', projectId, pinNumber: 3, author: 'Reviewer', createdAt: '2026-12-04', resolved: false, replies: [] },
+        });
+      }
+      return Response.json({}, { status: 404 });
+    }));
+
+    render(<WorkbenchApp disablePersistence initialRoute={{
+      page: 'requirement', projectId, reqId, mode: 'prototype', screenId: file, version: 'draft', contextTab: 'annotations',
+    }} />);
+    const frame = await screen.findByTitle(file);
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(frame.getAttribute('src')).toContain(`${base}/preview/test-scope/${file}`);
+    fireEvent.click(screen.getByRole('button', { name: '放置图钉' }));
+    fireEvent.click(screen.getByRole('button', { name: '在此处放置图钉' }));
+    fireEvent.change(screen.getByPlaceholderText('输入针对该原型层级的修改批注…'), { target: { value: '检查订单筛选器' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存标点' }));
+    expect(await screen.findByRole('button', { name: '图钉 #3' })).toBeTruthy();
+    expect(pinPayload).toMatchObject({ reqId, screenId: file, xPct: 50, yPct: 50, body: '检查订单筛选器' });
+  });
+
   it('streams real AI responses via POST /api/runs SSE and surfaces errors cleanly', async () => {
     const encoder = new TextEncoder();
     const createSseStream = (chunks: string[]) =>
@@ -366,6 +454,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
       });
 
     let runCallCount = 0;
+    const readDocument = workbenchDocument('live-proj-1', 'compute-quotas', '真实后端项目');
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.endsWith('/api/auth/me')) {
@@ -391,6 +480,8 @@ describe('Wave 4A persistence & daemon hydration', () => {
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
+      const documentResponse = readDocument(url, init);
+      if (documentResponse) return documentResponse;
       if (url.endsWith('/api/agents')) {
         return new Response(
           JSON.stringify({
@@ -445,7 +536,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
         initialRoute={{
           page: 'requirement',
           projectId: 'live-proj-1',
-          reqId: 'req-live-proj-1-main',
+          reqId: 'compute-quotas',
           mode: 'document',
           version: 'draft',
           contextTab: 'ai',
@@ -457,7 +548,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
       expect(screen.getAllByText(/真实后端项目/).length).toBeGreaterThan(0);
     });
 
-    const textarea = screen.getByPlaceholderText(/输入需求或原型修改指令/);
+    const textarea = await screen.findByPlaceholderText(/输入需求或原型修改指令/);
     fireEvent.change(textarea, { target: { value: '补充 GPU 显存上限规则' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
 

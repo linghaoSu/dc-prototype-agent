@@ -124,5 +124,11 @@ jobs:
             '{schemaVersion: 1, repository: $repository, version: $version, commit: $commit,
               platform: "linux/amd64", images: {daemon: $daemon, hub: $hub, agent: $agent}}' \
             > deployment-manifest.json
+          {
+            printf '%s\n' '<!-- design-loom-manifest -->'
+            cat deployment-manifest.json
+            printf '%s\n' '<!-- /design-loom-manifest -->'
+          } > release-manifest-notes.md
           gh release create "$RELEASE_VERSION" deployment-manifest.json \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --generate-notes --notes-file release-manifest-notes.md

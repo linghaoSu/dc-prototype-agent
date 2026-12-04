@@ -144,7 +144,7 @@ export interface HubClient {
    * `/link`, `/callback`) with an odc_ bearer. Optional so older fakes keep
    * compiling; absent = the hub has no Feishu surface. Bodies never carry a token.
    */
-  feishu?(controlKey: string, request: { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; path: '' | '/link' | '/callback' | '/onboard' | `/onboard/${string}` | '/authorize' | `/authorize/${string}` | `/docs/${string}` | `/projects/${string}/target`; body?: Record<string, unknown> }): Promise<HubHttpResult>;
+  feishu?(controlKey: string, request: { method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: '' | '/link' | '/callback' | '/onboard' | `/onboard/${string}` | '/authorize' | `/authorize/${string}` | `/docs/${string}` | `/projects/${string}/target` | '/bot/notify' | '/im/chats' | '/im/messages' | '/tickets' | `/tickets/${string}`; body?: Record<string, unknown> }): Promise<HubHttpResult>;
   /** specs/current/feishu-requirements.md §3a: the write allow-list (hub admins). */
   feishuWriteAllowlist?(controlKey: string, request: { method: 'GET' | 'POST' | 'DELETE'; body?: Record<string, unknown> }): Promise<HubHttpResult>;
   /** Self-hosted team creation: the hub creates the backing GitLab group. */
@@ -452,7 +452,7 @@ export function createHubClient(hubUrl: string, fetchImpl: FetchLike = fetch, op
         { method: request.method, headers, ...(request.body !== undefined ? { body: JSON.stringify(request.body) } : {}) },
         // The callback waits on two Feishu round trips (token, identity), 10 s each at most;
         // device authorization one; a document operation many (paged reads, section writes, backoff).
-        request.path === '/callback' ? 25_000 : request.path === '/authorize' ? 15_000 : request.path.startsWith('/docs/') ? 180_000 : request.path.startsWith('/projects/') ? 30_000 : KEYS_TIMEOUT_MS,
+        request.path === '/callback' ? 25_000 : request.path === '/authorize' ? 15_000 : request.path.startsWith('/docs/') ? 180_000 : request.path.startsWith('/projects/') ? 30_000 : (request.path === '/bot/notify' || request.path.startsWith('/im/') || request.path.startsWith('/tickets')) ? 15_000 : KEYS_TIMEOUT_MS,
       );
     },
     feishuWriteAllowlist(controlKey, request) {

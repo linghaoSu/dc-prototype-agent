@@ -1,0 +1,528 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import type http from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import { afterEach, describe, expect, it } from 'vitest';
+import type {
+  DraftCheckpointDto,
+  FeatureGroupRecord,
+  ShareLinkDto,
+  ShareLinkResolveResponse,
+  WorkbenchPinDto,
+} from '@open-design/contracts';
+
+import { closeDatabase, getProject, insertProject, openDatabase } from '../../src/db.js';
+import { sendApiError } from '../../src/http/api-errors.js';
+import { registerProjectWorkbenchRoutes } from '../../src/routes/project/workbench.js';
+import { registerShareRoutes } from '../../src/routes/share.js';
+import { createRequirementsDocService } from '../../src/services/requirements-doc/index.js';
+import { createShareLink, MAX_CHECKPOINTS_PER_REQ } from '../../src/storage/workbench-store.js';
+
+const servers: http.Server[] = [];
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  closeDatabase();
+  await Promise.all(servers.splice(0).map((s) => new Promise<void>((resolve) => { s.close(() => resolve()); })));
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+async function setupHarness(opts: {
+  multiUser?: boolean;
+  allowProjectRead?: (req: express.Request, projectId: string) => boolean;
+} = {}) {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'od-workbench-routes-'));
+  tempDirs.push(dataDir);
+  const projectsRoot = path.join(dataDir, 'projects');
+  await mkdir(projectsRoot, { recursive: true });
+
+  const db = openDatabase(dataDir, { dataDir });
+  const projectId = `proj-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  insertProject(db, { id: projectId, name: 'Workbench Test Project', createdAt: Date.now(), updatedAt: Date.now() });
+  const projectDir = path.join(projectsRoot, projectId);
+  await mkdir(path.join(projectDir, 'pages'), { recursive: true });
+  await writeFile(path.join(projectDir, 'pages', 'orders.html'), '<html><body>Orders</body></html>');
+
+  const events: Array<{ projectId: string; payload: Record<string, unknown> }> = [];
+
+  const requirementsDoc = createRequirementsDocService({
+    projectsRoot,
+    multiUser: opts.multiUser ?? false,
+    readProjectFile: async (_root, id, rel) => ({ buffer: await readFile(path.join(projectsRoot, id, ...rel.split('/'))) }),
+    writeProjectFile: async (_root, id, rel, body) => {
+      const full = path.join(projectsRoot, id, ...rel.split('/'));
+      await mkdir(path.dirname(full), { recursive: true });
+      await writeFile(full, body);
+    },
+    deleteProjectFile: async (_root, id, rel) => {
+      await rm(path.join(projectsRoot, id, ...rel.split('/')), { force: true });
+    },
+    resolveProjectDir: (_root, id) => path.join(projectsRoot, id),
+    listFiles: async (ctx) => [
+      { name: 'pages/orders.html', kind: 'html', artifactManifest: { metadata: null } },
+      { name: `docs/requirements/${ctx.reqId ?? 'main'}/requirements.md`, kind: 'document', artifactManifest: null },
+    ],
+    patchPageMetadata: async () => null,
+    projectHistory: null,
+    recordHistory: async () => {},
+    openAnnotations: () => 0,
+    emitProjectEvent: (pid, payload) => {
+      events.push({ projectId: pid, payload });
+    },
+  });
+
+  const app = express();
+  app.use(express.json({ limit: '2mb' }));
+
+  // Simulate optional principal resolution for multiUser tests via x-test-user header
+  app.use((req, _res, next) => {
+    const testUser = req.get('x-test-user');
+    if (testUser) {
+      (req as unknown as { principal?: unknown }).principal = {
+        kind: 'user',
+        hubUserId: testUser,
+        user: { id: testUser, displayName: `User ${testUser}`, username: testUser },
+      };
+    }
+    next();
+  });
+
+  const authorizeProjectRequest = async (req: express.Request, res: express.Response, id: string, authOpts: { mode: string }) => {
+    if (authOpts.mode === 'read' && opts.allowProjectRead && !opts.allowProjectRead(req, id)) {
+      sendApiError(res, 403, 'WORKSPACE_PROJECT_PERMISSION_DENIED', 'forbidden');
+      return false;
+    }
+    return true;
+  };
+
+  const commonDeps = {
+    db,
+    http: {
+      sendApiError,
+      createSseResponse: () => { throw new Error('Unexpected streaming response'); },
+      isLocalSameOrigin: () => true,
+      requireLocalDaemonRequest: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
+      resolvedPortRef: { current: 0 },
+      sendLiveArtifactRouteError: () => { throw new Error('Unexpected artifact error'); },
+      sendMulterError: () => { throw new Error('Unexpected upload error'); },
+    },
+    projectStore: {
+      getProject: (database: typeof db, id: string) => getProject(database, id),
+    },
+    authorizeProjectRequest: authorizeProjectRequest as never,
+    authorizeProjectToolRequest: async () => ({ workspace: null }),
+    runActorForRequest: (req: express.Request) => {
+      const p = (req as unknown as { principal?: { hubUserId?: string; user?: { displayName?: string; username?: string } } }).principal;
+      return p ? ({ hubUserId: p.hubUserId, displayName: p.user?.displayName, username: p.user?.username } as never) : null;
+    },
+    requirementsDoc,
+  };
+
+  registerProjectWorkbenchRoutes(app, {
+    ...commonDeps,
+    multiUser: opts.multiUser ?? false,
+    emitProjectEvent: (pid, payload) => {
+      events.push({ projectId: pid, payload });
+    },
+    callerDisplayName: (req) => {
+      const p = (req as unknown as { principal?: { user?: { displayName?: string } } }).principal;
+      return p?.user?.displayName ?? 'PM Alice';
+    },
+    callerUserId: (req) => {
+      const p = (req as unknown as { principal?: { hubUserId?: string } }).principal;
+      return p?.hubUserId ?? 'member-1';
+    },
+  });
+
+  registerShareRoutes(app, {
+    ...commonDeps,
+    multiUser: opts.multiUser ?? false,
+    listProjectPages: async () => ['pages/orders.html'],
+    mintPreviewUrl: async (_req, project, page) => `/api/projects/${project.id}/preview/scope1/${page}`,
+  });
+
+  const server = app.listen(0, '127.0.0.1');
+  servers.push(server);
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  const reqJson = async <T = any>(method: string, pathname: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const res = await fetch(`${baseUrl}${pathname}`, {
+      method,
+      headers: {
+        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...headers,
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    return {
+      status: res.status,
+      headers: res.headers,
+      body: (await res.json().catch(() => null)) as T,
+    };
+  };
+
+  return { dataDir, db, projectId, baseUrl, events, requirementsDoc, reqJson };
+}
+
+describe('workbench routes & persistence', () => {
+  it('supports feature groups CRUD, bulk reorder, SSE events, and SQLite persistence', async () => {
+    const { dataDir, projectId, events, reqJson } = await setupHarness();
+
+    const empty = await reqJson<{ groups: FeatureGroupRecord[] }>('GET', `/api/projects/${projectId}/feature-groups`);
+    expect(empty.status).toBe(200);
+    expect(empty.body.groups).toEqual([]);
+
+    const created1 = await reqJson<{ group: FeatureGroupRecord }>('POST', `/api/projects/${projectId}/feature-groups`, {
+      id: 'grp-orders',
+      name: { zh: '订单中心', en: 'Order Center' },
+      order: 1,
+    });
+    expect(created1.status).toBe(201);
+    expect(created1.body.group).toMatchObject({
+      id: 'grp-orders',
+      projectId,
+      name: { zh: '订单中心', en: 'Order Center' },
+      order: 1,
+    });
+
+    const created2 = await reqJson<{ group: FeatureGroupRecord }>('POST', `/api/projects/${projectId}/feature-groups`, {
+      name: { zh: '支付模块', en: 'Payments' },
+    });
+    expect(created2.status).toBe(201);
+    expect(created2.body.group.order).toBe(2);
+
+    const patched = await reqJson<{ group: FeatureGroupRecord }>('PATCH', `/api/projects/${projectId}/feature-groups/grp-orders`, {
+      name: { zh: '订单管理', en: 'Order Management' },
+      order: 0,
+    });
+    expect(patched.status).toBe(200);
+    expect(patched.body.group.name.en).toBe('Order Management');
+
+    const bulk = await reqJson<{ groups: FeatureGroupRecord[] }>('PUT', `/api/projects/${projectId}/feature-groups`, {
+      groups: [
+        { id: created2.body.group.id, name: { zh: '支付中心', en: 'Payment Hub' }, order: 0 },
+        { id: 'grp-orders', name: { zh: '订单管理', en: 'Order Management' }, order: 1 },
+      ],
+    });
+    expect(bulk.status).toBe(200);
+    expect(bulk.body.groups.map((g) => g.id)).toEqual([created2.body.group.id, 'grp-orders']);
+
+    const del = await reqJson('DELETE', `/api/projects/${projectId}/feature-groups/grp-orders`);
+    expect(del.status).toBe(200);
+    expect(del.body).toEqual({ ok: true });
+
+    const missing = await reqJson('PATCH', `/api/projects/${projectId}/feature-groups/nope`, { order: 9 });
+    expect(missing.status).toBe(404);
+    expect(missing.body.error.code).toBe('FEATURE_GROUP_NOT_FOUND');
+
+    expect(events.filter((e) => e.payload.type === 'feature-groups-changed')).toHaveLength(5);
+
+    // Verify persistence across database reopen
+    closeDatabase();
+    const reopenedDb = openDatabase(dataDir, { dataDir });
+    const rows = reopenedDb.prepare('SELECT id, name_en FROM feature_groups WHERE project_id = ?').all(projectId) as Array<{ id: string; name_en: string }>;
+    expect(rows).toEqual([{ id: created2.body.group.id, name_en: 'Payment Hub' }]);
+  });
+
+  it('manages checkpoints with 30-item cap and atomic rollback', async () => {
+    const { projectId, events, requirementsDoc, reqJson } = await setupHarness();
+
+    await requirementsDoc.create(
+      { projectId, metadata: null, actor: null, workspace: null },
+      {
+        id: 'orders',
+        title: 'Orders',
+        content: '# Orders\n\n## Initial\nOriginal text.\n',
+      },
+    );
+
+    const cp1Res = await reqJson<{ checkpoint: DraftCheckpointDto }>('POST', `/api/projects/${projectId}/requirements/orders/checkpoints`, {
+      label: 'CP 1',
+      summary: 'Before AI edit',
+      trigger: 'manual_edit',
+      sectionsSnapshot: [
+        { id: 's1', key: 'init', title: { zh: '初始', en: 'Initial' }, body: { zh: '初始内容', en: 'Initial content' } },
+      ],
+      prototypeDataSnapshot: { 'screen-orders': { pageSize: 10 } },
+      draftMarkdown: '# Orders\n\n## 初始\n初始内容\n',
+      feishuSynced: true,
+    });
+    expect(cp1Res.status).toBe(201);
+    const cp1 = cp1Res.body.checkpoint;
+    expect(cp1.trigger).toBe('manual_edit');
+    expect(cp1.feishuSynced).toBe(true);
+
+    // Update draft to newer content before rollback
+    await requirementsDoc.saveDraft(
+      { projectId, metadata: null, actor: null, workspace: null, reqId: 'orders' },
+      {
+        content: '# Orders\n\n## 变更\n已被修改。\n',
+        sections: [{ id: 's2', key: 'changed', title: { zh: '变更', en: 'Changed' }, body: { zh: '已被修改', en: 'Changed' } }],
+        draftPrototypeData: { 'screen-orders': { pageSize: 50 } },
+      },
+    );
+
+    const rollbackRes = await reqJson<{
+      checkpoint: DraftCheckpointDto;
+      rollbackCheckpoint: DraftCheckpointDto;
+      status: { contentSha256: string; draftSections: unknown[]; draftPrototypeData: Record<string, unknown> };
+    }>('POST', `/api/projects/${projectId}/requirements/orders/checkpoints/${cp1.id}/rollback`);
+    expect(rollbackRes.status).toBe(200);
+    expect(rollbackRes.body.rollbackCheckpoint.trigger).toBe('rollback');
+    expect(rollbackRes.body.rollbackCheckpoint.rolledBack).toBe(true);
+    expect(rollbackRes.body.status.draftSections).toEqual(cp1.sectionsSnapshot);
+    expect(rollbackRes.body.status.draftPrototypeData).toEqual({ 'screen-orders': { pageSize: 10 } });
+
+    // Retention cap at MAX_CHECKPOINTS_PER_REQ (30)
+    for (let i = 0; i < MAX_CHECKPOINTS_PER_REQ + 5; i += 1) {
+      const res = await reqJson('POST', `/api/projects/${projectId}/requirements/orders/checkpoints`, {
+        label: `CP-${i}`,
+        sectionsSnapshot: [],
+      });
+      expect(res.status).toBe(201);
+    }
+    const listRes = await reqJson<{ checkpoints: DraftCheckpointDto[] }>('GET', `/api/projects/${projectId}/requirements/orders/checkpoints`);
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.checkpoints).toHaveLength(MAX_CHECKPOINTS_PER_REQ);
+    expect(listRes.body.checkpoints[0]!.label).toBe(`CP-${MAX_CHECKPOINTS_PER_REQ + 4}`);
+
+    const checkpointEvents = events.filter((e) => e.payload.type === 'checkpoint-changed');
+    expect(checkpointEvents.some((e) => e.payload.action === 'created')).toBe(true);
+    expect(checkpointEvents.some((e) => e.payload.action === 'rolled_back')).toBe(true);
+  });
+
+  it('persists pins with atomic pin_number, reply threads, resolve toggle, and SSE events', async () => {
+    const { projectId, events, requirementsDoc, reqJson } = await setupHarness();
+    await requirementsDoc.create(
+      { projectId, metadata: null, actor: null, workspace: null },
+      { id: 'orders', title: 'Orders', content: '# Orders\n' },
+    );
+
+    const p1 = await reqJson<{ pin: WorkbenchPinDto }>('POST', `/api/projects/${projectId}/pins`, {
+      reqId: 'orders',
+      screenId: 'screen-list',
+      layerId: 'btn-create',
+      layerLabel: { zh: '新建按钮', en: 'Create Button' },
+      uiState: { tab: 'list', openRowIndex: null, variantOpen: false },
+      xPct: 42.5,
+      yPct: 18.2,
+      body: 'Make button primary',
+    });
+    expect(p1.status).toBe(201);
+    expect(p1.body.pin.pinNumber).toBe(1);
+    expect(p1.body.pin.author).toBe('PM Alice');
+    expect(p1.body.pin.resolved).toBe(false);
+
+    const p2 = await reqJson<{ pin: WorkbenchPinDto }>('POST', `/api/projects/${projectId}/pins`, {
+      reqId: 'orders',
+      screenId: 'screen-list',
+      layerLabel: 'Filter Bar',
+      xPct: 12,
+      yPct: 8,
+      body: 'Add date picker',
+    });
+    expect(p2.status).toBe(201);
+    expect(p2.body.pin.pinNumber).toBe(2);
+
+    const pOtherScreen = await reqJson<{ pin: WorkbenchPinDto }>('POST', `/api/projects/${projectId}/pins`, {
+      reqId: 'orders',
+      screenId: 'screen-detail',
+      layerLabel: 'Header',
+      xPct: 50,
+      yPct: 10,
+      body: 'Show badge',
+    });
+    expect(pOtherScreen.status).toBe(201);
+    expect(pOtherScreen.body.pin.pinNumber).toBe(1);
+
+    const replyRes = await reqJson<{ reply: { body: string; author: string }; pin: WorkbenchPinDto }>(
+      'POST',
+      `/api/projects/${projectId}/pins/${p1.body.pin.id}/replies`,
+      { body: 'Updated to primary blue' },
+    );
+    expect(replyRes.status).toBe(201);
+    expect(replyRes.body.reply.body).toBe('Updated to primary blue');
+    expect(replyRes.body.pin.replies).toHaveLength(1);
+
+    const resolveRes = await reqJson<{ pin: WorkbenchPinDto }>(
+      'PATCH',
+      `/api/projects/${projectId}/pins/${p1.body.pin.id}`,
+      { resolved: true },
+    );
+    expect(resolveRes.status).toBe(200);
+    expect(resolveRes.body.pin.resolved).toBe(true);
+    expect(resolveRes.body.pin.replies).toHaveLength(1);
+
+    const filtered = await reqJson<{ pins: WorkbenchPinDto[] }>(
+      'GET',
+      `/api/projects/${projectId}/pins?reqId=orders&screenId=screen-list`,
+    );
+    expect(filtered.status).toBe(200);
+    expect(filtered.body.pins).toHaveLength(2);
+    expect(filtered.body.pins[0]!.replies).toHaveLength(1);
+
+    const del = await reqJson('DELETE', `/api/projects/${projectId}/pins/${p2.body.pin.id}`);
+    expect(del.status).toBe(200);
+
+    const pinEvents = events.filter((e) => e.payload.type === 'pin-changed');
+    expect(pinEvents.map((e) => e.payload.action)).toEqual(['created', 'created', 'created', 'replied', 'updated', 'deleted']);
+  });
+
+  it('scopes imported group and pin IDs to their project', async () => {
+    const { db, projectId, requirementsDoc, reqJson } = await setupHarness();
+    const otherProjectId = `${projectId}-second`;
+    const timestamp = Date.now();
+    insertProject(db, { id: otherProjectId, name: 'Second project', createdAt: timestamp, updatedAt: timestamp });
+
+    const group = { id: 'orders-group', name: { zh: '订单', en: 'Orders' }, order: 0 };
+    const pin = {
+      id: 'saved-pin',
+      reqId: 'orders',
+      screenId: 'order-list',
+      layerLabel: 'Order list',
+      xPct: 20,
+      yPct: 40,
+      body: 'Keep the filter',
+    };
+    for (const id of [projectId, otherProjectId]) {
+      await requirementsDoc.create(
+        { projectId: id, metadata: null, actor: null, workspace: null },
+        { id: 'orders', title: 'Orders', content: '# Orders\n' },
+      );
+      expect((await reqJson('POST', `/api/projects/${id}/feature-groups`, group)).status).toBe(201);
+      const created = await reqJson<{ pin: WorkbenchPinDto }>('POST', `/api/projects/${id}/pins`, pin);
+      expect(created.status).toBe(201);
+      expect(created.body.pin.projectId).toBe(id);
+      expect((await reqJson('POST', `/api/projects/${id}/pins/${pin.id}/replies`, { body: id })).status).toBe(201);
+    }
+    expect((await reqJson('PUT', `/api/projects/${projectId}/feature-groups`, {
+      groups: [group, { ...group, id: ` ${group.id} ` }],
+    })).status).toBe(409);
+    expect((await reqJson('DELETE', `/api/projects/${projectId}/pins/${pin.id}`)).status).toBe(200);
+    const remaining = await reqJson<{ pins: WorkbenchPinDto[] }>('GET', `/api/projects/${otherProjectId}/pins`);
+    expect(remaining.body.pins.map((item) => item.id)).toEqual([pin.id]);
+    expect(remaining.body.pins[0]?.replies.map((reply) => reply.body)).toEqual([otherProjectId]);
+  });
+
+  it('keeps draft checkpoints private to their creator on multi-user projects', async () => {
+    const { projectId, events, reqJson } = await setupHarness({ multiUser: true });
+    const path = `/api/projects/${projectId}/requirements/main/checkpoints`;
+    const owner = { 'x-test-user': 'author-a' };
+    const other = { 'x-test-user': 'author-b' };
+    const input = { label: 'Private checkpoint', draftMarkdown: '# Private work', sectionsSnapshot: [] };
+
+    expect((await reqJson('POST', path, input)).status).toBe(401);
+    const created = await reqJson<{ checkpoint: DraftCheckpointDto }>('POST', path, input, owner);
+    expect(created.status).toBe(201);
+    expect((await reqJson<{ checkpoints: DraftCheckpointDto[] }>('GET', path, undefined, owner)).body.checkpoints)
+      .toEqual([created.body.checkpoint]);
+    expect((await reqJson<{ checkpoints: DraftCheckpointDto[] }>('GET', path, undefined, other)).body.checkpoints)
+      .toEqual([]);
+    const rollbackPath = `${path}/${created.body.checkpoint.id}/rollback`;
+    expect((await reqJson('POST', rollbackPath, {}, other)).status).toBe(404);
+    expect((await reqJson('POST', rollbackPath, { expectedContentSha256: 'a'.repeat(64) }, owner)).status).toBe(409);
+    expect(events.filter((event) => event.payload.type === 'checkpoint-changed')).toEqual([]);
+  });
+
+  it('creates/deletes share links and enforces public vs team access and expiry on GET /api/share/:token', async () => {
+    const { db, projectId, events, requirementsDoc, reqJson } = await setupHarness({
+      multiUser: true,
+      allowProjectRead: (req) => req.get('x-test-user') === 'member-ok',
+    });
+
+    await requirementsDoc.create(
+      { projectId, metadata: null, actor: null, workspace: null },
+      { id: 'orders', title: 'Orders PRD', content: '# Orders PRD\n\n## Scope\nRead-only share.\n' },
+    );
+
+    const publicRes = await reqJson<{ shareLink: ShareLinkDto }>('POST', `/api/projects/${projectId}/share-links`, {
+      reqId: 'orders',
+      screenId: 'pages/orders.html',
+      access: 'public',
+      ttlHours: 24,
+    });
+    expect(publicRes.status).toBe(201);
+    expect(publicRes.body.shareLink.access).toBe('public');
+    expect(publicRes.body.shareLink.token.length).toBeGreaterThanOrEqual(24);
+
+    const teamRes = await reqJson<{ shareLink: ShareLinkDto }>('POST', `/api/projects/${projectId}/share-links`, {
+      reqId: 'orders',
+      access: 'team',
+    });
+    expect(teamRes.status).toBe(201);
+
+    const expiredLink = createShareLink(db, projectId, {
+      reqId: 'orders',
+      access: 'public',
+      expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+
+    // Bad format -> 400
+    expect((await reqJson('GET', '/api/share/bad!')).status).toBe(400);
+    // Missing -> 404
+    const notFound = await reqJson('GET', '/api/share/nonexistent_token_123456');
+    expect(notFound.status).toBe(404);
+    expect(notFound.body.error.code).toBe('SHARE_LINK_NOT_FOUND');
+    // Expired -> 410
+    const expired = await reqJson('GET', `/api/share/${expiredLink.token}`);
+    expect(expired.status).toBe(410);
+    expect(expired.body.error.code).toBe('SHARE_LINK_EXPIRED');
+
+    // Public metadata is resolvable without accessing the creator's working tree.
+    const pubResolved = await reqJson<ShareLinkResolveResponse>('GET', `/api/share/${publicRes.body.shareLink.token}`);
+    expect(pubResolved.status).toBe(200);
+    expect(pubResolved.headers.get('cache-control')).toBe('no-store');
+    expect(pubResolved.body.project).toEqual({ id: projectId, name: 'Workbench Test Project' });
+    expect(pubResolved.body.requirement).toBeNull();
+    expect(pubResolved.body.status).toBeNull();
+    expect(pubResolved.body.previewUrl).toBeNull();
+    expect(pubResolved.body.pages).toEqual([]);
+
+    // Team share link requires principal + project read authorization
+    const teamAnon = await reqJson('GET', `/api/share/${teamRes.body.shareLink.token}`);
+    expect(teamAnon.status).toBe(401);
+    expect(teamAnon.body.error.code).toBe('PRINCIPAL_REQUIRED');
+
+    const teamDenied = await reqJson('GET', `/api/share/${teamRes.body.shareLink.token}`, undefined, { 'x-test-user': 'outsider' });
+    expect(teamDenied.status).toBe(403);
+
+    const teamAllowed = await reqJson<ShareLinkResolveResponse>(
+      'GET',
+      `/api/share/${teamRes.body.shareLink.token}`,
+      undefined,
+      { 'x-test-user': 'member-ok' },
+    );
+    expect(teamAllowed.status).toBe(200);
+    expect(teamAllowed.body.shareLink.id).toBe(teamRes.body.shareLink.id);
+    expect(teamAllowed.body.status?.reqId).toBe('orders');
+    expect(teamAllowed.body.previewUrl).toBe(`/api/projects/${projectId}/preview/scope1/pages/orders.html`);
+    expect(teamAllowed.body.pages).toEqual(['pages/orders.html']);
+
+    const listLinks = await reqJson<{ shareLinks: ShareLinkDto[] }>(
+      'GET',
+      `/api/projects/${projectId}/share-links`,
+      undefined,
+      { 'x-test-user': 'member-ok' },
+    );
+    expect(listLinks.status).toBe(200);
+    expect(listLinks.body.shareLinks).toHaveLength(3);
+
+    const delLink = await reqJson('DELETE', `/api/projects/${projectId}/share-links/${publicRes.body.shareLink.id}`);
+    expect(delLink.status).toBe(200);
+
+    const afterDel = await reqJson('GET', `/api/share/${publicRes.body.shareLink.token}`);
+    expect(afterDel.status).toBe(404);
+
+    expect(events.filter((e) => e.payload.type === 'share-link-changed').map((e) => e.payload.action)).toEqual([
+      'created',
+      'created',
+      'deleted',
+    ]);
+  });
+});
