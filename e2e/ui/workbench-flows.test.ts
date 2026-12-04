@@ -289,6 +289,101 @@ test('opens an imported HTML prototype from its project before a requirement exi
   expect(errors).toEqual([]);
 });
 
+test('renders all Workbench routes in both languages and themes at 1440×900', async ({ page }, testInfo) => {
+  test.setTimeout(T.xlong * 5);
+  const projectId = randomUUID();
+  const projectName = '视觉验收项目';
+  const project = `/projects/${projectId}`;
+  const projectApi = `/api${project}`;
+  const reqId = 'models';
+  const requirementTitle = '模型服务验收';
+  const requirement = `${project}/req/${reqId}`;
+  const requirementApi = `${projectApi}/requirements/${reqId}`;
+  const runtimeErrors: string[] = [];
+  page.on('pageerror', (error) => runtimeErrors.push(error.message));
+  page.on('response', (response) => {
+    if (response.status() >= 500) runtimeErrors.push(`${response.status()} ${new URL(response.url()).pathname}`);
+  });
+
+  const created = await page.request.post('/api/projects', { data: { id: projectId, name: projectName, skillId: null } });
+  expect(created.ok(), await created.text()).toBeTruthy();
+  const draft = `# ${requirementTitle}\n\n## 验收标准\n按团队筛选模型。\n`;
+  const req = await page.request.post(`${projectApi}/requirements`, { data: { id: reqId, title: requirementTitle, content: draft } });
+  expect(req.status(), await req.text()).toBe(201);
+  const status = await page.request.get(requirementApi);
+  expect(status.ok(), await status.text()).toBeTruthy();
+  const { contentSha256 } = await status.json() as RequirementsStatusResponse;
+  const confirmed = await page.request.post(`${requirementApi}/confirm`, { data: { mode: 'direct', expectedContentSha256: contentSha256 } });
+  expect(confirmed.ok(), await confirmed.text()).toBeTruthy();
+  const changed = await page.request.put(`${requirementApi}/draft`, { data: { content: `${draft}\n## 详情\n展示已选模型的运行状态。\n` } });
+  expect(changed.ok(), await changed.text()).toBeTruthy();
+  const file = await page.request.post(`${projectApi}/files`, {
+    data: { name: 'index.html', content: '<!doctype html><meta charset="utf-8"><h1>模型服务</h1><p>按团队与运行状态筛选。</p>' },
+  });
+  expect(file.ok(), await file.text()).toBeTruthy();
+  const pin = await page.request.post(`${projectApi}/pins`, {
+    data: { reqId, screenId: 'index.html', layerLabel: '模型筛选', xPct: 25, yPct: 25, body: '核对筛选入口。' },
+  });
+  expect(pin.status(), await pin.text()).toBe(201);
+  const createdLink = await page.request.post(`${projectApi}/share-links`, { data: { reqId, screenId: 'index.html', access: 'team' } });
+  expect(createdLink.status(), await createdLink.text()).toBe(201);
+  const { shareLink } = await createdLink.json() as ShareLinkResponse;
+
+  const heading = (name: string | RegExp) => page.getByRole('heading', { name, exact: true });
+  const selectedTab = (name: RegExp) => page.getByRole('tab', { name, selected: true });
+  const views = [
+    { name: 'home', path: '/', ready: heading(/^(需求工作台|Requirement Workbench)$/u) },
+    { name: 'project', path: project, ready: heading(projectName) },
+    { name: 'intake', path: `${project}/new`, ready: heading(/^(对话式梳理需求|Conversational Intake)$/u) },
+    { name: 'document', path: `${requirement}?mode=document`, ready: heading(requirementTitle) },
+    { name: 'prototype', path: `${requirement}?mode=prototype&screen=index.html&tab=annotations`, ready: page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: '模型服务' }) },
+    { name: 'compare', path: `${requirement}?mode=compare&screen=index.html`, ready: page.getByRole('region', { name: /^(需求文档对照区|Requirement sections)$/u }) },
+    { name: 'review', path: `${requirement}?mode=review`, ready: page.getByTestId('wb-verification-report') },
+    { name: 'memory', path: `/memory?projectId=${projectId}`, ready: heading(/^(项目记忆库|Project Memory)$/u) },
+    { name: 'automation', path: `/automation?projectId=${projectId}`, ready: heading(/^(需求与原型自动化|Workflow Automation)$/u) },
+    { name: 'settings-agents', path: '/settings?section=agents', ready: selectedTab(/^(AI 代理|AI Agents)$/u) },
+    { name: 'settings-feishu', path: `/settings?section=feishu&projectId=${projectId}`, ready: selectedTab(/^(飞书授权与机器人|Feishu & Bot)$/u) },
+    { name: 'settings-design-system', path: '/settings?section=design-system', ready: selectedTab(/^(设计体系|Design System)$/u) },
+    { name: 'share', path: shareLink.url, ready: page.getByRole('region', { name: /^(需求文档|Requirement document)$/u }) },
+  ];
+
+  const shell = page.locator('.wb-shell');
+  const zhControl = page.getByRole('button', { name: /^(切换语言|Switch to English)$/u });
+  const enControl = page.getByRole('button', { name: /^(Switch language|切换中文)$/u });
+  const themeControl = page.getByRole('button', { name: /^(切换主题|Toggle theme|深色模式|Dark mode)$/u });
+  for (const view of views) {
+    await test.step(`Capture ${view.name} in four display modes`, async () => {
+      await page.goto(view.path);
+      await expect(view.ready).toBeVisible({ timeout: T.long });
+      if (view.name === 'prototype') {
+        await page.getByRole('button', { name: /图钉 #1|Pin #1/u }).click();
+        await expect(page.getByTestId('wb-pin-thread-popover')).toBeVisible();
+      }
+      for (const locale of ['zh', 'en'] as const) {
+        const currentControl = locale === 'zh' ? zhControl : enControl;
+        const switchControl = locale === 'zh' ? enControl : zhControl;
+        if (await switchControl.isVisible()) await switchControl.click();
+        await expect(currentControl).toBeVisible();
+        for (const theme of ['light', 'dark'] as const) {
+          if (await shell.getAttribute('data-theme') !== theme) await themeControl.click();
+          await expect(shell).toHaveAttribute('data-theme', theme);
+          await expect(view.ready).toBeVisible();
+          await expect(shell.locator('select')).toHaveCount(0);
+          const hasOverflow = await shell.evaluate((element) => element.scrollWidth > element.clientWidth + 1
+            || document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+          expect(hasOverflow, `${view.name} ${locale} ${theme} has horizontal overflow`).toBe(false);
+          await page.screenshot({
+            path: testInfo.outputPath(`workbench-visual-${view.name}-${locale}-${theme}-1440x900.png`),
+            animations: 'disabled',
+            style: 'nextjs-portal { visibility: hidden; }',
+          });
+        }
+      }
+    });
+  }
+  expect(runtimeErrors).toEqual([]);
+});
+
 async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, headers: Record<string, string> = {}, expectedDesignSystemId?: string) {
   const projectId = randomUUID();
   const projectPage = `/projects/${projectId}`;
