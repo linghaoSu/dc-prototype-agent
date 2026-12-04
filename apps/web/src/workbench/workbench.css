@@ -4315,3 +4315,27 @@
   color: var(--accent-contrast);
   cursor: pointer;
 }
+
+.wb-live-prototype-pin.wb-pin--resolved {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.wb-live-prototype-canvas .wb-pin-popover {
+  width: min(296px, calc(50% - 20px));
+  max-height: calc(50% - 12px);
+  overflow: auto;
+}
+
+.wb-live-pin-replies {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.wb-live-pin-form {
+  display: grid;
+  gap: 8px;
+}

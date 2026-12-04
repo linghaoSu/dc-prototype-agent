@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent } from 'react';
+import { useEffect, useState, type FormEvent, type MouseEvent } from 'react';
 import { fetchProjectPreviewBaseHref } from '../../providers/registry';
 import type { LayerPinAnnotation, PrototypeScreen, WorkbenchLocale } from '../types';
 
@@ -11,16 +11,101 @@ interface LivePrototypeStageProps {
   onTogglePinPlacement: () => void;
   onPlacePin: (xPct: number, yPct: number) => void;
   onSelectPin: (pin: LayerPinAnnotation) => void;
+  onClosePin: () => void;
+  onReplyPin: (pinId: string, message: string) => Promise<boolean>;
+  onToggleResolvePin: (pinId: string) => void | Promise<boolean>;
+}
+
+interface LivePinThreadProps {
+  pin: LayerPinAnnotation;
+  locale: WorkbenchLocale;
+  onClose: LivePrototypeStageProps['onClosePin'];
+  onReply: LivePrototypeStageProps['onReplyPin'];
+  onToggleResolve: LivePrototypeStageProps['onToggleResolvePin'];
+}
+
+function LivePinThread({ pin, locale, onClose, onReply, onToggleResolve }: LivePinThreadProps) {
+  const isZh = locale === 'zh';
+  const [reply, setReply] = useState('');
+  const [pending, setPending] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!reply.trim() || pending) return;
+    setPending(true);
+    try {
+      if (await onReply(pin.id, reply.trim())) setReply('');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div
+      data-testid="wb-pin-thread-popover"
+      role="dialog"
+      aria-label={`#${pin.pinNumber} ${pin.layerLabel[locale]}`}
+      className={[
+        'wb-pin-popover', 'wb-pin-popover--thread',
+        pin.xPct > 50 ? 'wb-pin-popover--flip-x' : '',
+        pin.yPct > 50 ? 'wb-pin-popover--flip-y' : '',
+      ].filter(Boolean).join(' ')}
+      style={{ left: `${pin.xPct}%`, top: `${pin.yPct}%` }}
+      onKeyDown={(event) => { if (event.key === 'Escape') onClose(); }}
+    >
+      <div className="wb-pin-popover-head">
+        <strong className="wb-pin-popover-layer">#{pin.pinNumber} · {pin.layerLabel[locale]}</strong>
+        <button type="button" className="wb-btn wb-btn--ghost wb-btn--xs" onClick={onClose}>
+          {isZh ? '关闭' : 'Close'}
+        </button>
+      </div>
+      <span className="wb-pin-popover-meta">{pin.author} · {pin.createdAt}</span>
+      <p className="wb-pin-popover-body">{pin.body}</p>
+      {(pin.replies ?? []).length > 0 && (
+        <ul className="wb-live-pin-replies">
+          {pin.replies?.map((item) => (
+            <li key={item.id}>
+              <span className="wb-pin-popover-meta">{item.author} · {item.createdAt}</span>
+              <p className="wb-pin-popover-body">{item.body}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form className="wb-live-pin-form" onSubmit={(event) => void submit(event)}>
+        <textarea
+          className="wb-pin-popover-input"
+          aria-label={isZh ? '图钉回复' : 'Pin reply'}
+          rows={2}
+          disabled={pending}
+          value={reply}
+          onChange={(event) => setReply(event.target.value)}
+        />
+        <div className="wb-pin-popover-actions">
+          <button type="button" className="wb-btn wb-btn--ghost wb-btn--xs" disabled={pending}
+            onClick={() => void onToggleResolve(pin.id)}>
+            {pin.resolved ? (isZh ? '重新打开' : 'Reopen') : (isZh ? '标记已解决' : 'Resolve')}
+          </button>
+          <button type="submit" className="wb-btn-primary wb-btn-sm" disabled={pending || !reply.trim()}>
+            {isZh ? '发送回复' : 'Send reply'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
 }
 
 export function LivePrototypeStage({
   screen, locale, pins, placing, activePinId, onTogglePinPlacement, onPlacePin, onSelectPin,
+  onClosePin, onReplyPin, onToggleResolvePin,
 }: LivePrototypeStageProps) {
-  const [result, setResult] = useState<{ projectId: string; file: string; url: string | null } | null>(null);
+  const [result, setResult] = useState<{ projectId: string; file: string; mtime: number | undefined; url: string | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const file = screen?.id;
   const projectId = screen?.projectId;
-  const current = result?.projectId === projectId && result?.file === file ? result : null;
+  const mtime = screen?.previewMtime;
+  const current = result?.projectId === projectId && result?.file === file && result?.mtime === mtime ? result : null;
+  const screenPins = pins.filter((pin) => pin.screenId === file);
+  const activePin = placing ? null : screenPins.find((pin) => pin.id === activePinId);
   const isZh = locale === 'zh';
 
   useEffect(() => {
@@ -29,10 +114,12 @@ export function LivePrototypeStage({
     void fetchProjectPreviewBaseHref(projectId, file).then((scope) => {
       if (!currentRequest) return;
       const filename = file.split('/').at(-1)!;
-      setResult({ projectId, file, url: scope ? new URL(encodeURIComponent(filename), scope.href).href : null });
+      const url = scope ? new URL(encodeURIComponent(filename), scope.href) : null;
+      if (url && mtime !== undefined) url.searchParams.set('v', String(mtime));
+      setResult({ projectId, file, mtime, url: url?.href ?? null });
     });
     return () => { currentRequest = false; };
-  }, [attempt, file, projectId]);
+  }, [attempt, file, mtime, projectId]);
 
   function place(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail === 0) {
@@ -66,19 +153,23 @@ export function LivePrototypeStage({
           <iframe title={screen.name[locale]} src={current.url} sandbox="allow-scripts" referrerPolicy="no-referrer" />
           {placing ? <button className="wb-live-prototype-placement" type="button" onClick={place}
             aria-label={isZh ? '在此处放置图钉' : 'Place the pin here'} /> : null}
-          {pins.filter((pin) => pin.screenId === screen.id).map((pin) => (
+          {screenPins.map((pin) => (
             <button
               key={pin.id}
               type="button"
-              className="wb-live-prototype-pin"
+              className={`wb-live-prototype-pin${pin.resolved ? ' wb-pin--resolved' : ''}`}
               aria-label={`${isZh ? '图钉' : 'Pin'} #${pin.pinNumber}`}
-              aria-pressed={activePinId === pin.id}
+              aria-expanded={activePin?.id === pin.id}
               title={pin.body}
               onClick={() => onSelectPin(pin)}
               style={{ left: `${pin.xPct}%`, top: `${pin.yPct}%` }}>
               {pin.pinNumber}
             </button>
           ))}
+          {activePin ? (
+            <LivePinThread key={activePin.id} pin={activePin} locale={locale} onClose={onClosePin}
+              onReply={onReplyPin} onToggleResolve={onToggleResolvePin} />
+          ) : null}
         </div>
       )}
     </section>

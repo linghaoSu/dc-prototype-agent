@@ -18,6 +18,7 @@ export async function listLivePrototypeScreens(projectId: string, signal: AbortS
     const links = page?.links.filter((link) => !link.archived) ?? [];
     return {
       id: file.name,
+      previewMtime: file.mtime,
       projectId,
       reqId: links[0]?.reqId ?? 'main',
       name: both(file.name),

@@ -128,6 +128,7 @@ export interface PrototypeScreen {
   description: LocalizedText;
   status: PrototypeScreenStatus;
   kind: 'screen' | 'drawer' | 'dialog';
+  previewMtime?: number;
   dependencies: PrototypeDependencyRef[];
   changedSections?: Array<{ reqId: string; toVersion: number; sectionTitles: string[] }>;
   /** Data-driven schema rows separated from template markup. */

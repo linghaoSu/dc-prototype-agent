@@ -69,10 +69,33 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await page.getByPlaceholder(/输入针对该原型层级的修改批注|Write pin feedback/).fill(pinText);
   await page.getByRole('button', { name: /保存标点|Save Pin/ }).click();
   const marker = page.getByRole('button', { name: /图钉 #1|Pin #1/ });
+  const pinThread = page.getByTestId('wb-pin-thread-popover');
+  const pinReply = '筛选操作已核对。';
   await expect(marker).toBeVisible();
+  await marker.click();
+  await expect(pinThread.getByText(pinText, { exact: true })).toBeVisible();
+  await pinThread.getByRole('textbox', { name: '图钉回复' }).fill(pinReply);
+  await pinThread.getByRole('button', { name: '发送回复' }).click();
+  await expect(pinThread.getByText(pinReply, { exact: true })).toBeVisible();
+  await pinThread.getByRole('button', { name: '标记已解决' }).click();
+  await expect(pinThread.getByRole('button', { name: '重新打开' })).toBeVisible();
+
   await page.reload();
   await expect(marker).toBeVisible({ timeout: T.long });
-  await expect(page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: previewText })).toBeVisible({ timeout: T.long });
+  const previewFrame = page.frameLocator('iframe[title="index.html"]');
+  await expect(previewFrame.getByRole('heading', { name: previewText })).toBeVisible({ timeout: T.long });
+  await marker.click();
+  await expect(pinThread.getByText(pinReply, { exact: true })).toBeVisible();
+  await expect(pinThread.getByRole('button', { name: '重新打开' })).toBeVisible();
+  await screenshot('prototype-pin-thread');
+  await pinThread.getByRole('button', { name: '关闭', exact: true }).click();
+
+  const livePreviewText = '订单原型已更新';
+  const updatePreview = await page.request.post(`${projectPath}/files`, {
+    data: { name: 'index.html', content: `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><body><main><h1>${previewText}</h1><p>${livePreviewText}</p></main></body></html>` },
+  });
+  expect(updatePreview.ok(), await updatePreview.text()).toBeTruthy();
+  await expect(previewFrame.getByText(livePreviewText, { exact: true })).toBeVisible({ timeout: T.long });
   await screenshot('prototype');
 
   await page.goto(`/automation?projectId=${projectId}`);

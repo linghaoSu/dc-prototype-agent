@@ -66,7 +66,7 @@ export interface ContextPanelProps {
   onToggleResolveComment: (commentId: string) => void;
   onReplyComment: (commentId: string, body: string) => void | Promise<boolean>;
   onToggleResolvePin: (pinId: string) => void;
-  onReplyPin?: (pinId: string, body: string) => void;
+  onReplyPin?: (pinId: string, body: string) => void | Promise<boolean>;
   onBatchSendToAi?: (payload: { pinIds: string[]; commentIds: string[] }) => void;
 }
 
@@ -218,19 +218,15 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
   const handleSubmitReply = (kind: 'comment' | 'pin', id: string) => {
     const trimmed = replyText.trim();
     if (!trimmed || replyPending) return;
-    if (kind === 'comment') {
-      const submission = onReplyComment(id, trimmed);
-      if (submission) {
-        setReplyPending(true);
-        void submission.then((saved) => {
-          if (!saved) return;
-          setReplyText((current) => current.trim() === trimmed ? '' : current);
-          setReplyTargetId((current) => current === id ? null : current);
-        }, () => {}).finally(() => setReplyPending(false));
-        return;
-      }
-    } else {
-      onReplyPin?.(id, trimmed);
+    const submission = kind === 'comment' ? onReplyComment(id, trimmed) : onReplyPin?.(id, trimmed);
+    if (submission) {
+      setReplyPending(true);
+      void submission.then((saved) => {
+        if (!saved) return;
+        setReplyText('');
+        setReplyTargetId((current) => current === `${kind}:${id}` ? null : current);
+      }, () => {}).finally(() => setReplyPending(false));
+      return;
     }
     setReplyText('');
     setReplyTargetId(null);
@@ -758,6 +754,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                           <button
                             type="button"
                             className="wb-btn wb-btn--ghost wb-btn--xs"
+                            disabled={replyPending}
                             onClick={() => {
                               setReplyTargetId(isReplying ? null : replyKey);
                               setReplyText('');
@@ -777,13 +774,14 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                             type="text"
                             className="wb-input wb-input--sm"
                             value={replyText}
+                            disabled={replyPending}
                             onChange={(e) => setReplyText(e.target.value)}
                             placeholder={locale === 'en' ? 'Write a reply…' : '输入回复内容…'}
                           />
                           <button
                             type="button"
                             className="wb-btn wb-btn--primary wb-btn--xs"
-                            disabled={!replyText.trim()}
+                            disabled={replyPending || !replyText.trim()}
                             onClick={() => handleSubmitReply('pin', pin.id)}
                           >
                             {locale === 'en' ? 'Send' : '发送'}
@@ -884,6 +882,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                         <button
                           type="button"
                           className="wb-btn wb-btn--ghost wb-btn--xs"
+                          disabled={replyPending}
                           onClick={() => {
                             setReplyTargetId(isReplying ? null : replyKey);
                             setReplyText('');

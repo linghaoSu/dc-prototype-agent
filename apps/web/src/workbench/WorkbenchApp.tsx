@@ -2245,12 +2245,12 @@ export function WorkbenchApp({
       return;
     }
     const pin = projectPins.find((item) => item.id === id);
-    if (pin) void persistPin(() => patchWorkbenchPin(pin.projectId, pin.id, { resolved: !pin.resolved }));
+    return pin ? persistPin(() => patchWorkbenchPin(pin.projectId, pin.id, { resolved: !pin.resolved })) : undefined;
   }, [persistPin, projectPins, skipRemoteHydration]);
 
-  const handleReplyPin = useCallback((id: string, body: string) => {
+  const handleReplyPin = useCallback(async (id: string, body: string) => {
     const pin = projectPins.find((item) => item.id === id);
-    if (pin) void persistPin(() => replyWorkbenchPin(pin.projectId, pin.id, body));
+    return pin ? persistPin(() => replyWorkbenchPin(pin.projectId, pin.id, body)) : false;
   }, [persistPin, projectPins]);
 
   const handleSavePendingPin = useCallback(
@@ -2398,6 +2398,9 @@ export function WorkbenchApp({
       pins={projectPins}
       placing={pinPlacementMode}
       activePinId={activePinId}
+      onClosePin={() => setActivePinId(null)}
+      onReplyPin={handleReplyPin}
+      onToggleResolvePin={handleToggleResolvePin}
       onTogglePinPlacement={() => {
         setPinPlacementMode((previous) => !previous);
         setPendingPin(null);
