@@ -155,6 +155,8 @@ describe('Wave 4A persistence & daemon hydration', () => {
 
   it('soft-hydrates daemon projects & Feishu targets and stays resilient when backend rejects', async () => {
     const readDocument = workbenchDocument('daemon-billing-portal', 'billing-cycle', '计费周期');
+    let submittedReply: string | null = null;
+    let writeAttempts = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.endsWith('/api/projects')) {
@@ -205,6 +207,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
                     text: '请补充按小时结算的精度说明',
                     createdAt: '2026-12-03T01:02:00Z',
                   },
+                  ...(submittedReply ? [{ replyId: 'rep-remote', text: submittedReply, userId: 'ou_author' }] : []),
                 ],
               },
             ],
@@ -213,6 +216,11 @@ describe('Wave 4A persistence & daemon hydration', () => {
         );
       }
       if (url.includes('/comments') && init?.method === 'POST') {
+        writeAttempts += 1;
+        if (writeAttempts === 1) {
+          return new Response(JSON.stringify({ error: { code: 'OFFLINE', message: 'offline' } }), { status: 503 });
+        }
+        submittedReply = JSON.parse(String(init.body)).text;
         return new Response(
           JSON.stringify({ action: 'reply', commentId: 'fc-remote-hydrated', replyId: 'rep-remote' }),
           { status: 200, headers: { 'content-type': 'application/json' } },
@@ -244,21 +252,19 @@ describe('Wave 4A persistence & daemon hydration', () => {
       expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('/api/projects'))).toBe(true);
     });
 
-    // Replying to a comment updates UI optimistically and invokes the Feishu comment API.
+    // Keep the unsent reply visible until Feishu accepts it.
     const replyButtons = await screen.findAllByRole('button', { name: '回复' });
     fireEvent.click(replyButtons[replyButtons.length - 1]!);
     const replyInput = screen.getByPlaceholderText('输入评论回复…');
     fireEvent.change(replyInput, { target: { value: '已按评审意见补充冷却窗口' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await screen.findByText(/无法更新飞书评论/);
+    expect(screen.getByPlaceholderText('输入评论回复…')).toHaveValue('已按评审意见补充冷却窗口');
+    await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
 
-    await waitFor(() => {
-      expect(
-        fetchMock.mock.calls.some(
-          (call) => String(call[0]).includes('/comments') && call[1]?.method === 'POST',
-        ),
-      ).toBe(true);
-    });
-    expect(screen.getByText('已按评审意见补充冷却窗口')).toBeTruthy();
+    expect(await screen.findByText('已按评审意见补充冷却窗口')).toBeTruthy();
+    expect(writeAttempts).toBe(2);
   });
 
   it('places pins via inline floating canvas popover and opens floating thread popover on pin click', async () => {
