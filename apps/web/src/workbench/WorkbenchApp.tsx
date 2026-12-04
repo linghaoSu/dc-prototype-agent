@@ -1,4 +1,5 @@
 import {
+  DESIGN_LOOM_PRODUCT,
   renderWorkbenchSectionsToMarkdown,
   type DevTicketDto,
   type DraftCheckpointDto,
@@ -10,7 +11,7 @@ import {
   type Routine,
   type WorkbenchPinDto,
 } from '@open-design/contracts';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FeishuLinkStatus } from '@open-design/contracts';
 import './workbench.css';
 import {
@@ -55,6 +56,7 @@ import { buildWorkbenchPath, parseWorkbenchRoute } from './workbench-router';
 import { readWorkbenchRequirementDraft, workbenchRequirementFromStatus } from './requirement-draft';
 import { listLivePrototypeScreens, mapLivePin } from './project-prototypes';
 import { LivePrototypeStage } from './components/LivePrototypeStage';
+import { LiveWorkbenchDesignSystems } from './components/LiveWorkbenchSettings';
 import { WorkbenchShell, type WorkbenchBreadcrumb } from './components/WorkbenchShell';
 import { ProductFeatureTree, type FeatureTreeFilter } from './components/ProductFeatureTree';
 import { DocumentStage, type PrdCheckKey } from './components/DocumentStage';
@@ -73,6 +75,7 @@ import {
 import { ContextPanel, type PendingPinDraft } from './components/ContextPanel';
 import { WorkbenchDropdown } from './components/WorkbenchDropdown';
 import { HandoffExportModal, ShareLinkModal, SketchEditorModal, type SketchSavePayload } from './components/WorkbenchTools';
+import { LiveShareLinkModal } from './components/LiveShareLinkModal';
 import { WorkbenchHomeView, type WorkbenchComposerAttachment } from './views/WorkbenchHomeView';
 import { ProjectOverviewView } from './views/ProjectOverviewView';
 import {
@@ -117,6 +120,7 @@ import {
   updateWorkbenchRoutine,
 } from '../providers/workbench-routines';
 import { fetchAgents } from '../providers/registry';
+import { createWorkbenchMemory, deleteWorkbenchMemory, loadWorkbenchMemories } from '../providers/workbench-memory';
 import {
   createWorkbenchTicket,
   importWorkbenchIntake,
@@ -188,6 +192,9 @@ import type {
 } from './types';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+const AccountSection = lazy(() =>
+  import('../components/settings/account/AccountSection').then((module) => ({ default: module.AccountSection })),
+);
 
 function mapWorkbenchCheckpoint(checkpoint: DraftCheckpointDto): DraftCheckpoint {
   return {
@@ -417,12 +424,16 @@ export function WorkbenchApp({
   const intakePending = useRef(false);
   const projectPlanEpoch = useRef(0);
   const [routinePending, setRoutinePending] = useState(false);
+  const [remoteMemories, setRemoteMemories] = useState<MemoryEntry[]>([]);
+  const [memoryBusy, setMemoryBusy] = useState(false);
+  const memoryRequest = useRef(false);
+  const memoryEpoch = useRef(0);
   const routineRequest = useRef(false);
   const routineEpoch = useRef(0);
   const [pendingJobs] = useState<PendingJobItem[]>(() => skipRemoteHydration ? INITIAL_JOBS : []);
 
   const [agents, setAgents] = useState<WorkbenchAgentConfig[]>(
-    () => persisted?.agents ?? INITIAL_AGENTS,
+    () => persisted?.agents ?? (skipRemoteHydration ? INITIAL_AGENTS : mapDaemonAgentsToWorkbench([])),
   );
   const [activeAgent, setActiveAgent] = useState<AgentProviderId>(
     () => persisted?.activeAgent ?? 'codex',
@@ -664,7 +675,7 @@ export function WorkbenchApp({
           }));
         }
 
-        if (Array.isArray(remoteAgents) && remoteAgents.length > 0) {
+        if (Array.isArray(remoteAgents)) {
           const mappedAgents = mapDaemonAgentsToWorkbench(remoteAgents);
           setAgents(mappedAgents);
           const connected = mappedAgents.find((item) => item.status === 'connected');
@@ -725,6 +736,47 @@ export function WorkbenchApp({
     () => projects.filter((project) => daemonProjectIds.includes(project.id)),
     [daemonProjectIds, projects],
   );
+  const memoryProjectId = route.page === 'memory' && !skipRemoteHydration
+    ? (liveProjects.find((project) => project.id === (route.projectId ?? activeProject.id)) ?? liveProjects[0])?.id
+    : undefined;
+
+  useEffect(() => {
+    if (!memoryProjectId) return;
+    const controller = new AbortController();
+    const epoch = memoryEpoch.current;
+    void loadWorkbenchMemories(memoryProjectId, controller.signal).then(
+      (result) => {
+        if (!controller.signal.aborted && memoryEpoch.current === epoch) {
+          setRemoteMemories((previous) => [
+            ...previous.filter((item) => item.projectId !== memoryProjectId), ...result.memories,
+          ]);
+        }
+      },
+      (error: Error) => {
+        if (!controller.signal.aborted) pushNotice('warning', isZh ? '无法读取项目记忆：' + error.message : 'Could not load project memory: ' + error.message);
+      },
+    );
+    return () => controller.abort();
+  }, [isZh, memoryProjectId, pushNotice]);
+
+  async function mutateMemory(operation: (projectId: string) => Promise<void>) {
+    if (!memoryProjectId || memoryRequest.current) return false;
+    memoryRequest.current = true;
+    memoryEpoch.current += 1;
+    setMemoryBusy(true);
+    try {
+      await operation(memoryProjectId);
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '项目记忆操作失败：' + message : 'Project memory action failed: ' + message);
+      return false;
+    } finally {
+      memoryRequest.current = false;
+      setMemoryBusy(false);
+    }
+  }
+
   const botProjectId = route.page === 'settings' && !skipRemoteHydration
     ? (liveProjects.find((project) => project.id === (botProjectSelection ?? activeProject.id)) ?? liveProjects[0])?.id
     : undefined;
@@ -1372,7 +1424,7 @@ export function WorkbenchApp({
           {
             id: assistantMsgId,
             role: 'assistant',
-            author: `OpenDesign AI (${targetAgent})`,
+            author: `${DESIGN_LOOM_PRODUCT.name} AI (${targetAgent})`,
             text: isZh ? '正在连接后台代理执行…' : 'Connecting to daemon agent...',
             createdAt: new Date().toISOString().slice(0, 10),
           },
@@ -2154,6 +2206,7 @@ export function WorkbenchApp({
   }, [route.page, activeProject.id, activeProject.name, activeReq.title, locale, isZh]);
 
   const activeShareLink = useMemo(() => {
+    if (!skipRemoteHydration) return null;
     const existing = shareLinks[activeProject.id];
     if (existing) return existing;
     return {
@@ -2167,7 +2220,7 @@ export function WorkbenchApp({
           ? `${window.location.origin}/share/${activeProject.id}?screen=${activeScreen?.id ?? ''}`
           : `/share/${activeProject.id}`,
     };
-  }, [shareLinks, activeProject.id, activeScreen?.id]);
+  }, [skipRemoteHydration, shareLinks, activeProject.id, activeScreen?.id]);
 
   const livePrototypeStage = !skipRemoteHydration && route.page === 'requirement' ? (
     <LivePrototypeStage
@@ -2383,16 +2436,35 @@ export function WorkbenchApp({
       {route.page === 'memory' ? (
         <MemoryView
           locale={locale}
-          projects={projects}
-          selectedProjectId={activeProject.id}
-          memories={memories}
+          projects={skipRemoteHydration ? projects : liveProjects}
+          selectedProjectId={skipRemoteHydration ? activeProject.id : memoryProjectId}
+          memories={skipRemoteHydration ? memories : remoteMemories}
+          busy={memoryBusy}
+          {...(!skipRemoteHydration ? { onSelectProject: (id) => navigate({ page: 'memory', projectId: id }) } : {})}
           onAddMemory={(entry) => {
+            if (!skipRemoteHydration) {
+              return mutateMemory(async (projectId) => {
+                const { memory } = await createWorkbenchMemory(projectId, {
+                  title: entry.title, description: entry.description,
+                });
+                setRemoteMemories((previous) => [memory, ...previous]);
+              });
+            }
             setMemories((prev) => [
               { id: `mem-${Date.now().toString(36)}`, ...entry, source: 'manual', updatedAt: '2026-12-02' },
               ...prev,
             ]);
           }}
-          onDeleteMemory={(id) => setMemories((prev) => prev.filter((m) => m.id !== id))}
+          onDeleteMemory={(id) => {
+            if (!skipRemoteHydration) {
+              void mutateMemory(async (projectId) => {
+                await deleteWorkbenchMemory(projectId, id);
+                setRemoteMemories((previous) => previous.filter((entry) => entry.id !== id || entry.projectId !== projectId));
+              });
+              return;
+            }
+            setMemories((prev) => prev.filter((m) => m.id !== id));
+          }}
         />
       ) : null}
 
@@ -2476,6 +2548,14 @@ export function WorkbenchApp({
           initialSection={route.section}
           agents={agents}
           feishuGate={feishuGate}
+          {...(!skipRemoteHydration ? {
+            liveAgentSettings: (
+              <Suspense fallback={<p role="status">{isZh ? '正在读取账号与凭据…' : 'Loading account and credentials…'}</p>}>
+                <AccountSection />
+              </Suspense>
+            ),
+            liveDesignSystemSettings: <LiveWorkbenchDesignSystems locale={locale} />,
+          } : {})}
           botSettings={skipRemoteHydration ? botSettings : currentBot?.config ?? {
             notifyOnReviewReady: false, notifyOnPrototypeOutdated: false, notifyOnCommentMention: false, enableBotChatCommand: false,
           }}
@@ -2567,7 +2647,7 @@ export function WorkbenchApp({
             );
           }}
           onImportDesignSystem={(name) => setImportedDesignSystems((prev) => [...prev, name])}
-          onResetLocalDraft={handleResetLocalDraft}
+          {...(skipRemoteHydration ? { onResetLocalDraft: handleResetLocalDraft } : {})}
         />
       ) : null}
 
@@ -3051,7 +3131,7 @@ export function WorkbenchApp({
         onExportComplete={() => pushNotice('success', isZh ? '交付包 ZIP 已导出' : 'Handoff ZIP exported')}
       />
 
-      <ShareLinkModal
+      {activeShareLink && <ShareLinkModal
         open={shareModalOpen}
         locale={locale}
         shareLink={activeShareLink}
@@ -3067,7 +3147,18 @@ export function WorkbenchApp({
             },
           }));
         }}
-      />
+      />}
+      {!skipRemoteHydration && shareModalOpen && currentDetail && (
+        <LiveShareLinkModal
+          key={`${currentDetail.item.projectId}/${currentDetail.item.id}`}
+          projectId={currentDetail.item.projectId}
+          reqId={currentDetail.item.id}
+          screenId={activeScreen?.projectId === currentDetail.item.projectId ? activeScreen.id : undefined}
+          title={currentDetail.item.title[locale]}
+          locale={locale}
+          onClose={() => setShareModalOpen(false)}
+        />
+      )}
     </WorkbenchShell>
   );
 }

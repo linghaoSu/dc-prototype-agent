@@ -125,6 +125,28 @@ export interface DraftCheckpointRollbackResponse {
   status: RequirementsStatusResponse;
 }
 
+// ---- Workbench Project Memory ----
+
+export interface WorkbenchMemoryCreateRequest {
+  title: LocalizedTextDto;
+  description: LocalizedTextDto;
+}
+
+export interface WorkbenchMemoryDto extends WorkbenchMemoryCreateRequest {
+  id: string;
+  projectId: string;
+  source: 'manual';
+  updatedAt: string;
+}
+
+export interface WorkbenchMemoryListResponse {
+  memories: WorkbenchMemoryDto[];
+}
+
+export interface WorkbenchMemoryResponse {
+  memory: WorkbenchMemoryDto;
+}
+
 // ---- Workbench Pins & Reply Threads ----
 
 export interface PinReplyDto {

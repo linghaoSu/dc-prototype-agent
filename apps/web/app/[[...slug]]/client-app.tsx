@@ -47,6 +47,15 @@ installChatScrollTakeover();
 // 操作说明(怎么开、怎么关、开了会失去什么)写在模块顶部的 docblock 里。
 installChatScrollExperiments();
 
+function AppLoading() {
+  return (
+    <div className="od-loading-shell">
+      <MatrixLoader />
+      <span>Loading {DESIGN_LOOM_PRODUCT.name}…</span>
+    </div>
+  );
+}
+
 // The product is a fully client-driven SPA — every component reads
 // localStorage, window.location, etc. — so we opt out of static-time
 // rendering for the entire tree. This keeps `next build --output export`
@@ -57,32 +66,23 @@ const App = dynamic(() => import('../../src/App').then((m) => m.App), {
   // Keeps the `od-loading-shell` class on the outer node: the white-screen
   // detector filters this whole subtree out by that class when deciding
   // whether the app really mounted (`src/observability/white-screen.ts`).
-  loading: () => (
-    <div className="od-loading-shell">
-      <MatrixLoader />
-      <span>Loading {DESIGN_LOOM_PRODUCT.name}…</span>
-    </div>
-  ),
+  loading: AppLoading,
 });
 
 const WorkbenchApp = dynamic(
   () => import('../../src/workbench/WorkbenchApp').then((m) => m.WorkbenchApp),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="od-loading-shell">
-        <MatrixLoader />
-        <span>Loading {DESIGN_LOOM_PRODUCT.name}…</span>
-      </div>
-    ),
-  },
+  { ssr: false, loading: AppLoading },
+);
+
+const SharedWorkbenchView = dynamic(
+  () => import('../../src/workbench/views/SharedWorkbenchView').then((m) => m.SharedWorkbenchView),
+  { ssr: false, loading: AppLoading },
 );
 
 function shouldUseLegacyShell(): boolean {
   if (typeof window === 'undefined') return false;
   const search = new URLSearchParams(window.location.search);
   if (search.get('legacy') === '1') return true;
-  if (window.location.pathname.startsWith('/share/')) return true;
   return false;
 }
 
@@ -90,6 +90,9 @@ function shouldUseLegacyShell(): boolean {
 // reports a principal (hot session expiry, `principal: null` at boot, hub 503).
 // Local mode passes straight through.
 export function ClientApp() {
+  const shareToken = typeof window === 'undefined' ? undefined
+    : /^\/share\/([A-Za-z0-9_-]{8,128})\/?$/u.exec(window.location.pathname)?.[1];
+  if (shareToken) return <SharedWorkbenchView key={shareToken} token={shareToken} />;
   const useLegacy = shouldUseLegacyShell();
   return (
     <LoginGate>

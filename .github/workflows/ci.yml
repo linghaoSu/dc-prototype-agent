@@ -11,6 +11,10 @@ on:
         description: Run the complete Workbench integration suites
         type: boolean
         default: false
+      workbench_e2e_name:
+        description: Optional Vitest test-name pattern for Workbench integration suites
+        type: string
+        default: ''
       workbench_browser:
         description: Run Workbench browser acceptance at 1440 by 900
         type: boolean
@@ -82,7 +86,14 @@ jobs:
         run: pnpm --filter @open-design/tools-od-hub build
       - name: Run Workbench integration suites
         if: inputs.workbench_e2e == true
-        run: pnpm --filter @open-design/e2e exec vitest run -c vitest.config.ts tests/workbench
+        env:
+          WORKBENCH_E2E_NAME: ${{ inputs.workbench_e2e_name }}
+        run: |
+          args=(run -c vitest.config.ts --testTimeout=120000 tests/workbench)
+          if [[ -n "$WORKBENCH_E2E_NAME" ]]; then
+            args+=(--testNamePattern="$WORKBENCH_E2E_NAME")
+          fi
+          pnpm --filter @open-design/e2e exec vitest "${args[@]}"
 
       - name: Install Chromium and CJK fonts for Workbench acceptance
         if: inputs.workbench_browser == true
