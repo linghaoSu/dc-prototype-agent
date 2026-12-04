@@ -72,8 +72,8 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
     })]),
   });
   const proposalPath = '/api/automation-proposals';
-  const seeded = await Promise.all(['默认检查订单编号', '重复的订单检查'].map((title) =>
-    page.request.post(proposalPath, {
+  async function seedProposal(title: string) {
+    const response = await page.request.post(proposalPath, {
       data: {
         title,
         summary: '自动化运行提出的可复用规则。',
@@ -81,12 +81,14 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
         action: 'create',
         patch: { format: 'markdown', after: '优先检查缺失的订单编号。' },
       },
-    }),
-  ));
-  for (const response of seeded) expect(response.ok(), await response.text()).toBe(true);
-  const [acceptedProposal, rejectedProposal] = await Promise.all(seeded.map(async (response) =>
-    (await response.json() as AutomationEvolutionProposalResponse).proposal,
-  ));
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json() as AutomationEvolutionProposalResponse).proposal;
+  }
+  const [acceptedProposal, rejectedProposal] = await Promise.all([
+    seedProposal('默认检查订单编号'),
+    seedProposal('重复的订单检查'),
+  ]);
   await page.reload();
   const proposalReview = page.getByRole('region', { name: '我的待评审提案' });
   const acceptedRow = proposalReview.getByRole('listitem').filter({ hasText: acceptedProposal.title });
