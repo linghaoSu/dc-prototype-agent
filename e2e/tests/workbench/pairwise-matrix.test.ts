@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type { RequirementsPagesResponse, WorkbenchPinResponse } from '@open-design/contracts';
+import type { FeishuNotificationListResponse, RequirementsPagesResponse, WorkbenchPinResponse } from '@open-design/contracts';
 import {
   apiRequest,
   confirmDaemonRequirement,
@@ -208,26 +208,56 @@ describe('[Tier 3] Pairwise Cross-Feature Matrix (F1–F18)', () => {
     });
   });
 
-  it('[Tier 3][Pair 10][F5×F8] Requirement lock triggers Feishu bot notification delivery to FakeFeishuServer', async () => {
-    await withToolsDevWorkbench({ name: 'p10-f5-f8', withFeishu: true }, async ({ baseUrl, feishu }) => {
-      const project = await createDaemonProject(baseUrl, 'Pair F5xF8');
-      await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot`, {
-        method: 'PUT',
-        body: { enabled: true, webhookUrl: feishu!.webhookUrl('lock-hook'), events: ['requirement.locked'] },
-      });
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
-        method: 'POST',
-        body: { reqId: 'bot-req', titleI18n: { zh: '通知需求', en: 'Notify Req' }, sections: [] },
-      });
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements/bot-req/confirm`, {
-        method: 'POST',
-        body: { note: 'v1' },
-      });
-      await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot/notify`, {
-        method: 'POST',
-        body: { eventType: 'requirement.locked', title: 'Locked v1', body: 'bot-req locked' },
-      });
-      expect(feishu!.botNotifications).toHaveLength(1);
+  it('[Tier 3][Pair 10][F5×F8] Confirms a requirement and logs the enabled Feishu review notification result', async () => {
+    const deliveries: unknown[] = [];
+    let deliveryUnavailable = false;
+    await withToolsDevWorkbench({
+      name: 'p10-f5-f8',
+      multiUser: true,
+      feishuBotNotify: (body) => {
+        deliveries.push(body);
+        return deliveryUnavailable
+          ? { status: 503, body: { error: 'feishu_bot_delivery_failed' } }
+          : { status: 200, body: { delivered: true } };
+      },
+    }, async ({ baseUrl, authHeaders, hub }) => {
+      const project = await createDaemonProject(baseUrl, 'Pair F5xF8', authHeaders);
+      const bot = `/api/projects/${project.id}/feishu-bot`;
+      const log = async () => (await apiRequest<FeishuNotificationListResponse>(
+        baseUrl, `${bot}/notifications`, { headers: authHeaders },
+      )).json?.notifications;
+      const configure = async (notifyOnReviewReady: boolean) => {
+        const response = await apiRequest(baseUrl, bot, {
+          method: 'PUT', headers: authHeaders,
+          body: { enabled: true, chatId: 'oc_review', notifyOnReviewReady },
+        });
+        expect(response.status, response.text).toBe(200);
+      };
+      const confirm = async (id: string, title: string) => {
+        await createDaemonRequirement(baseUrl, project.id, { id, title, content: `# ${title}\n\nReview this draft.` }, authHeaders);
+        return confirmDaemonRequirement(baseUrl, project.id, id, authHeaders);
+      };
+
+      await configure(true);
+      const confirmed = await confirm('bot-req', 'Notify Req');
+      expect(confirmed.status.current).toBe(1);
+      await expect.poll(log).toContainEqual(expect.objectContaining({ eventType: 'review_ready', status: 'sent' }));
+      expect(deliveries).toEqual([expect.objectContaining({
+        channel: 'app', chatId: 'oc_review', eventType: 'review_ready', title: expect.stringContaining('Notify Req'),
+      })]);
+      expect(hub?.core.requestLog).toContainEqual(expect.objectContaining({
+        method: 'POST', path: '/api/v1/me/feishu/bot/notify', memberId: 'mem-wb-a',
+      }));
+
+      deliveryUnavailable = true;
+      const confirmedDuringOutage = await confirm('bot-failed', 'Notify During Outage');
+      expect(confirmedDuringOutage.status.current).toBe(1);
+      await expect.poll(log).toContainEqual(expect.objectContaining({ eventType: 'review_ready', status: 'failed' }));
+
+      await configure(false);
+      await confirm('bot-disabled', 'Notify Disabled');
+      expect(await log()).toHaveLength(2);
+      expect(deliveries).toHaveLength(2);
     });
   });
 

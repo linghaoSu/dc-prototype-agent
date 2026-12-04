@@ -243,6 +243,7 @@ export type CollabHubOptions = {
   hubUrl?: string;
   /** F14b: members treated as hub operators (`HUB_ADMIN_USERS`) for `PUT /workspaces/:id/settings`. */
   adminMemberIds?: readonly string[];
+  feishuBotNotify?: (body: unknown) => { status: number; body: unknown };
 };
 
 /** F14b: one lease of `GITLAB_ACCESS_TOKEN` as the fake recorded it (never the value). */

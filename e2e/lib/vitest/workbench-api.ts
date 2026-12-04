@@ -10,6 +10,7 @@ import {
   createCollabHubCore,
   listenCollabHub,
   type CollabHubCore,
+  type CollabHubOptions,
   type ListeningHubServer,
 } from '../collab-hub-core/index.ts';
 import { startFakeGitLab, type FakeGitLab } from '../collab-hub-core/fake-gitlab.ts';
@@ -155,6 +156,7 @@ export interface WorkbenchHarnessOptions {
   name: string;
   multiUser?: boolean;
   withFeishu?: boolean;
+  feishuBotNotify?: CollabHubOptions['feishuBotNotify'];
   withGitLab?: boolean;
   withAgents?: FakeAgentId[];
   dataDir?: string;
@@ -224,6 +226,7 @@ export async function withToolsDevWorkbench(
         clients: [memberA, memberB],
         includePersonalWorkspace: true,
         auth: { allowedRedirectOrigins: [] },
+        ...(options.feishuBotNotify ? { feishuBotNotify: options.feishuBotNotify } : {}),
       });
       hubServer = await listenCollabHub(hubCore);
 
@@ -343,13 +346,16 @@ export async function createDaemonRequirement(
   return response.json;
 }
 
-export async function confirmDaemonRequirement(baseUrl: string, projectId: string, reqId: string): Promise<RequirementsConfirmResponse> {
+export async function confirmDaemonRequirement(
+  baseUrl: string, projectId: string, reqId: string, headers: Record<string, string> = {},
+): Promise<RequirementsConfirmResponse> {
   const requirement = `/api/projects/${projectId}/requirements/${reqId}`;
-  const draft = await apiRequest<RequirementsStatusResponse>(baseUrl, requirement);
+  const draft = await apiRequest<RequirementsStatusResponse>(baseUrl, requirement, { headers });
   if (!draft.ok || !draft.json?.contentSha256) {
     throw new Error(`Reading the draft failed (${draft.status}): ${draft.text}`);
   }
   const result = await apiRequest<RequirementsConfirmResponse>(baseUrl, `${requirement}/confirm`, {
+    headers,
     body: { mode: 'direct', expectedContentSha256: draft.json.contentSha256 },
   });
   if (!result.ok || result.json?.outcome !== 'confirmed') {

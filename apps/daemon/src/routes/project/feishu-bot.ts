@@ -15,6 +15,7 @@ import {
   type FeishuNotificationDto,
   type FeishuNotificationListResponse,
   type IntegrationLocalizedText,
+  type RequirementsConfirmResponse,
   type SendFeishuBotNotificationRequest,
   type SendFeishuBotNotificationResponse,
   type UpdateFeishuBotConfigRequest,
@@ -171,6 +172,118 @@ function extractHubError(result: HubHttpResult): string {
   return `hub_http_${result.status}`;
 }
 
+type FeishuBotDeliveryDeps = Pick<ProjectFeishuBotRouteDeps,
+  'multiUser' | 'db' | 'hubTargetFor' | 'clearSessionCookie' | 'emitProjectEvent' | 'now'>;
+
+async function deliverNotification(
+  deps: FeishuBotDeliveryDeps, req: Request, res: Response | null, projectId: string, body: SendFeishuBotNotificationRequest,
+): Promise<SendFeishuBotNotificationResponse> {
+  const { eventType, title, body: textBody } = body;
+  const row = getFeishuBotConfig(deps.db, projectId);
+  const configDto = toConfigDto(row, projectId);
+  const timestamp = deps.now?.() ?? Date.now();
+  const targetDisplay = row?.chatId ?? (row?.webhookUrl ? 'webhook' : null);
+  const titleJson =
+    body.titleI18n && typeof body.titleI18n.zh === 'string' && typeof body.titleI18n.en === 'string'
+      ? JSON.stringify({ zh: body.titleI18n.zh, en: body.titleI18n.en })
+      : null;
+  const summaryJson =
+    body.summaryI18n && typeof body.summaryI18n.zh === 'string' && typeof body.summaryI18n.en === 'string'
+      ? JSON.stringify({ zh: body.summaryI18n.zh, en: body.summaryI18n.en })
+      : null;
+
+  const record = (
+    status: FeishuNotificationRow['status'],
+    delivered: boolean,
+    error: string | null,
+    reason?: string,
+  ): SendFeishuBotNotificationResponse => {
+    const notif: FeishuNotificationRow = {
+      id: `fn_${randomUUID()}`,
+      projectId,
+      eventType,
+      title,
+      titleJson,
+      body: textBody,
+      summaryJson,
+      target: targetDisplay,
+      status,
+      error,
+      createdAt: timestamp,
+    };
+    insertFeishuNotification(deps.db, notif);
+    deps.emitProjectEvent?.(projectId, { type: 'project-metadata-changed', projectId, at: timestamp });
+    return {
+      notification: toNotificationDto(notif),
+      delivered,
+      ...(reason ? { reason } : {}),
+    };
+  };
+
+  if (!isEventEnabled(configDto, eventType)) {
+    return record('disabled', false, 'Feishu bot or event trigger is disabled', 'disabled');
+  }
+
+  const effectiveWebhook = row?.webhookUrl ?? null;
+  const effectiveChatId = row?.chatId ?? null;
+  if (!effectiveWebhook && !effectiveChatId) {
+    return record('unconfigured', false, 'No Feishu webhook URL or chat ID configured', 'feishu_bot_unconfigured');
+  }
+
+  if (!deps.multiUser) {
+    return record('unconfigured', false, 'Feishu bot delivery requires a multi-user Hub', 'not_available_in_local_mode');
+  }
+  const outcome = deps.hubTargetFor(req);
+  if (!outcome.ok) {
+    return record('unconfigured', false, outcome.message, outcome.code);
+  }
+  if (!outcome.target.hub.feishu) {
+    return record('unconfigured', false, 'Hub has no Feishu bot integration configured', 'feishu_not_configured');
+  }
+
+  const result = await outcome.target.hub.feishu(outcome.target.controlKey, {
+    method: 'POST',
+    path: '/bot/notify',
+    body: {
+      channel: effectiveWebhook ? 'webhook' : 'app',
+      ...(effectiveWebhook ? { webhookUrl: effectiveWebhook } : {}),
+      ...(row?.webhookSecret ? { webhookSecret: row.webhookSecret } : {}),
+      ...(effectiveChatId ? { chatId: effectiveChatId } : {}),
+      eventType,
+      title,
+      summary: textBody,
+      ...(typeof body.actionUrl === 'string' && body.actionUrl.trim() ? { actionUrl: body.actionUrl.trim() } : {}),
+    },
+  });
+
+  if (result.status >= 200 && result.status < 300) {
+    return record('sent', true, null);
+  }
+  if (result.status === 401) {
+    outcome.target.onUnauthorized();
+    if (outcome.principal.via === 'cookie' && res) deps.clearSessionCookie(res);
+  }
+  const errCode = extractHubError(result);
+  const status = errCode === 'feishu_bot_unconfigured' || errCode === 'feishu_not_configured' ? 'unconfigured' : 'failed';
+  return record(status, false, errCode, errCode);
+}
+
+export async function notifyWorkbenchReviewReady(
+  deps: FeishuBotDeliveryDeps, req: Request, projectId: string, result: RequirementsConfirmResponse,
+): Promise<void> {
+  if (!deps.multiUser || result.outcome === 'pending') return;
+  const config = toConfigDto(getFeishuBotConfig(deps.db, projectId), projectId);
+  if (!config.events.includes('review_ready') || !isEventEnabled(config, 'review_ready')) return;
+  const { version, status } = result;
+  const titleI18n = { zh: `需求 v${version} · ${status.title}`, en: `Requirement v${version} · ${status.title}` };
+  const summaryI18n = result.outcome === 'in_review'
+    ? { zh: '需求版本已提交评审。', en: 'The requirement version was submitted for review.' }
+    : { zh: '需求版本已确认。', en: 'The requirement version was confirmed.' };
+  await deliverNotification(deps, req, null, projectId, {
+    eventType: 'review_ready', title: titleI18n.zh, titleI18n, body: summaryI18n.zh, summaryI18n,
+  });
+}
+
 export function registerProjectFeishuBotRoutes(app: Express, deps: ProjectFeishuBotRouteDeps): void {
   const now = deps.now ?? (() => Date.now());
 
@@ -297,100 +410,7 @@ export function registerProjectFeishuBotRoutes(app: Express, deps: ProjectFeishu
       return sendApiError(res, 400, 'VALIDATION_FAILED', 'title and body are required');
     }
 
-    const row = getFeishuBotConfig(deps.db, project.id);
-    const configDto = toConfigDto(row, project.id);
-    const timestamp = now();
-    const targetDisplay = row?.chatId ?? (row?.webhookUrl ? 'webhook' : null);
-    const titleJson =
-      body.titleI18n && typeof body.titleI18n.zh === 'string' && typeof body.titleI18n.en === 'string'
-        ? JSON.stringify({ zh: body.titleI18n.zh, en: body.titleI18n.en })
-        : null;
-    const summaryJson =
-      body.summaryI18n && typeof body.summaryI18n.zh === 'string' && typeof body.summaryI18n.en === 'string'
-        ? JSON.stringify({ zh: body.summaryI18n.zh, en: body.summaryI18n.en })
-        : null;
-
-    const recordAndRespond = (
-      status: FeishuNotificationRow['status'],
-      delivered: boolean,
-      error: string | null,
-      reason?: string,
-    ) => {
-      const notif: FeishuNotificationRow = {
-        id: `fn_${randomUUID()}`,
-        projectId: project.id,
-        eventType,
-        title,
-        titleJson,
-        body: textBody,
-        summaryJson,
-        target: targetDisplay,
-        status,
-        error,
-        createdAt: timestamp,
-      };
-      insertFeishuNotification(deps.db, notif);
-      deps.emitProjectEvent?.(project.id, { type: 'project-metadata-changed', projectId: project.id, at: timestamp });
-      const payload: SendFeishuBotNotificationResponse = {
-        notification: toNotificationDto(notif),
-        delivered,
-        ...(reason ? { reason } : {}),
-      };
-      res.json(payload);
-    };
-
-    if (!isEventEnabled(configDto, eventType)) {
-      recordAndRespond('disabled', false, 'Feishu bot or event trigger is disabled', 'disabled');
-      return;
-    }
-
-    const effectiveWebhook = row?.webhookUrl ?? null;
-    const effectiveChatId = row?.chatId ?? null;
-    if (!effectiveWebhook && !effectiveChatId) {
-      recordAndRespond('unconfigured', false, 'No Feishu webhook URL or chat ID configured', 'feishu_bot_unconfigured');
-      return;
-    }
-
-    if (!deps.multiUser) {
-      recordAndRespond('unconfigured', false, 'Feishu bot delivery requires a multi-user Hub', 'not_available_in_local_mode');
-      return;
-    }
-    const outcome = deps.hubTargetFor(req);
-    if (!outcome.ok) {
-      recordAndRespond('unconfigured', false, outcome.message, outcome.code);
-      return;
-    }
-    if (!outcome.target.hub.feishu) {
-      recordAndRespond('unconfigured', false, 'Hub has no Feishu bot integration configured', 'feishu_not_configured');
-      return;
-    }
-
-    const result = await outcome.target.hub.feishu(outcome.target.controlKey, {
-      method: 'POST',
-      path: '/bot/notify',
-      body: {
-        channel: effectiveWebhook ? 'webhook' : 'app',
-        ...(effectiveWebhook ? { webhookUrl: effectiveWebhook } : {}),
-        ...(row?.webhookSecret ? { webhookSecret: row.webhookSecret } : {}),
-        ...(effectiveChatId ? { chatId: effectiveChatId } : {}),
-        eventType,
-        title,
-        summary: textBody,
-        ...(typeof body.actionUrl === 'string' && body.actionUrl.trim() ? { actionUrl: body.actionUrl.trim() } : {}),
-      },
-    });
-
-    if (result.status >= 200 && result.status < 300) {
-      recordAndRespond('sent', true, null);
-      return;
-    }
-    if (result.status === 401) {
-      outcome.target.onUnauthorized();
-      if (outcome.principal.via === 'cookie') deps.clearSessionCookie(res);
-    }
-    const errCode = extractHubError(result);
-    const status = errCode === 'feishu_bot_unconfigured' || errCode === 'feishu_not_configured' ? 'unconfigured' : 'failed';
-    recordAndRespond(status, false, errCode, errCode);
+    return res.json(await deliverNotification(deps, req, res, project.id, { ...body, eventType, title, body: textBody }));
   });
 
   app.get('/api/projects/:id/feishu-bot/notifications', async (req, res) => {

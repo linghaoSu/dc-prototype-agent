@@ -29,6 +29,7 @@ import {
 } from '../projects.js';
 import { registerProjectFlowRoutes } from '../routes/project-flow.js';
 import { registerDevHandoffRoutes } from '../routes/project/dev-handoff.js';
+import { notifyWorkbenchReviewReady } from '../routes/project/feishu-bot.js';
 import { registerProjectSpecRoutes } from '../routes/project/spec.js';
 import { registerRequirementsDocRoutes } from '../routes/project/requirements.js';
 import { registerProjectWorkbenchRoutes } from '../routes/project/workbench.js';
@@ -267,6 +268,7 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
     },
   });
   const requirementsGitLab = host.requirementsGitLab;
+  const requirementsFeishu = host.requirementsFeishu;
   // One GitLab level lookup per requester and project per minute (the status read asks on every open).
   const memberLevels = new Map<string, { level: number; at: number }>();
   const memberLevelCached = async (actor: RunActor, project: GitLabProjectRecord): Promise<number | null> => {
@@ -311,8 +313,15 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
       if (!actor?.gitlab) return 'no-identity';
       return memberLevelCached(actor, project as unknown as GitLabProjectRecord);
     },
-    ...(host.requirementsFeishu
-      ? { feishuForRequest: (req, res) => createRequirementsFeishuDeps(req, res, host.requirementsFeishu!) }
+    ...(requirementsFeishu
+      ? {
+          feishuForRequest: (req, res) => createRequirementsFeishuDeps(req, res, requirementsFeishu),
+          notifyReviewReady: (req, projectId, result) => notifyWorkbenchReviewReady({
+            ...requirementsFeishu,
+            db: host.db,
+            emitProjectEvent: host.emitProjectEvent,
+          }, req, projectId, result),
+        }
       : {}),
   });
   registerProjectWorkbenchRoutes(host.app, {

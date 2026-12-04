@@ -30,7 +30,7 @@
 // `get_requirements` / `list_requirements`.
 
 import type { Express, Request, Response } from 'express';
-import { isValidRequirementId, type ApiErrorCode, type JsonValue, type RequirementsAlignRequest, type RequirementsConfirmRequest, type RequirementsCreateRequest, type RequirementsDraftRequest, type RequirementsDraftSaveRequest, type RequirementsReidRequest, type RequirementsUpdateRequest, type RequirementsWithdrawRequest } from '@open-design/contracts';
+import { isValidRequirementId, type ApiErrorCode, type JsonValue, type RequirementsAlignRequest, type RequirementsConfirmRequest, type RequirementsConfirmResponse, type RequirementsCreateRequest, type RequirementsDraftRequest, type RequirementsDraftSaveRequest, type RequirementsReidRequest, type RequirementsUpdateRequest, type RequirementsWithdrawRequest } from '@open-design/contracts';
 
 import { projectCaptureRouteContext, type ProjectCaptureRouteAuthorityDeps } from '../spec-snapshots.js';
 import { NativeWorkspaceAuthorityError } from '../../services/native-workspace-authority.js';
@@ -49,6 +49,7 @@ export interface RegisterRequirementsDocRoutesDeps extends ProjectCaptureRouteAu
   memberLevelForRequest?: (req: Request, project: { id: string; metadata?: Record<string, unknown> | null }) => Promise<number | null | undefined | 'no-identity'>;
   /** Request-bound Feishu Hub seam used when confirming a Feishu-backed requirement. */
   feishuForRequest?: (req: Request, res: Response, project: { id: string; metadata?: Record<string, unknown> | null }) => RequirementsFeishuDeps | Promise<RequirementsFeishuDeps | false | null> | null;
+  notifyReviewReady?: (req: Request, projectId: string, result: RequirementsConfirmResponse) => Promise<void>;
 }
 
 const VERSION_RE = /^[1-9][0-9]{0,5}$/;
@@ -200,7 +201,10 @@ export function registerRequirementsDocRoutes(app: Express, ctx: RegisterRequire
     if (feishu === false) return;
     if (body.includeOtherChanges !== undefined && typeof body.includeOtherChanges !== 'boolean') return sendApiError(res, 400, 'BAD_REQUEST', 'includeOtherChanges must be a boolean');
     const result = await ctx.requirementsDoc.confirm(context, { mode: body.mode, expectedContentSha256: body.expectedContentSha256, ...(body.note !== undefined ? { note: body.note } : {}), ...(body.includeOtherChanges === true ? { includeOtherChanges: true } : {}) }, gitlab, feishu);
-    return res.json(result);
+    res.json(result);
+    void ctx.notifyReviewReady?.(req, project.id, result).catch(() => {
+      console.warn('[requirements] Could not record Feishu review notification', { projectId: project.id, version: result.version });
+    });
   }));
 
   app.post('/api/projects/:id/requirements/:reqId/withdraw', handle(true, async (req, res, context, project) => {
