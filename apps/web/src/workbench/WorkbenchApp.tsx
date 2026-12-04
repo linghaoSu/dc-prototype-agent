@@ -34,7 +34,6 @@ import {
 import {
   clearPersistedWorkbenchState,
   loadPersistedWorkbenchState,
-  mergeRemoteFeishuComments,
   savePersistedWorkbenchState,
   type PersistedWorkbenchSnapshot,
 } from './persistence';
@@ -60,6 +59,7 @@ import {
 import { buildWorkbenchPath, parseWorkbenchRoute } from './workbench-router';
 import { readWorkbenchRequirementDraft, workbenchRequirementFromStatus } from './requirement-draft';
 import { listLivePrototypeScreens, mapLivePin } from './project-prototypes';
+import { useWorkbenchFeishuComments } from './use-feishu-comments';
 import { LivePrototypeStage } from './components/LivePrototypeStage';
 import { LiveWorkbenchDesignSystems } from './components/LiveWorkbenchSettings';
 import { WorkbenchShell, type WorkbenchBreadcrumb } from './components/WorkbenchShell';
@@ -100,7 +100,6 @@ import {
 import {
   fetchFeishuGate,
   fetchProjectFeishuTarget,
-  fetchRequirementComments,
   postRequirementComment,
   resolveRequirementComment,
   updateProjectFeishuTarget,
@@ -180,7 +179,6 @@ import type {
   DevTicketStatus,
   FeatureGroup,
   FeishuCommentItem,
-  FeishuCommentsStatus,
   FeishuGateSummary,
   FeishuNotificationEvent,
   LayerPinAnnotation,
@@ -444,12 +442,6 @@ function WorkbenchSurface({
   const [comments, setComments] = useState<FeishuCommentItem[]>(
     () => persisted?.comments ?? (skipRemoteHydration ? INITIAL_COMMENTS : []),
   );
-  const [remoteComments, setRemoteComments] = useState<{
-    scope: string;
-    revision: number;
-    items: FeishuCommentItem[] | null;
-  } | null>(null);
-  const [commentRefresh, setCommentRefresh] = useState(0);
   const commentMutationPending = useRef(false);
   const [memories, setMemories] = useState<MemoryEntry[]>(
     () => persisted?.memories ?? (skipRemoteHydration ? INITIAL_MEMORIES : []),
@@ -1141,6 +1133,19 @@ function WorkbenchSurface({
     setPrototypeRefresh((value) => value + 1);
   }, []);
 
+  const feishuDocToken = currentDetail?.status.feishu?.docToken ?? currentDetail?.status.feishuDoc?.token;
+  const notifyNewFeishuComments = useCallback(() => {
+    pushNotice('info', isZh ? '飞书文档有新的评论或回复' : 'New comments or replies in the Feishu document');
+  }, [isZh, pushNotice]);
+  const {
+    status: remoteFeishuCommentsStatus,
+    items: remoteComments,
+    refresh: refreshFeishuComments,
+  } = useWorkbenchFeishuComments({
+    projectId: liveProjectId, reqId: liveReqId, docToken: feishuDocToken, workspaceContext,
+    onNewComments: notifyNewFeishuComments,
+  });
+
   useProjectFileEvents(liveWorkbenchProjectId, Boolean(liveWorkbenchProjectId), (event) => {
     switch (event.type) {
       case 'feature-groups-changed':
@@ -1159,6 +1164,9 @@ function WorkbenchSurface({
       case 'pin-changed':
         setPinRefresh((value) => value + 1);
         break;
+      case 'project-metadata-changed':
+        if (feishuDocToken) refreshFeishuComments();
+        break;
       case 'share-link-changed':
         setShareRefresh((value) => value + 1);
         break;
@@ -1172,6 +1180,7 @@ function WorkbenchSurface({
       setRequirementRefresh((value) => value + 1);
       setPinRefresh((value) => value + 1);
       setShareRefresh((value) => value + 1);
+      if (feishuDocToken) refreshFeishuComments();
       refreshLivePrototypes(prototypeProjectId);
     },
   }, workspaceContext);
@@ -1181,9 +1190,6 @@ function WorkbenchSurface({
     ?? projectRequirements[0]
     ?? INITIAL_REQUIREMENTS[0]!;
   const activeChatKey = skipRemoteHydration ? activeReq.id : `${activeReq.projectId}/${activeReq.id}`;
-  const feishuDocToken = currentDetail?.status.feishu?.docToken ?? currentDetail?.status.feishuDoc?.token;
-  const commentScope = liveProjectId && liveReqId && feishuDocToken
-    ? JSON.stringify([liveProjectId, liveReqId, feishuDocToken]) : null;
   const detailError = requirementLoadError?.projectId === liveProjectId && requirementLoadError.reqId === liveReqId
     ? requirementLoadError.message : null;
 
@@ -1238,28 +1244,6 @@ function WorkbenchSurface({
     return () => controller.abort();
   }, [liveWorkbenchProjectId, workspaceContext]);
 
-  useEffect(() => {
-    if (!commentScope || !liveProjectId || !liveReqId) return;
-    const controller = new AbortController();
-    void fetchRequirementComments(liveProjectId, liveReqId, 'all', null, controller.signal).then(
-      ({ items }) => {
-        if (!controller.signal.aborted) {
-          setRemoteComments({
-            scope: commentScope,
-            revision: commentRefresh,
-            items: mergeRemoteFeishuComments([], liveReqId, items),
-          });
-        }
-      },
-      () => {
-        if (!controller.signal.aborted) {
-          setRemoteComments({ scope: commentScope, revision: commentRefresh, items: null });
-        }
-      },
-    );
-    return () => controller.abort();
-  }, [commentRefresh, commentScope, liveProjectId, liveReqId]);
-
   const syncLiveDraftToFeishu = useCallback(async (projectId: string, reqId: string) => {
     if (feishuDraftWritePending.current) return;
     feishuDraftWritePending.current = true;
@@ -1283,12 +1267,8 @@ function WorkbenchSurface({
     }
   }, [isZh, pushNotice]);
 
-  function refreshFeishuComments() {
-    setCommentRefresh((value) => value + 1);
-  }
-
   async function mutateLiveComment(operation: () => Promise<unknown>): Promise<boolean> {
-    if (!commentScope || commentMutationPending.current) return false;
+    if (remoteFeishuCommentsStatus === 'unbound' || commentMutationPending.current) return false;
     commentMutationPending.current = true;
     try {
       await operation();
@@ -1379,17 +1359,10 @@ function WorkbenchSurface({
     [activeVersionSections],
   );
 
-  const currentCommentResult = remoteComments && remoteComments.scope === commentScope && remoteComments.revision === commentRefresh
-    ? remoteComments : null;
-  let feishuCommentsStatus: FeishuCommentsStatus = 'ready';
-  if (!skipRemoteHydration) {
-    if (!commentScope) feishuCommentsStatus = 'unbound';
-    else if (!currentCommentResult) feishuCommentsStatus = 'loading';
-    else if (!currentCommentResult.items) feishuCommentsStatus = 'unavailable';
-  }
+  const feishuCommentsStatus = skipRemoteHydration ? 'ready' : remoteFeishuCommentsStatus;
   const activeComments = useMemo(
-    () => skipRemoteHydration ? comments.filter((c) => c.reqId === activeReq.id) : currentCommentResult?.items ?? [],
-    [activeReq.id, comments, currentCommentResult, skipRemoteHydration],
+    () => skipRemoteHydration ? comments.filter((c) => c.reqId === activeReq.id) : remoteComments ?? [],
+    [activeReq.id, comments, remoteComments, skipRemoteHydration],
   );
   const feishuCommentsChecked = feishuCommentsStatus === 'ready' || feishuCommentsStatus === 'unbound';
 
@@ -1711,9 +1684,9 @@ function WorkbenchSurface({
                 const item = mapLivePin(pin);
                 setPins((prev) => [...prev.filter((row) => row.id !== item.id || row.projectId !== item.projectId), item]);
               }),
-              ...resolveItemsOnSuccess.commentIds.map((commentId) => resolveRequirementComment(targetProjectId, targetReq.id, commentId, true)),
+              ...resolveItemsOnSuccess.commentIds.map((commentId) => resolveRequirementComment(targetProjectId, targetReq.id, commentId, true, workspaceContext)),
             ]);
-            if (resolveItemsOnSuccess.commentIds.length > 0) setCommentRefresh((value) => value + 1);
+            if (resolveItemsOnSuccess.commentIds.length > 0) refreshFeishuComments();
             if (outcomes.some((outcome) => outcome.status === 'rejected')) {
               pushNotice('warning', isZh ? '部分批注状态同步失败' : 'Some annotation statuses could not be synced');
             }
@@ -1746,7 +1719,7 @@ function WorkbenchSurface({
         }
       })();
     },
-    [activeReq, activeAgent, activeChatKey, chatByReq, isZh, route, locale, currentDetail, pushNotice, refreshLivePrototypes],
+    [activeReq, activeAgent, activeChatKey, chatByReq, isZh, route, locale, currentDetail, pushNotice, refreshFeishuComments, refreshLivePrototypes, workspaceContext],
   );
 
   useEffect(() => {
@@ -3442,14 +3415,14 @@ function WorkbenchSurface({
                   const target = activeComments.find((comment) => comment.id === cid);
                   if (!target) return;
                   if (!skipRemoteHydration) {
-                    void mutateLiveComment(() => resolveRequirementComment(activeReq.projectId, activeReq.id, cid, !target.resolved));
+                    void mutateLiveComment(() => resolveRequirementComment(activeReq.projectId, activeReq.id, cid, !target.resolved, workspaceContext));
                     return;
                   }
                   setComments((prev) => prev.map((c) => (c.id === cid ? { ...c, resolved: !c.resolved } : c)));
                 }}
                 onReplyComment={(cid, body) => {
                   if (!skipRemoteHydration) {
-                    return mutateLiveComment(() => postRequirementComment(activeReq.projectId, activeReq.id, { text: body, replyTo: cid }));
+                    return mutateLiveComment(() => postRequirementComment(activeReq.projectId, activeReq.id, { text: body, replyTo: cid }, workspaceContext));
                   }
                   setComments((prev) =>
                     prev.map((c) =>

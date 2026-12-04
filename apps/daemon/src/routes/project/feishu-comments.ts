@@ -36,6 +36,7 @@ import { sendApiError } from '../../http/api-errors.js';
 import { isGitLabBacked, isSafeId, readProjectFile } from '../../projects.js';
 import type { ProjectHistoryService } from '../../services/project-history/index.js';
 import { mapHubFailure } from '../user-settings.js';
+import { feishuCommentSyncEnabled } from './feishu-bot.js';
 
 export interface RegisterFeishuCommentsRoutesDeps {
   multiUser: boolean;
@@ -340,11 +341,13 @@ export function registerFeishuCommentsRoutes(app: Express, deps: RegisterFeishuC
         ? rawItems.filter((item) => item?.solved === true)
         : rawItems.filter((item) => item?.solved !== true);
 
+    const autoRefresh = feishuCommentSyncEnabled(deps.db, String(req.params.id));
     const payload: FeishuCommentsListResponse = {
       reqId: prepared.reqId,
       docToken: prepared.docToken,
       solved,
       items,
+      ...(autoRefresh ? { autoRefresh: true } : {}),
     };
     return res.json(payload);
   });

@@ -165,6 +165,11 @@ function isEventEnabled(config: FeishuBotConfigDto, eventType: FeishuBotEventTyp
   }
 }
 
+export function feishuCommentSyncEnabled(db: Database.Database, projectId: string): boolean {
+  const config = toConfigDto(getFeishuBotConfig(db, projectId), projectId);
+  return config.events.includes('comment_mention') && isEventEnabled(config, 'comment_mention');
+}
+
 function extractHubError(result: HubHttpResult): string {
   if ('error' in result) return result.error === 'timeout' ? 'hub_timeout' : 'hub_network_error';
   const body = (result as { body: unknown }).body;

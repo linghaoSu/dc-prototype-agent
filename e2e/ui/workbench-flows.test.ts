@@ -10,6 +10,7 @@ import type {
   ConversationResponse,
   FeatureGroupResponse,
   FeatureGroupsListResponse,
+  FeishuDocComment,
   FeishuRequirementDocResponse,
   FeishuRequirementDriftResponse,
   FeishuProjectTargetRequest,
@@ -554,13 +555,20 @@ test('shows current Feishu changes and only the affected prototype from the daem
     await route.fulfill({ response, json: { ...await response.json(), feishu: binding } });
   });
   let commentsAvailable = false;
+  let autoRefreshComments = true;
+  let commentReads = 0;
+  let providerComments: FeishuDocComment[] = [];
   const commentsPath = projectRequirementFeishuCommentsPath(projectId, 'orders');
   await page.route((url) => url.pathname === commentsPath, async (route) => {
+    commentReads += 1;
     if (!commentsAvailable) {
       await route.fulfill({ status: 503, json: { error: { code: 'FEISHU_UNAVAILABLE' } } });
       return;
     }
-    await route.fulfill({ json: { reqId: 'orders', docToken: binding.docToken, solved: 'all', items: [] } });
+    await route.fulfill({ json: {
+      reqId: 'orders', docToken: binding.docToken, solved: 'all', items: providerComments,
+      ...(autoRefreshComments ? { autoRefresh: true } : {}),
+    } });
   });
   let documentState: 'baseline-missing' | 'changed' | 'unavailable' = 'baseline-missing';
   await page.route(`**${docPath}`, async (route) => {
@@ -589,6 +597,7 @@ test('shows current Feishu changes and only the affected prototype from the daem
     await route.fulfill({ json: response });
   });
 
+  await page.clock.install();
   await page.goto(`/projects/${projectId}/req/orders?mode=review`);
   const panel = page.getByRole('region', { name: '飞书文档变更' });
   await expect(panel.getByText('当前确认版本没有可比对的飞书基线。')).toBeVisible({ timeout: T.long });
@@ -614,11 +623,31 @@ test('shows current Feishu changes and only the affected prototype from the daem
   await expect(panel.getByText('order-search.html', { exact: true })).toBeVisible();
   await expect(panel.getByText('order-summary.html', { exact: true })).toHaveCount(0);
   await expect(panel.getByText('v1 的飞书锁定副本已丢失。')).toBeVisible();
+
+  providerComments = [{
+    commentId: 'comment-from-feishu', solved: false, quote: '批量查询', createdAt: '2026-11-22T08:10:00Z',
+    replies: [{ replyId: 'comment-body', userId: 'fixture-reviewer', text: '@评审 请确认批量查询的上限。', createdAt: '2026-11-22T08:10:00Z' }],
+  }];
+  const pollResponse = page.waitForResponse((response) => new URL(response.url()).pathname === commentsPath && response.ok());
+  await page.clock.fastForward(31_000);
+  await pollResponse;
+  await expect(page.getByText('飞书文档有新的评论或回复', { exact: true })).toBeVisible();
+  await expect(page.getByText('1 条未解决（非阻塞）', { exact: true })).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath('workbench-feishu-review-1440x900.png'),
     animations: 'disabled',
     style: 'nextjs-portal { visibility: hidden; }',
   });
+
+  autoRefreshComments = false;
+  providerComments = providerComments.map((comment) => ({ ...comment, solved: true }));
+  const lastPoll = page.waitForResponse((response) => new URL(response.url()).pathname === commentsPath && response.ok());
+  await page.clock.fastForward(31_000);
+  await lastPoll;
+  await expect(page.getByText('全部已解决', { exact: true })).toBeVisible();
+  const readsWhenDisabled = commentReads;
+  await page.clock.fastForward(31_000);
+  expect(commentReads).toBe(readsWhenDisabled);
 
   documentState = 'unavailable';
   await refresh.click();
