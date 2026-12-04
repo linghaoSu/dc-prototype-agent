@@ -267,24 +267,19 @@ describe('[F9] GitLab & Feishu dev ticket creation & sync', () => {
   });
 
   it('[Tier 1][P0] lists persisted DevTickets via GET /api/projects/:id/dev-tickets', async () => {
-    await withToolsDevWorkbench(
-      { name: 'f9-t1-list', multiUser: true, withFeishu: true },
-      async ({ baseUrl, authHeaders }) => {
-        const project = await createDaemonProject(baseUrl, 'F9 List', authHeaders);
-        await apiRequest(baseUrl, `/api/projects/${project.id}/dev-tickets`, {
-          method: 'POST',
-          headers: authHeaders,
-          body: { reqId: 'r1', provider: 'feishu', title: 'Ticket A' },
-        });
-        const list = await apiRequest<{ items: DevTicketDto[] }>(
-          baseUrl,
-          `/api/projects/${project.id}/dev-tickets`,
-          { headers: authHeaders },
-        );
-        expect(list.status).toBe(200);
-        expect(list.json?.items.length).toBeGreaterThanOrEqual(1);
-      },
-    );
+    await withGitLabTickets('f9-t1-list', async ({ baseUrl, authHeaders, repositoryId }) => {
+      const project = await createDaemonProject(baseUrl, 'F9 List', authHeaders);
+      const requirement = await createDaemonRequirement(baseUrl, project.id, { id: 'r1', title: 'Ticket A' }, authHeaders);
+      const path = `/api/projects/${project.id}/dev-tickets`;
+      const created = await apiRequest<DevTicketResponse>(baseUrl, path, {
+        headers: authHeaders,
+        body: { reqId: requirement.id, provider: 'gitlab_issue', title: requirement.title, gitlabProjectId: repositoryId },
+      });
+      expect(created.status, created.text).toBe(201);
+      const list = await apiRequest<DevTicketListResponse>(baseUrl, path, { headers: authHeaders });
+      expect(list.status, list.text).toBe(200);
+      expect(list.json?.tickets).toEqual([created.json?.ticket]);
+    });
   });
 
   it('[Tier 1][P1] syncs remote Feishu task status changes back on POST /dev-tickets/:ticketId/sync', async () => {
@@ -381,24 +376,20 @@ describe('[F9] GitLab & Feishu dev ticket creation & sync', () => {
   });
 
   it('[Tier 2][P2] isolates dev tickets cleanly across projects', async () => {
-    await withToolsDevWorkbench(
-      { name: 'f9-t2-isolation', multiUser: true, withFeishu: true },
-      async ({ baseUrl, authHeaders }) => {
-        const p1 = await createDaemonProject(baseUrl, 'F9 P1', authHeaders);
-        const p2 = await createDaemonProject(baseUrl, 'F9 P2', authHeaders);
-        await apiRequest(baseUrl, `/api/projects/${p1.id}/dev-tickets`, {
-          method: 'POST',
-          headers: authHeaders,
-          body: { reqId: 'r1', provider: 'feishu', title: 'P1 Only Ticket' },
-        });
-        const p2List = await apiRequest<{ items: DevTicketDto[] }>(
-          baseUrl,
-          `/api/projects/${p2.id}/dev-tickets`,
-          { headers: authHeaders },
-        );
-        expect(p2List.json?.items).toEqual([]);
-      },
-    );
+    await withGitLabTickets('f9-t2-isolation', async ({ baseUrl, authHeaders, repositoryId }) => {
+      const first = await createDaemonProject(baseUrl, 'F9 P1', authHeaders);
+      const second = await createDaemonProject(baseUrl, 'F9 P2', authHeaders);
+      const requirement = await createDaemonRequirement(baseUrl, first.id, { id: 'r1', title: 'P1 Only Ticket' }, authHeaders);
+      await createDaemonRequirement(baseUrl, second.id, { id: 'r1', title: 'Other Project' }, authHeaders);
+      const created = await apiRequest<DevTicketResponse>(baseUrl, `/api/projects/${first.id}/dev-tickets`, {
+        headers: authHeaders,
+        body: { reqId: requirement.id, provider: 'gitlab_issue', title: requirement.title, gitlabProjectId: repositoryId },
+      });
+      expect(created.status, created.text).toBe(201);
+      const list = await apiRequest<DevTicketListResponse>(baseUrl, `/api/projects/${second.id}/dev-tickets?reqId=r1`, { headers: authHeaders });
+      expect(list.status, list.text).toBe(200);
+      expect(list.json?.tickets).toEqual([]);
+    });
   });
 });
 
