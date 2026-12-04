@@ -1,3 +1,4 @@
+import type { DevTicketImportRequest, DevTicketImportResponse } from '@open-design/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   parseFeishuGroupImport,
@@ -43,6 +44,7 @@ export interface ConversationalIntakeViewProps {
     feishuFolder: string,
     attachments: string[],
   ) => IntakeProposal | Promise<IntakeProposal>;
+  onImportSource?: (input: DevTicketImportRequest) => Promise<DevTicketImportResponse>;
   onConfirmPlacement: (payload: ConversationalIntakeConfirmPayload) => void;
   onCreateEmptyFeishuDoc?: (
     title: string,
@@ -199,6 +201,7 @@ export function ConversationalIntakeView({
   feishuGate,
   onGenerateProposal,
   onConfirmPlacement,
+  onImportSource,
   onCreateEmptyFeishuDoc,
   onOpenRequirement,
   onBackToProject,
@@ -216,6 +219,9 @@ export function ConversationalIntakeView({
   const [feishuFolder, setFeishuFolder] = useState(defaultFolder);
   const [emptyDocTitle, setEmptyDocTitle] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [feishuChatId, setFeishuChatId] = useState('');
   const [importMode, setImportMode] = useState<ImportSourceKind | null>(null);
   const [issueRefInput, setIssueRefInput] = useState('');
   const [issueBodyInput, setIssueBodyInput] = useState('');
@@ -343,6 +349,26 @@ export function ConversationalIntakeView({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialPrompt, externalProposal]);
+
+  async function importSource(input: DevTicketImportRequest) {
+    if (isImporting) return;
+    setIsImporting(true);
+    setImportError(null);
+    try {
+      const draft = onImportSource
+        ? await onImportSource(input)
+        : input.sourceKind === 'gitlab_issue'
+          ? parseGitLabIssueImport(input)
+          : parseFeishuGroupImport(input);
+      setImportMode(null);
+      const source = input.sourceKind === 'feishu_group' && !onImportSource ? `飞书群 · ${draft.sourceRef}` : draft.sourceRef;
+      await submitIdea(draft.distilledPrompt, [source]);
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsImporting(false);
+    }
+  }
 
   const hasStartedChat = messages.length > 0 || activeProposal !== null;
 
@@ -512,6 +538,7 @@ export function ConversationalIntakeView({
           </button>
         </div>
 
+        {importMode && importError ? <p role="alert" className="wb-import-card">{importError}</p> : null}
         {importMode === 'gitlab_issue' ? (
           <div className="wb-import-card" data-testid="wb-import-gitlab-card">
             <div className="wb-section-head">
@@ -553,14 +580,12 @@ export function ConversationalIntakeView({
               <button
                 type="button"
                 className="wb-btn-primary wb-btn-sm"
-                onClick={() => {
-                  const draft = parseGitLabIssueImport({
-                    issueRefOrUrl: issueRefInput || '#1042',
-                    body: issueBodyInput,
-                  });
-                  setImportMode(null);
-                  void submitIdea(draft.distilledPrompt, [draft.sourceRef]);
-                }}
+                disabled={isImporting || Boolean(onImportSource && !issueRefInput.trim())}
+                onClick={() => void importSource({
+                  sourceKind: 'gitlab_issue',
+                  issueRefOrUrl: issueRefInput || '#1042',
+                  ...(issueBodyInput.trim() ? { body: issueBodyInput } : {}),
+                })}
               >
                 {isZh ? '解析并生成归位方案' : 'Parse & Propose'}
               </button>
@@ -591,6 +616,10 @@ export function ConversationalIntakeView({
               onChange={(event) => setFeishuGroupInput(event.target.value)}
               placeholder={isZh ? '飞书群名称（如 Example 产研协同群）' : 'Feishu group name'}
             />
+            {onImportSource ? (
+              <input className="wb-input" value={feishuChatId} onChange={(event) => setFeishuChatId(event.target.value)}
+                placeholder={isZh ? '飞书群 ID（可选）' : 'Feishu chat ID (optional)'} />
+            ) : null}
             <textarea
               className="wb-textarea"
               rows={3}
@@ -609,14 +638,13 @@ export function ConversationalIntakeView({
               <button
                 type="button"
                 className="wb-btn-primary wb-btn-sm"
-                onClick={() => {
-                  const draft = parseFeishuGroupImport({
-                    groupName: feishuGroupInput || 'Example 产研协同群',
-                    messagesText: feishuMessagesInput,
-                  });
-                  setImportMode(null);
-                  void submitIdea(draft.distilledPrompt, [`飞书群 · ${draft.sourceRef}`]);
-                }}
+                disabled={isImporting || Boolean(onImportSource && !feishuChatId.trim() && !feishuMessagesInput.trim())}
+                onClick={() => void importSource({
+                  sourceKind: 'feishu_group',
+                  groupName: feishuGroupInput || (onImportSource ? '' : 'Example 产研协同群'),
+                  ...(feishuChatId.trim() ? { chatId: feishuChatId.trim() } : {}),
+                  ...(feishuMessagesInput.trim() ? { messagesText: feishuMessagesInput } : {}),
+                })}
               >
                 {isZh ? '解析群聊并梳理需求' : 'Distill Chat & Propose'}
               </button>

@@ -1,5 +1,9 @@
 import {
   renderWorkbenchSectionsToMarkdown,
+  type DevTicketDto,
+  type FeishuBotConfigDto,
+  type FeishuNotificationDto,
+  type UpdateFeishuBotConfigRequest,
   type RequirementSummary,
   type RequirementsStatusResponse,
   type Routine,
@@ -90,12 +94,7 @@ import {
   updateProjectFeishuTarget,
   writeRequirementFeishuDoc,
 } from '../providers/feishu-workbench';
-import {
-  beginFeishuAuthorize,
-  beginFeishuOnboard,
-  fetchFeishuLinkStatus,
-  unlinkFeishu,
-} from '../providers/feishu';
+import { fetchFeishuLinkStatus } from '../providers/feishu';
 import {
   alignPageWithRequirements,
   confirmRequirements,
@@ -115,6 +114,16 @@ import {
   updateWorkbenchRoutine,
 } from '../providers/workbench-routines';
 import { fetchAgents } from '../providers/registry';
+import {
+  createWorkbenchTicket,
+  importWorkbenchIntake,
+  loadWorkbenchFeishuBot,
+  loadWorkbenchFeishuNotifications,
+  loadWorkbenchTickets,
+  notifyWorkbenchFeishuBot,
+  updateWorkbenchFeishuBot,
+  syncWorkbenchTicket,
+} from '../providers/workbench-integrations';
 import {
   createWorkbenchPin,
   loadWorkbenchPins,
@@ -175,6 +184,35 @@ import type {
 } from './types';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+function mapWorkbenchTicket(ticket: DevTicketDto): DevTicketItem {
+  return {
+    id: ticket.id,
+    reqId: ticket.reqId,
+    projectId: ticket.projectId,
+    version: ticket.version,
+    provider: ticket.provider,
+    moduleTag: ticket.moduleTag,
+    title: ticket.titleI18n ?? { zh: ticket.title, en: ticket.title },
+    externalId: ticket.externalId,
+    externalUrl: ticket.url ?? '',
+    status: ticket.status,
+    externalStatus: ticket.externalStatus,
+    syncDirection: ticket.syncDirection,
+    lastSyncedAt: ticket.syncedAt,
+  };
+}
+
+function mapWorkbenchNotification(notification: FeishuNotificationDto): FeishuNotificationEvent {
+  return {
+    id: notification.id,
+    channel: notification.eventType,
+    title: notification.titleI18n ?? { zh: notification.title, en: notification.title },
+    summary: notification.summaryI18n ?? { zh: notification.body, en: notification.body },
+    status: notification.status,
+    createdAt: notification.createdAt,
+  };
+}
 
 function readInitialRoute(): WorkbenchRoute {
   if (typeof window === 'undefined') {
@@ -368,16 +406,21 @@ export function WorkbenchApp({
     () => persisted?.activeAgent ?? 'codex',
   );
   const [feishuGate, setFeishuGate] = useState<FeishuGateSummary>({
-    configured: true,
-    step: 2,
-    allowedWrite: true,
-    allowedConfirm: true,
-    accountName: 'Lin Zhou',
+    configured: skipRemoteHydration,
+    step: skipRemoteHydration ? 2 : 0,
+    allowedWrite: skipRemoteHydration,
+    allowedConfirm: skipRemoteHydration,
+    accountName: skipRemoteHydration ? 'Lin Zhou' : null,
     missingScopes: [],
   });
   const [botSettings, setBotSettings] = useState<FeishuBotToggleConfig>(
     () => persisted?.botSettings ?? INITIAL_BOT_SETTINGS,
   );
+  const [botProjectSelection, selectBotProject] = useState<string>();
+  const [remoteBot, setRemoteBot] = useState<{ config: FeishuBotConfigDto; log: FeishuNotificationEvent[] } | null>(null);
+  const [isBotBusy, setIsBotBusy] = useState(false);
+  const botRequest = useRef(false);
+  const botEpoch = useRef(0);
   const [importedDesignSystems, setImportedDesignSystems] = useState<string[]>(
     () => persisted?.importedDesignSystems ?? [],
   );
@@ -450,6 +493,8 @@ export function WorkbenchApp({
   const confirmPending = useRef(false);
   const pinMutationPending = useRef(false);
   const pinLoadEpoch = useRef(0);
+  const ticketPending = useRef(false);
+  const ticketEpoch = useRef(0);
   const skipNextSaveRef = useRef(true);
   const wasResetRef = useRef(false);
   const activeRunAbortRef = useRef<AbortController | null>(null);
@@ -652,18 +697,70 @@ export function WorkbenchApp({
     [projects, activeProjectId],
   );
 
-  const liveAutomationProjects = useMemo(
+  const liveProjects = useMemo(
     () => projects.filter((project) => daemonProjectIds.includes(project.id)),
     [daemonProjectIds, projects],
   );
+  const botProjectId = route.page === 'settings' && !skipRemoteHydration
+    ? (liveProjects.find((project) => project.id === (botProjectSelection ?? activeProject.id)) ?? liveProjects[0])?.id
+    : undefined;
+  const currentBot = remoteBot?.config.projectId === botProjectId ? remoteBot : null;
+
+  useEffect(() => {
+    if (!botProjectId) return;
+    const controller = new AbortController();
+    const epoch = botEpoch.current;
+    const { signal } = controller;
+    void Promise.all([
+      loadWorkbenchFeishuBot(botProjectId, signal),
+      loadWorkbenchFeishuNotifications(botProjectId, signal),
+    ]).then(
+      ([config, result]) => {
+        if (!signal.aborted && epoch === botEpoch.current) {
+          setRemoteBot({ config, log: result.notifications.map(mapWorkbenchNotification) });
+        }
+      },
+      (error: Error) => {
+        if (!signal.aborted) pushNotice('warning', isZh ? '无法读取飞书机器人配置：' + error.message : 'Could not load bot settings: ' + error.message);
+      },
+    );
+    return () => controller.abort();
+  }, [botProjectId, isZh, pushNotice]);
+
+  async function mutateFeishuBot(action: (projectId: string) => Promise<void>) {
+    if (!botProjectId || botRequest.current) return false;
+    botRequest.current = true;
+    botEpoch.current += 1;
+    setIsBotBusy(true);
+    try {
+      await action(botProjectId);
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '飞书机器人操作失败：' + message : 'Bot action failed: ' + message);
+      return false;
+    } finally {
+      botRequest.current = false;
+      setIsBotBusy(false);
+    }
+  }
+
+  const saveLiveBot = (input: UpdateFeishuBotConfigRequest) => mutateFeishuBot(async (projectId) => {
+    const config = await updateWorkbenchFeishuBot(projectId, input);
+    setRemoteBot((state) => state?.config.projectId === projectId ? { ...state, config } : state);
+    pushNotice('success', isZh ? '飞书机器人设置已保存' : 'Feishu bot settings saved');
+  });
+
+  const syncFeishuStatus = useCallback((status: FeishuLinkStatus) => setFeishuGate(linkStatusToGateSummary(status)), []);
+
   const automationProject = route.page === 'automation'
-    ? liveAutomationProjects.find((project) => project.id === route.projectId
+    ? liveProjects.find((project) => project.id === route.projectId
       || project.name.zh === route.projectId || project.name.en === route.projectId)
     : undefined;
   const visibleLiveRules: AutomationRule[] = liveRoutines.flatMap((routine) => {
     const { target, schedule } = routine;
     if (target.mode !== 'reuse'
-      || !liveAutomationProjects.some((project) => project.id === target.projectId)) return [];
+      || !liveProjects.some((project) => project.id === target.projectId)) return [];
     const triggerLabel = schedule.kind === 'hourly'
       ? { zh: '每小时', en: 'Hourly' }
       : { zh: '定时 ' + schedule.time, en: 'Scheduled ' + schedule.time };
@@ -1019,10 +1116,83 @@ export function WorkbenchApp({
     [activeReq, projectScreens, activeVersion],
   );
 
+  useEffect(() => {
+    if (!isLiveReview || !liveProjectId || !liveReqId) return;
+    const controller = new AbortController();
+    const epoch = ticketEpoch.current;
+    void loadWorkbenchTickets(liveProjectId, liveReqId, controller.signal).then(
+      ({ tickets }) => {
+        if (!controller.signal.aborted && epoch === ticketEpoch.current) {
+          setDevTickets((prev) => [
+            ...prev.filter((item) => item.projectId !== liveProjectId || item.reqId !== liveReqId),
+            ...tickets.map(mapWorkbenchTicket),
+          ]);
+        }
+      },
+      (error: Error) => {
+        if (!controller.signal.aborted) pushNotice('warning', isZh ? '无法读取研发工单：' + error.message : 'Could not load tickets: ' + error.message);
+      },
+    );
+    return () => controller.abort();
+  }, [isLiveReview, isZh, liveProjectId, liveReqId, pushNotice]);
+
   const activeDevTickets = useMemo<DevTicketItem[]>(
-    () => devTickets.filter((item) => item.reqId === activeReq.id),
-    [devTickets, activeReq.id],
+    () => devTickets.filter((item) => item.projectId === activeReq.projectId && item.reqId === activeReq.id),
+    [devTickets, activeReq.id, activeReq.projectId],
   );
+
+  const persistTicket = async (request: () => Promise<{ ticket: DevTicketDto }>) => {
+    if (ticketPending.current) return;
+    ticketPending.current = true;
+    ticketEpoch.current += 1;
+    try {
+      const { ticket } = await request();
+      const item = mapWorkbenchTicket(ticket);
+      setDevTickets((previous) => [...previous.filter((row) => row.id !== item.id || row.projectId !== item.projectId), item]);
+      pushNotice('success', isZh ? '工单已同步 · ' + item.externalId : 'Ticket synced · ' + item.externalId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '工单操作失败：' + message : 'Ticket action failed: ' + message);
+    } finally {
+      ticketPending.current = false;
+    }
+  };
+
+  function handleCreateTicket(draft: DevTicketDraft, provider: DevTicketProvider) {
+    if (!skipRemoteHydration) {
+      if (!liveProjectId || draft.reqId !== liveReqId) return;
+      void persistTicket(() => createWorkbenchTicket(liveProjectId, {
+        reqId: draft.reqId,
+        version: draft.version,
+        provider,
+        moduleTag: draft.moduleTag,
+        title: draft.title[locale],
+        titleI18n: draft.title,
+        description: draft.description[locale],
+      }));
+      return;
+    }
+    const created = createDevTicketFromDraft(draft, provider, activeProject, devTickets.length + 1);
+    setDevTickets((prev) => [...prev, created]);
+    pushNotice('success', isZh ? `已手动创建研发任务单 ${created.externalId}` : `Manually created ticket ${created.externalId}`);
+  }
+
+  function handleSyncTicket(ticketId: string, status?: DevTicketStatus) {
+    if (!skipRemoteHydration) {
+      if (!liveProjectId || !activeDevTickets.some((ticket) => ticket.id === ticketId)) return;
+      void persistTicket(() => syncWorkbenchTicket(liveProjectId, ticketId, status
+        ? { direction: 'push', status } : { direction: 'pull' }));
+      return;
+    }
+    const order: readonly DevTicketStatus[] = ['todo', 'in_progress', 'in_review', 'done'];
+    setDevTickets((prev) => prev.map((item) => {
+      if (item.id !== ticketId || item.projectId !== activeProject.id) return item;
+      return status
+        ? syncDevTicketStatus(item, status, 'pushed')
+        : syncDevTicketStatus(item, order[(order.indexOf(item.status) + 1) % order.length]!, 'pulled');
+    }));
+    if (!status) pushNotice('info', isZh ? '已拉取远端研发任务单状态并双向同步' : 'Pulled remote ticket status update');
+  }
 
   const connectedAgentsCount = useMemo(
     () => agents.filter((a) => a.status === 'connected').length,
@@ -2140,6 +2310,12 @@ export function WorkbenchApp({
               },
             )
           }
+          {...(!skipRemoteHydration ? { onImportSource: (source) => {
+            if (!daemonProjectIds.includes(activeProject.id)) {
+              return Promise.reject(new Error(isZh ? '请选择已连接的项目' : 'Select a connected project'));
+            }
+            return importWorkbenchIntake(activeProject.id, source);
+          } } : {})}
           onConfirmPlacement={handleIntakeConfirm}
           onOpenRequirement={(reqId) =>
             navigate({
@@ -2174,7 +2350,7 @@ export function WorkbenchApp({
       {route.page === 'automation' ? (
         <AutomationView
           locale={locale}
-          projects={skipRemoteHydration ? projects : liveAutomationProjects}
+          projects={skipRemoteHydration ? projects : liveProjects}
           selectedProjectId={skipRemoteHydration ? activeProject.id : automationProject?.id}
           rules={skipRemoteHydration ? rules : visibleLiveRules}
           scheduled={!skipRemoteHydration}
@@ -2251,7 +2427,13 @@ export function WorkbenchApp({
           initialSection={route.section}
           agents={agents}
           feishuGate={feishuGate}
-          botSettings={botSettings}
+          botSettings={skipRemoteHydration ? botSettings : currentBot?.config ?? {
+            notifyOnReviewReady: false, notifyOnPrototypeOutdated: false, notifyOnCommentMention: false, enableBotChatCommand: false,
+          }}
+          {...(!skipRemoteHydration ? { liveBot: {
+            projects: liveProjects, ...(botProjectId ? { projectId: botProjectId } : {}), config: currentBot?.config ?? null,
+            busy: isBotBusy, onSelectProject: selectBotProject, onSave: saveLiveBot,
+          } } : {})}
           importedDesignSystems={importedDesignSystems}
           onConnectAgent={(id, payload) => {
             setAgents((prev) =>
@@ -2273,12 +2455,11 @@ export function WorkbenchApp({
           onDisconnectAgent={(id) => {
             setAgents((prev) => prev.map((a) => (a.id === id ? { ...a, status: 'unconnected' } : a)));
           }}
+          onFeishuStatusChange={syncFeishuStatus}
           onFeishuQrBind={() => {
-            if (!skipRemoteHydration) void beginFeishuOnboard().catch(() => {});
             setFeishuGate((prev) => ({ ...prev, step: 1, accountName: 'Lin Zhou' }));
           }}
           onFeishuGrantScopes={() => {
-            if (!skipRemoteHydration) void beginFeishuAuthorize().catch(() => {});
             setFeishuGate((prev) => ({
               ...prev,
               step: 2,
@@ -2288,7 +2469,6 @@ export function WorkbenchApp({
             }));
           }}
           onFeishuDisconnect={() => {
-            if (!skipRemoteHydration) void unlinkFeishu().catch(() => {});
             setFeishuGate((prev) => ({
               ...prev,
               step: 0,
@@ -2297,10 +2477,28 @@ export function WorkbenchApp({
               accountName: null,
             }));
           }}
-          onUpdateBotSettings={setBotSettings}
-          notifications={feishuNotifications}
+          onUpdateBotSettings={(next) => {
+            if (skipRemoteHydration) setBotSettings(next);
+            else void saveLiveBot(next);
+          }}
+          notifications={skipRemoteHydration ? feishuNotifications : currentBot?.log ?? []}
           promotedComponents={promotedComponents}
           onTriggerTestNotification={() => {
+            if (!skipRemoteHydration) {
+              void mutateFeishuBot(async (projectId) => {
+                const result = await notifyWorkbenchFeishuBot(projectId, {
+                  eventType: 'test',
+                  title: isZh ? 'Design Loom 测试通知' : 'Design Loom test notification',
+                  body: isZh ? '这是一条手动发出的投递测试。' : 'This is a manually requested delivery test.',
+                });
+                const item = mapWorkbenchNotification(result.notification);
+                setRemoteBot((state) => state?.config.projectId === projectId ? { ...state, log: [item, ...state.log] } : state);
+                pushNotice(result.delivered ? 'success' : 'warning', result.delivered
+                  ? (isZh ? '飞书测试通知已投递' : 'Feishu test notification delivered')
+                  : (result.reason ?? (isZh ? '飞书投递未成功' : 'Feishu delivery failed')));
+              });
+              return;
+            }
             const event = buildFeishuBotNotification('review_ready', botSettings, {
               titleZh: `测试通知 · ${activeProject.name.zh}`,
               titleEn: `Test Notification · ${activeProject.name.en}`,
@@ -2691,42 +2889,9 @@ export function WorkbenchApp({
                   }}
                   ticketDrafts={activeTicketDrafts}
                   devTickets={activeDevTickets}
-                  onCreateDevTicket={(draft, provider: DevTicketProvider) => {
-                    const created = createDevTicketFromDraft(
-                      draft,
-                      provider,
-                      activeProject,
-                      devTickets.length + 1,
-                    );
-                    setDevTickets((prev) => [...prev, created]);
-                    pushNotice(
-                      'success',
-                      isZh
-                        ? `已手动创建研发任务单 ${created.externalId}`
-                        : `Manually created ticket ${created.externalId}`,
-                    );
-                  }}
-                  onPushDevTicketStatus={(ticketId, status: DevTicketStatus) => {
-                    setDevTickets((prev) =>
-                      prev.map((item) =>
-                        item.id === ticketId ? syncDevTicketStatus(item, status, 'pushed') : item,
-                      ),
-                    );
-                  }}
-                  onPullDevTicketStatus={(ticketId) => {
-                    const order: readonly DevTicketStatus[] = ['todo', 'in_progress', 'in_review', 'done'];
-                    setDevTickets((prev) =>
-                      prev.map((item) => {
-                        if (item.id !== ticketId) return item;
-                        const nextIdx = (order.indexOf(item.status) + 1) % order.length;
-                        return syncDevTicketStatus(item, order[nextIdx]!, 'pulled');
-                      }),
-                    );
-                    pushNotice(
-                      'info',
-                      isZh ? '已拉取远端研发任务单状态并双向同步' : 'Pulled remote ticket status update',
-                    );
-                  }}
+                  onCreateDevTicket={handleCreateTicket}
+                  onPushDevTicketStatus={handleSyncTicket}
+                  onPullDevTicketStatus={handleSyncTicket}
                 />
               ) : null}
             </div>

@@ -349,14 +349,15 @@ export type FeishuNotificationChannel =
   | 'review_ready'
   | 'prototype_outdated'
   | 'comment_mention'
-  | 'bot_intake';
+  | 'bot_intake'
+  | 'test';
 
 export interface FeishuNotificationEvent {
   id: string;
   channel: FeishuNotificationChannel;
   title: LocalizedText;
   summary: LocalizedText;
-  status: 'sent' | 'simulated' | 'disabled';
+  status: 'sent' | 'simulated' | 'disabled' | 'failed' | 'unconfigured';
   createdAt: string;
 }
 
