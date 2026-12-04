@@ -120,6 +120,10 @@ export async function startFakeFeishuServer(
     'docs:document.comment:read',
     'docs:document.comment:create',
     'docs:document.comment:update',
+    'task:task:read',
+    'task:task:write',
+    'im:chat:readonly',
+    'im:message:readonly',
   ])];
 
   let onboardOutcome: 'completed' | 'pending' | 'expired' | 'denied' = 'completed';
@@ -130,6 +134,7 @@ export async function startFakeFeishuServer(
   const nodes = new Map<string, FakeFeishuNode>();
   const docs = new Map<string, DocRecord>();
   const tasksMap = new Map<string, FakeFeishuProjectTask>();
+  const requestedScopesByDevice = new Map<string, Set<string>>();
   const requestLog: FakeFeishuRequestEntry[] = [];
   const botNotifications: FakeFeishuBotNotification[] = [];
   const imMessages: Array<{ receiveId: string; body: Record<string, unknown>; receivedAt: string }> = [];
@@ -231,6 +236,8 @@ export async function startFakeFeishuServer(
     // 2. Second scan device authorization
     if (method === 'POST' && pathname === '/oauth/v1/device_authorization') {
       const deviceCode = `authz_${randomBytes(8).toString('hex')}`;
+      const scope = new URLSearchParams(rawBody).get('scope') ?? '';
+      requestedScopesByDevice.set(deviceCode, new Set(scope.split(/\s+/u).filter(Boolean)));
       return sendJson(200, {
         device_code: deviceCode,
         verification_uri_complete: `https://accounts.feishu.cn/oauth/device?user_code=${deviceCode}`,
@@ -244,13 +251,16 @@ export async function startFakeFeishuServer(
       if (authorizeOutcome === 'pending') return sendJson(400, { error: 'authorization_pending' });
       if (authorizeOutcome === 'expired') return sendJson(400, { error: 'expired_token' });
       if (authorizeOutcome === 'denied') return sendJson(400, { error: 'access_denied' });
+      const payload = parseJson(rawBody);
+      const requested = requestedScopesByDevice.get(String(payload.device_code ?? ''));
+      const scopes = requested ? grantedScopes.filter((scope) => requested.has(scope)) : grantedScopes;
       return sendJson(200, {
         code: 0,
         access_token: `u_e2e_${randomBytes(8).toString('hex')}`,
         refresh_token: `ur_e2e_${randomBytes(8).toString('hex')}`,
         expires_in: 7200,
         refresh_token_expires_in: 86400,
-        scope: grantedScopes.join(' '),
+        scope: scopes.join(' '),
       });
     }
 
@@ -590,8 +600,26 @@ export async function startFakeFeishuServer(
       });
       return sendJson(200, { code: 0, data: { message_id: `om_${randomBytes(6).toString('hex')}` } });
     }
+    if (method === 'GET' && pathname === '/open-apis/im/v1/messages' && reqUrl.searchParams.get('container_id') === 'oc_workbench_group') {
+      return sendJson(200, {
+        code: 0,
+        data: {
+          items: [{
+            message_id: 'om_workbench_intake',
+            msg_type: 'text',
+            sender: { id: 'ou_product_owner', sender_type: 'user' },
+            body: { content: JSON.stringify({ text: '支持按订单编号查询。' }) },
+          }],
+          has_more: false,
+        },
+      });
+    }
 
     // 8. Feishu Tasks / Project Work Items
+    const taskWire = (task: FakeFeishuProjectTask) => ({
+      guid: task.guid, task_id: task.key, summary: task.summary, description: task.description,
+      completed_at: task.completedAt ?? '0', url: task.url,
+    });
     if (method === 'POST' && pathname === '/open-apis/task/v2/tasks') {
       const body = parseJson(rawBody);
       const guid = randomUUID();
@@ -607,7 +635,7 @@ export async function startFakeFeishuServer(
         updatedAt: new Date().toISOString(),
       };
       tasksMap.set(guid, task);
-      return sendJson(200, { code: 0, data: { task } });
+      return sendJson(200, { code: 0, data: { task: taskWire(task) } });
     }
 
     const taskMatch = /^\/open-apis\/task\/v2\/tasks\/([^/]+)$/.exec(pathname);
@@ -616,7 +644,7 @@ export async function startFakeFeishuServer(
       const task = tasksMap.get(guid);
       if (!task) return sendJson(404, { code: 1470404, msg: 'task not found' });
       if (method === 'GET') {
-        return sendJson(200, { code: 0, data: { task } });
+        return sendJson(200, { code: 0, data: { task: taskWire(task) } });
       }
       if (method === 'PATCH') {
         const body = parseJson(rawBody);
@@ -631,7 +659,7 @@ export async function startFakeFeishuServer(
           task.status = 'todo';
         }
         task.updatedAt = new Date().toISOString();
-        return sendJson(200, { code: 0, data: { task } });
+        return sendJson(200, { code: 0, data: { task: taskWire(task) } });
       }
     }
 

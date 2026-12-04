@@ -1,5 +1,6 @@
 import {
   authCookieName, DESIGN_LOOM_PRODUCT, HUB_CONSOLE_COOKIE_NAME, HUB_OAUTH_COOKIE_NAME, parseAuthCookieSuffix,
+  isFeishuAuthorizationExtension,
   type NativeHubCapabilitiesResponse,
 } from '@open-design/contracts';
 import { randomUUID } from 'node:crypto';
@@ -1359,10 +1360,16 @@ export function createHubServer(options: HubServerOptions): HubServer {
   };
 
   route('POST', '/api/v1/me/feishu/authorize', true, async (ctx) => {
-    ctx.req.resume();
-    if (!controlKeyOr403(ctx) || !authorizeOr404(ctx)) return;
+    if (!controlKeyOr403(ctx) || !authorizeOr404(ctx)) {
+      ctx.req.resume();
+      return;
+    }
+    const { extension } = await readJsonBody(ctx.req, 1024);
+    if (extension !== undefined && !isFeishuAuthorizationExtension(extension)) {
+      return json(ctx.res, 400, { error: 'feishu_invalid_request' });
+    }
     try {
-      json(ctx.res, 200, await feishuAuthorize.begin(ctx.principal!.user.id));
+      json(ctx.res, 200, await feishuAuthorize.begin(ctx.principal!.user.id, extension));
     } catch (error) {
       if (error instanceof FeishuAuthorizeUnavailableError) return json(ctx.res, 409, { error: error.code });
       if (error instanceof FeishuAuthorizeRateLimitedError) {

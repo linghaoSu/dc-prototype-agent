@@ -114,6 +114,19 @@ describe('FeishuLinkBlock', () => {
     expect(screen.queryByTestId('feishu-doc-access-start')).toBeNull();
   });
 
+  it('requests task scopes when the linked user chooses task access', async () => {
+    handler = (method, url) => {
+      if (url.endsWith('/api/user/feishu') && method === 'GET') return { body: LINKED };
+      return { body: authPending };
+    };
+    renderBlock();
+    fireEvent.click(await screen.findByRole('button', { name: 'Authorize Feishu task access' }));
+    expect(await screen.findByText('Scan with Feishu to let the Workbench create, read, and sync Feishu tasks.')).toBeTruthy();
+    expect(calls.filter((call) => call.method === 'POST')).toEqual([
+      { method: 'POST', url: '/api/user/feishu/authorize', body: { extension: 'tickets' } },
+    ]);
+  });
+
   it('a failed session read cancels the hub session and offers a new code', async () => {
     handler = (method, url) => {
       if (url.endsWith('/api/user/feishu')) return { body: UNLINKED };

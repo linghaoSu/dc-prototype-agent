@@ -3,10 +3,16 @@ import { describe, expect, it } from 'vitest';
 import {
   USER_FEISHU_AUTHORIZE_PATH,
   USER_FEISHU_ONBOARD_PATH,
+  USER_FEISHU_PATH,
   USER_FEISHU_SPACES_PATH,
+  type DevTicketImportResponse,
+  type DevTicketListResponse,
+  type DevTicketResponse,
+  type FeishuAuthorizationExtension,
   type FeishuAuthorizeSession,
   type FeishuBotConfigDto,
   type FeishuNotificationListResponse,
+  type FeishuLinkStatus,
   type FeishuOnboardSession,
   type FeishuSpaceNodesResponse,
   type FeishuSpacesResponse,
@@ -17,7 +23,9 @@ import { T } from '@/timeouts';
 import { withNativeFeishuWorkbench } from '@/vitest/native-feishu-workbench';
 import {
   apiRequest,
+  confirmDaemonRequirement,
   createDaemonProject,
+  createDaemonRequirement,
   withToolsDevWorkbench,
 } from '@/vitest/workbench-api';
 
@@ -382,7 +390,7 @@ describe('[F9] GitLab & Feishu dev ticket creation & sync', () => {
 });
 
 describe('[F13] R3 Feishu OAuth, doc picker/sync/drift & comments', () => {
-  it('[Tier 1][P0] completes both QR authorization steps and lists the authorized wiki spaces and nodes', async () => {
+  it('[Tier 1][P0] scans for Feishu docs, then grants task and intake access separately', async () => {
     await withNativeFeishuWorkbench('f13-qr-and-wiki', async ({ baseUrl, authHeaders, feishu }) => {
       const started = await apiRequest<FeishuOnboardSession>(baseUrl, USER_FEISHU_ONBOARD_PATH, {
         method: 'POST', headers: authHeaders, body: {},
@@ -395,20 +403,35 @@ describe('[F13] R3 Feishu OAuth, doc picker/sync/drift & comments', () => {
         return session.json?.status;
       }, { timeout: T.long }).toBe('completed');
 
-      const authorized = await apiRequest<FeishuAuthorizeSession>(baseUrl, USER_FEISHU_AUTHORIZE_PATH, {
-        method: 'POST', headers: authHeaders, body: {},
-      });
-      expect(authorized.status, authorized.text).toBe(200);
-      expect(authorized.json).toMatchObject({ id: expect.stringMatching(/^[0-9a-f]{32}$/), status: 'pending' });
-      expect(new URL(authorized.json!.qrUrl!).hostname).toBe('accounts.feishu.cn');
-      await expect.poll(async () => {
-        const session = await apiRequest<FeishuAuthorizeSession>(baseUrl, `${USER_FEISHU_AUTHORIZE_PATH}/${authorized.json!.id}`, { headers: authHeaders });
-        return session.json?.status;
-      }, { timeout: T.long }).toBe('completed');
+      const authorize = async (extension?: FeishuAuthorizationExtension) => {
+        const authorized = await apiRequest<FeishuAuthorizeSession>(baseUrl, USER_FEISHU_AUTHORIZE_PATH, {
+          method: 'POST', headers: authHeaders, body: extension ? { extension } : {},
+        });
+        expect(authorized.status, authorized.text).toBe(200);
+        expect(authorized.json).toMatchObject({ id: expect.stringMatching(/^[0-9a-f]{32}$/), status: 'pending' });
+        expect(new URL(authorized.json!.qrUrl!).hostname).toBe('accounts.feishu.cn');
+        await expect.poll(async () => {
+          const session = await apiRequest<FeishuAuthorizeSession>(baseUrl, `${USER_FEISHU_AUTHORIZE_PATH}/${authorized.json!.id}`, { headers: authHeaders });
+          return session.json?.status;
+        }, { timeout: T.long }).toBe('completed');
+        const status = await apiRequest<FeishuLinkStatus>(baseUrl, USER_FEISHU_PATH, { headers: authHeaders });
+        expect(status.status, status.text).toBe(200);
+        return status.json!.userAuth.scopes;
+      };
+      const documentScopes = await authorize();
+      expect(documentScopes).toContain('wiki:space:read');
+      expect(documentScopes).not.toContain('task:task:write');
+      expect(documentScopes).not.toContain('im:message:readonly');
 
       const spaces = await apiRequest<FeishuSpacesResponse>(baseUrl, USER_FEISHU_SPACES_PATH, { headers: authHeaders });
       expect(spaces.status, spaces.text).toBe(200);
-      expect(spaces.json).toMatchObject({ items: [{ spaceId: 'spc_e2e_main', name: 'Design Loom Specs' }], pageToken: null });
+      expect(spaces.json).toMatchObject({
+        items: expect.arrayContaining([
+          expect.objectContaining({ spaceId: 'my_library' }),
+          expect.objectContaining({ spaceId: 'spc_e2e_main', name: 'Design Loom Specs' }),
+        ]),
+        pageToken: null,
+      });
       const nodes = await apiRequest<FeishuSpaceNodesResponse>(baseUrl, `${USER_FEISHU_SPACES_PATH}/spc_e2e_main/nodes`, { headers: authHeaders });
       expect(nodes.status, nodes.text).toBe(200);
       expect(nodes.json).toMatchObject({ items: [{ nodeToken: 'nod_e2e_root', title: 'Requirements Root' }], pageToken: null });
@@ -416,6 +439,49 @@ describe('[F13] R3 Feishu OAuth, doc picker/sync/drift & comments', () => {
         expect.objectContaining({ method: 'GET', path: '/open-apis/wiki/v2/spaces', status: 200 }),
         expect.objectContaining({ method: 'GET', path: '/open-apis/wiki/v2/spaces/spc_e2e_main/nodes', status: 200 }),
       ]));
+
+      const project = await createDaemonProject(baseUrl, 'Feishu Workbench integrations', authHeaders);
+      const requirement = await createDaemonRequirement(baseUrl, project.id, {
+        id: 'orders', title: 'Order search', content: '# Order search\n\nSearch by order number.',
+      }, authHeaders);
+      const locked = await confirmDaemonRequirement(baseUrl, project.id, requirement.id, authHeaders);
+      const tickets = `/api/projects/${project.id}/dev-tickets`;
+      const ticketInput = { reqId: requirement.id, version: locked.version, provider: 'feishu_project', title: requirement.title };
+      const denied = await apiRequest(baseUrl, tickets, { headers: authHeaders, body: ticketInput });
+      expect(denied.status, denied.text).toBe(409);
+      expect(denied.json).toMatchObject({ error: { code: 'FEISHU_NEEDS_AUTH', details: { reason: 'missing_scope' } } });
+      expect(feishu.tasks()).toEqual([]);
+
+      const ticketScopes = await authorize('tickets');
+      expect(ticketScopes).toEqual(expect.arrayContaining(['task:task:read', 'task:task:write']));
+      expect(ticketScopes).not.toContain('im:message:readonly');
+      const created = await apiRequest<DevTicketResponse>(baseUrl, tickets, { headers: authHeaders, body: ticketInput });
+      expect(created.status, created.text).toBe(201);
+      const ticket = created.json!.ticket;
+      expect(ticket).toMatchObject({ reqId: requirement.id, version: locked.version, provider: 'feishu_project', status: 'todo' });
+      expect(feishu.tasks()).toEqual([expect.objectContaining({ guid: ticket.externalId, summary: requirement.title })]);
+      const sync = `${tickets}/${ticket.id}/sync`;
+      const pushed = await apiRequest<DevTicketResponse>(baseUrl, sync, {
+        headers: authHeaders, body: { direction: 'push', status: 'done' },
+      });
+      expect(pushed.status, pushed.text).toBe(200);
+      expect(pushed.json?.ticket).toMatchObject({ status: 'done', syncDirection: 'pushed' });
+      expect(feishu.tasks()[0]?.status).toBe('done');
+
+      const intakeScopes = await authorize('intake');
+      expect(intakeScopes).toEqual(expect.arrayContaining([...ticketScopes, 'im:chat:readonly', 'im:message:readonly']));
+      feishu.mutateTaskStatus(ticket.externalId, 'todo');
+      const pulled = await apiRequest<DevTicketResponse>(baseUrl, sync, { headers: authHeaders, body: { direction: 'pull' } });
+      expect(pulled.status, pulled.text).toBe(200);
+      expect(pulled.json?.ticket).toMatchObject({ status: 'todo', syncDirection: 'pulled' });
+      const persisted = await apiRequest<DevTicketListResponse>(baseUrl, `${tickets}?reqId=${requirement.id}`, { headers: authHeaders });
+      expect(persisted.json?.tickets).toEqual([pulled.json?.ticket]);
+      const imported = await apiRequest<DevTicketImportResponse>(baseUrl, `${tickets}/import`, {
+        headers: authHeaders,
+        body: { sourceKind: 'feishu_group', chatId: 'oc_workbench_group', groupName: 'Order search review' },
+      });
+      expect(imported.status, imported.text).toBe(200);
+      expect(imported.json).toMatchObject({ fetchedFromRemote: true, summary: '支持按订单编号查询。', participants: ['ou_product_owner'] });
     });
   });
 

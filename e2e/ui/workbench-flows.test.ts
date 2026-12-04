@@ -164,6 +164,18 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await page.goto('/settings?section=design-system');
   await expect(page.getByRole('link', { name: /管理与导入|Manage and import/ }))
     .toHaveAttribute('href', '/design-systems?legacy=1', { timeout: T.long });
+
+  await page.route('**/api/user/feishu', (route) => route.fulfill({
+    json: {
+      configured: true, methods: ['qr'], method: 'qr_app', linked: true, status: 'linked', tenantBrand: 'feishu',
+      name: '工作台验收账号',
+      userAuth: { status: 'authorized', scopes: ['docx:document:readonly'], missingScopes: [] },
+    },
+  }));
+  await page.goto(`/settings?section=feishu&projectId=${projectId}`);
+  await expect(page.getByRole('button', { name: '授权飞书任务读写' })).toBeVisible({ timeout: T.long });
+  await expect(page.getByRole('button', { name: '授权飞书群聊读取' })).toBeVisible();
+  await screenshot('feishu-permissions');
 });
 
 test('shows current Feishu changes and only the affected prototype from the daemon', async ({ page }, testInfo) => {
