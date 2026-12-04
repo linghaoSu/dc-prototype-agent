@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { parseRequirementSections, requirementsContentSha, type RequirementsStatusResponse } from '@open-design/contracts';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkbenchApp } from '../../src/workbench/WorkbenchApp';
@@ -10,6 +11,35 @@ import {
   mergeRemoteFeishuComments,
 } from '../../src/workbench/persistence';
 import { INITIAL_COMMENTS, INITIAL_PROJECTS } from '../../src/workbench/seed';
+
+function workbenchDocument(projectId: string, reqId: string, title: string) {
+  const markdown = `# ${title}\n\n## 验收标准\n从后台读取的真实草稿。\n`;
+  const status: RequirementsStatusResponse = {
+    reqId,
+    title,
+    path: `docs/requirements/${reqId}/requirements.md`,
+    status: 'draft',
+    contentSha256: requirementsContentSha(markdown),
+    sections: parseRequirementSections(markdown),
+    basedOn: null,
+    current: null,
+    pending: null,
+    versions: [],
+    openAnnotations: 0,
+    team: false,
+    changesSinceBase: [],
+    teamAhead: null,
+    permissions: { canConfirm: true, reason: null },
+  };
+  const base = `/api/projects/${projectId}`;
+  return (url: string): Response | null => {
+    if (url.startsWith(`${base}/raw/${status.path}`)) return new Response(markdown);
+    if (url === `${base}/requirements/${reqId}`) return Response.json(status);
+    if (url === `${base}/requirements`) return Response.json({ requirements: [], team: false, permissions: status.permissions });
+    if (url === `${base}/feature-groups`) return Response.json({ groups: [] });
+    return null;
+  };
+}
 
 afterEach(() => {
   cleanup();
@@ -119,6 +149,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
   });
 
   it('soft-hydrates daemon projects & Feishu targets and stays resilient when backend rejects', async () => {
+    const readDocument = workbenchDocument('daemon-billing-portal', 'billing-cycle', '计费周期');
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.endsWith('/api/projects')) {
@@ -138,10 +169,12 @@ describe('Wave 4A persistence & daemon hydration', () => {
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
+      const documentResponse = readDocument(url);
+      if (documentResponse) return documentResponse;
       if (url.includes('/feishu/target') && (!init?.method || init.method === 'GET')) {
         return new Response(
           JSON.stringify({
-            projectKey: 'sample-serving-console',
+            projectKey: 'daemon-billing-portal',
             target: {
               spaceId: 'sp-remote',
               parentNodeToken: 'node-remote-folder',
@@ -193,8 +226,8 @@ describe('Wave 4A persistence & daemon hydration', () => {
         disablePersistence
         initialRoute={{
           page: 'requirement',
-          projectId: 'sample-serving-console',
-          reqId: 'scale-policy',
+          projectId: 'daemon-billing-portal',
+          reqId: 'billing-cycle',
           mode: 'document',
           version: 'draft',
           contextTab: 'annotations',
@@ -366,6 +399,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
       });
 
     let runCallCount = 0;
+    const readDocument = workbenchDocument('live-proj-1', 'compute-quotas', '真实后端项目');
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.endsWith('/api/auth/me')) {
@@ -391,6 +425,8 @@ describe('Wave 4A persistence & daemon hydration', () => {
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
+      const documentResponse = readDocument(url);
+      if (documentResponse) return documentResponse;
       if (url.endsWith('/api/agents')) {
         return new Response(
           JSON.stringify({
@@ -445,7 +481,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
         initialRoute={{
           page: 'requirement',
           projectId: 'live-proj-1',
-          reqId: 'req-live-proj-1-main',
+          reqId: 'compute-quotas',
           mode: 'document',
           version: 'draft',
           contextTab: 'ai',
@@ -457,7 +493,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
       expect(screen.getAllByText(/真实后端项目/).length).toBeGreaterThan(0);
     });
 
-    const textarea = screen.getByPlaceholderText(/输入需求或原型修改指令/);
+    const textarea = await screen.findByPlaceholderText(/输入需求或原型修改指令/);
     fireEvent.change(textarea, { target: { value: '补充 GPU 显存上限规则' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
 

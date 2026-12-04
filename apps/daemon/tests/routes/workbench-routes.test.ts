@@ -475,7 +475,12 @@ describe('workbench routes & persistence', () => {
     expect(teamAllowed.body.previewUrl).toBe(`/api/projects/${projectId}/preview/scope1/pages/orders.html`);
     expect(teamAllowed.body.pages).toEqual(['pages/orders.html']);
 
-    const listLinks = await reqJson<{ shareLinks: ShareLinkDto[] }>('GET', `/api/projects/${projectId}/share-links`);
+    const listLinks = await reqJson<{ shareLinks: ShareLinkDto[] }>(
+      'GET',
+      `/api/projects/${projectId}/share-links`,
+      undefined,
+      { 'x-test-user': 'member-ok' },
+    );
     expect(listLinks.status).toBe(200);
     expect(listLinks.body.shareLinks).toHaveLength(3);
 
