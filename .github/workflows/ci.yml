@@ -11,6 +11,10 @@ on:
         description: Run the complete Workbench integration suites
         type: boolean
         default: false
+      workbench_browser:
+        description: Run Workbench browser acceptance at 1440 by 900
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -55,7 +59,7 @@ jobs:
 
 
   workbench-e2e:
-    if: inputs.workbench_e2e == true
+    if: inputs.workbench_e2e == true || inputs.workbench_browser == true
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -74,6 +78,23 @@ jobs:
           export npm_config_nodedir="$(node deploy/ci/validate-node-headers.ts)"
           pnpm install --frozen-lockfile
       - name: Build the Native Hub for isolated integration tests
+        if: inputs.workbench_e2e == true
         run: pnpm --filter @open-design/tools-od-hub build
       - name: Run Workbench integration suites
+        if: inputs.workbench_e2e == true
         run: pnpm --filter @open-design/e2e exec vitest run -c vitest.config.ts tests/workbench
+
+      - name: Install Chromium for Workbench acceptance
+        if: inputs.workbench_browser == true
+        run: pnpm --filter @open-design/e2e exec playwright install chromium
+      - name: Run Workbench browser acceptance
+        if: inputs.workbench_browser == true
+        run: pnpm --filter @open-design/e2e exec playwright test ui/workbench-flows.test.ts --workers=1
+      - name: Upload Workbench acceptance screenshots
+        if: always() && inputs.workbench_browser == true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: workbench-browser-1440x900
+          path: e2e/ui/reports/test-results
+          if-no-files-found: warn
+          retention-days: 7
