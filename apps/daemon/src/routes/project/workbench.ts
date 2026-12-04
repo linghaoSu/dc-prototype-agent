@@ -255,7 +255,7 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
       ...(body.trigger !== undefined ? { trigger: body.trigger } : {}),
       sectionsSnapshot: body.sectionsSnapshot,
       ...(body.prototypeDataSnapshot !== undefined ? { prototypeDataSnapshot: body.prototypeDataSnapshot } : {}),
-      ...(body.pinsSnapshot !== undefined ? { pinsSnapshot: body.pinsSnapshot } : {}),
+      pinsSnapshot: body.pinsSnapshot ?? listWorkbenchPins(ctx.db, context.projectId, { reqId }),
       ...(body.draftMarkdown !== undefined ? { draftMarkdown: body.draftMarkdown } : {}),
       ...(typeof body.feishuSynced === 'boolean' ? { feishuSynced: body.feishuSynced } : {}),
     });

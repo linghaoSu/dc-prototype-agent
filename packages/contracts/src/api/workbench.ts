@@ -102,6 +102,7 @@ export interface DraftCheckpointCreateRequest {
   trigger?: DraftCheckpointTrigger;
   sectionsSnapshot: WorkbenchRequirementSectionDto[];
   prototypeDataSnapshot?: Record<string, Record<string, unknown>>;
+  /** Defaults to the current pins of this requirement. */
   pinsSnapshot?: WorkbenchPinDto[];
   draftMarkdown?: string | null;
   feishuSynced?: boolean;

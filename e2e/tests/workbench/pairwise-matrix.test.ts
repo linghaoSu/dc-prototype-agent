@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type {
   DevTicketImportResponse, DevTicketListResponse, DevTicketResponse, FeishuNotificationListResponse,
-  RequirementsPagesResponse, WorkbenchPinResponse,
+  DraftCheckpointResponse, DraftCheckpointRollbackResponse, FeatureGroupResponse, FeatureGroupsListResponse,
+  RequirementsPagesResponse, RequirementsStatusResponse, ShareLinkResolveResponse, ShareLinkResponse,
+  WorkbenchPinsListResponse, WorkbenchPinResponse,
 } from '@open-design/contracts';
 import {
   apiRequest,
@@ -56,72 +58,86 @@ describe('[Tier 3] Pairwise Cross-Feature Matrix (F1–F18)', () => {
   it('[Tier 3][Pair 04][F4×F5] Feature Group assignment persists when creating and fetching Requirement metadata', async () => {
     await withToolsDevWorkbench({ name: 'p04-f4-f5' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'Pair F4xF5');
-      const grp = await apiRequest<{ id: string }>(baseUrl, `/api/projects/${project.id}/feature-groups`, {
-        method: 'POST',
+      const group = await apiRequest<FeatureGroupResponse>(baseUrl, `/api/projects/${project.id}/feature-groups`, {
         body: { name: { zh: '安全组', en: 'Security' }, order: 1 },
       });
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
-        method: 'POST',
-        body: {
-          reqId: 'sec-req',
-          groupId: grp.json!.id,
-          titleI18n: { zh: '鉴权策略', en: 'Auth Policy' },
-          sections: [],
-        },
+      expect(group.status, group.text).toBe(201);
+      const requirement = await createDaemonRequirement(baseUrl, project.id, {
+        id: 'sec-req', title: '鉴权策略', groupId: group.json!.group.id,
+        titleI18n: { zh: '鉴权策略', en: 'Auth Policy' },
       });
-      const req = await apiRequest<{ groupId?: string }>(
+      const req = await apiRequest<RequirementsStatusResponse>(
         baseUrl,
-        `/api/projects/${project.id}/requirements/sec-req`,
+        `/api/projects/${project.id}/requirements/${requirement.id}`,
       );
-      expect(req.json?.groupId).toBe(grp.json!.id);
+      expect(req.status, req.text).toBe(200);
+      expect(req.json?.groupId).toBe(group.json?.group.id);
     });
   });
 
-  it('[Tier 3][Pair 05][F5×F6] Checkpoint rollback restores pinsSnapshot alongside sectionsSnapshot', async () => {
+  it('[Tier 3][Pair 05][F5×F6] Rolls back draft sections and preserves the historical pin record', async () => {
     await withToolsDevWorkbench({ name: 'p05-f5-f6' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'Pair F5xF6');
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
-        method: 'POST',
-        body: { reqId: 'rb-pin-req', titleI18n: { zh: 'x', en: 'x' }, sections: [] },
+      const projectPath = `/api/projects/${project.id}`;
+      const requirement = await createDaemonRequirement(baseUrl, project.id, { id: 'rb-pin-req', title: '回滚验证' });
+      const requirementPath = `${projectPath}/requirements/${requirement.id}`;
+      const pin = await apiRequest<WorkbenchPinResponse>(baseUrl, `${projectPath}/pins`, {
+        body: { reqId: requirement.id, screenId: 'index.html', layerLabel: 'Content', xPct: 42, yPct: 58, body: 'Saved pin' },
       });
-      const cp = await apiRequest<{ id: string }>(
+      expect(pin.status, pin.text).toBe(201);
+      const savedPin = pin.json!.pin;
+      const sectionsSnapshot = [{
+        id: 'goals', key: 'goals', title: { zh: '目标', en: 'Goals' }, body: { zh: '目标基线', en: 'Goal baseline' },
+      }];
+      const prototypeDataSnapshot = { 'index.html': { count: 1 } };
+      const checkpoint = await apiRequest<DraftCheckpointResponse>(baseUrl, `${requirementPath}/checkpoints`, {
+        body: { label: 'With Pin', sectionsSnapshot, prototypeDataSnapshot },
+      });
+      expect(checkpoint.status, checkpoint.text).toBe(201);
+      expect(checkpoint.json?.checkpoint.pinsSnapshot).toEqual([savedPin]);
+
+      const draft = await apiRequest(baseUrl, `${requirementPath}/draft`, {
+        method: 'PUT', body: { content: '# Updated draft' },
+      });
+      expect(draft.status, draft.text).toBe(200);
+      const resolved = await apiRequest<WorkbenchPinResponse>(baseUrl, `${projectPath}/pins/${savedPin.id}`, {
+        method: 'PATCH', body: { resolved: true },
+      });
+      expect(resolved.status, resolved.text).toBe(200);
+
+      const rollback = await apiRequest<DraftCheckpointRollbackResponse>(
         baseUrl,
-        `/api/projects/${project.id}/requirements/rb-pin-req/checkpoints`,
-        {
-          method: 'POST',
-          body: {
-            label: 'With Pin',
-            summary: 'Snapshot with 1 pin',
-            trigger: 'manual_edit',
-            sectionsSnapshot: [{ id: 's1', body: { zh: 'base', en: 'base' } }],
-            prototypeDataSnapshot: { v: 1 },
-            pinsSnapshot: [{ id: 'pin-snap-1', body: 'Saved pin' }],
-          },
-        },
+        `${requirementPath}/checkpoints/${checkpoint.json!.checkpoint.id}/rollback`,
+        { body: {} },
       );
-      const rb = await apiRequest(
-        baseUrl,
-        `/api/projects/${project.id}/requirements/rb-pin-req/checkpoints/${cp.json!.id}/rollback`,
-        { method: 'POST', body: {} },
-      );
-      expect(rb.status).toBe(200);
+      expect(rollback.status, rollback.text).toBe(200);
+      expect(rollback.json?.status).toMatchObject({ draftSections: sectionsSnapshot, draftPrototypeData: prototypeDataSnapshot });
+      expect(rollback.json?.rollbackCheckpoint?.pinsSnapshot).toEqual([savedPin]);
+      const currentPins = await apiRequest<WorkbenchPinsListResponse>(baseUrl, `${projectPath}/pins?reqId=${requirement.id}`);
+      expect(currentPins.status, currentPins.text).toBe(200);
+      expect(currentPins.json?.pins).toEqual([resolved.json?.pin]);
     });
   });
 
   it('[Tier 3][Pair 06][F4×F10] Feature Group deletion emits SSE and updates hydrated group list', async () => {
     await withToolsDevWorkbench({ name: 'p06-f4-f10' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'Pair F4xF10');
-      const grp = await apiRequest<{ id: string }>(baseUrl, `/api/projects/${project.id}/feature-groups`, {
-        method: 'POST',
+      const groupPath = `/api/projects/${project.id}/feature-groups`;
+      const group = await apiRequest<FeatureGroupResponse>(baseUrl, groupPath, {
         body: { name: { zh: '待删', en: 'ToDelete' }, order: 1 },
       });
+      expect(group.status, group.text).toBe(201);
       const sse = await openSseStream(baseUrl, `/api/projects/${project.id}/events`);
       try {
-        await apiRequest(baseUrl, `/api/projects/${project.id}/feature-groups/${grp.json!.id}`, {
+        const deleted = await apiRequest(baseUrl, `${groupPath}/${group.json!.group.id}`, {
           method: 'DELETE',
         });
-        const frame = await sse.waitForFrame((f) => f.data.includes('feature') || f.data.includes(grp.json!.id));
-        expect(frame).toBeTruthy();
+        expect(deleted.status, deleted.text).toBe(200);
+        const frame = await sse.waitForFrame((f) => f.event === 'feature-groups-changed');
+        expect(JSON.parse(frame.data)).toMatchObject({ projectId: project.id });
+        const groups = await apiRequest<FeatureGroupsListResponse>(baseUrl, groupPath);
+        expect(groups.status, groups.text).toBe(200);
+        expect(groups.json?.groups).toEqual([]);
       } finally {
         sse.close();
       }
@@ -194,20 +210,21 @@ describe('[Tier 3] Pairwise Cross-Feature Matrix (F1–F18)', () => {
   it('[Tier 3][Pair 09][F5×F7] Confirmed requirement generates ShareLink that resolves requirement + version snapshot', async () => {
     await withToolsDevWorkbench({ name: 'p09-f5-f7' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'Pair F5xF7');
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
-        method: 'POST',
-        body: { reqId: 'share-req', titleI18n: { zh: '分享', en: 'Share' }, sections: [] },
+      const requirement = await createDaemonRequirement(baseUrl, project.id, {
+        id: 'share-req', title: '分享', content: '# 分享\n\n## 验收标准\n评审确认需求。',
       });
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements/share-req/confirm`, {
-        method: 'POST',
-        body: { note: 'v1' },
+      const snapshot = await confirmDaemonRequirement(baseUrl, project.id, requirement.id);
+      const link = await apiRequest<ShareLinkResponse>(baseUrl, `/api/projects/${project.id}/share-links`, {
+        body: { reqId: requirement.id, access: 'public', ttlHours: 24 },
       });
-      const link = await apiRequest<{ token: string }>(baseUrl, `/api/projects/${project.id}/share-links`, {
-        method: 'POST',
-        body: { reqId: 'share-req', access: 'public', ttlDays: 7 },
+      expect(link.status, link.text).toBe(201);
+      const resolved = await apiRequest<ShareLinkResolveResponse>(baseUrl, `/api/share/${link.json!.shareLink.token}`);
+      expect(resolved.status, resolved.text).toBe(200);
+      expect(resolved.json).toMatchObject({
+        project: { id: project.id },
+        requirement: { id: requirement.id, title: requirement.title },
+        status: { current: snapshot.version, contentSha256: snapshot.status.contentSha256 },
       });
-      const resolved = await apiRequest(baseUrl, `/api/share/${link.json!.token}`);
-      expect(resolved.status).toBe(200);
     });
   });
 
@@ -412,16 +429,21 @@ describe('[Tier 3] Pairwise Cross-Feature Matrix (F1–F18)', () => {
   it('[Tier 3][Pair 16][F7×F16] Revoking ShareLink from Review/Share flow blocks subsequent /api/share/:token resolution', async () => {
     await withToolsDevWorkbench({ name: 'p16-f7-f16' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'Pair F7xF16');
-      const link = await apiRequest<{ id: string; token: string }>(
-        baseUrl,
-        `/api/projects/${project.id}/share-links`,
-        { method: 'POST', body: { reqId: 'r1', access: 'public', ttlDays: 7 } },
-      );
-      expect((await apiRequest(baseUrl, `/api/share/${link.json!.token}`)).status).toBe(200);
-      await apiRequest(baseUrl, `/api/projects/${project.id}/share-links/${link.json!.id}`, {
+      const requirement = await createDaemonRequirement(baseUrl, project.id, { id: 'r1', title: 'Review link' });
+      const linksPath = `/api/projects/${project.id}/share-links`;
+      const link = await apiRequest<ShareLinkResponse>(baseUrl, linksPath, {
+        body: { reqId: requirement.id, access: 'public', ttlHours: 24 },
+      });
+      expect(link.status, link.text).toBe(201);
+      const { id, token } = link.json!.shareLink;
+      const publicPath = `/api/share/${token}`;
+      expect((await apiRequest(baseUrl, publicPath)).status).toBe(200);
+      const revoked = await apiRequest(baseUrl, `${linksPath}/${id}`, {
         method: 'DELETE',
       });
-      expect([404, 410]).toContain((await apiRequest(baseUrl, `/api/share/${link.json!.token}`)).status);
+      expect(revoked.status, revoked.text).toBe(200);
+      const inaccessible = await apiRequest(baseUrl, publicPath);
+      expect(inaccessible.status, inaccessible.text).toBe(404);
     });
   });
 
