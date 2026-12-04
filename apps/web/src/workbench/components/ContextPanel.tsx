@@ -42,6 +42,7 @@ export interface ContextPanelProps {
   onOpenSketch?: () => void;
   sketchSummary?: string | null;
   isSending?: boolean;
+  liveDraft?: boolean;
   onTriageAnnotations?: () => void;
 
   /* Unified Annotations & Comments */
@@ -112,6 +113,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
   onOpenSketch,
   sketchSummary = null,
   isSending = false,
+  liveDraft = false,
   onTriageAnnotations,
   comments,
   pins,
@@ -308,14 +310,15 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
             {messages.length === 0 ? (
               <div className="wb-empty-state wb-empty-state--compact">
                 <p className="wb-empty-title">
-                  {locale === 'en'
-                    ? 'Iterate directly on Feishu draft & prototype'
-                    : '直接对话修改飞书草稿并同步原型'}
+                  {liveDraft
+                    ? (locale === 'en' ? 'Work on the project draft' : '对话协作修改项目草稿')
+                    : (locale === 'en' ? 'Iterate directly on Feishu draft & prototype' : '直接对话修改飞书草稿并同步原型')}
                 </p>
                 <p className="wb-empty-desc">
-                  {locale === 'en'
-                    ? 'Every turn writes directly to draft with an automatic checkpoint rollback.'
-                    : '每轮对话自动写入飞书草稿并同步原型，支持随时一键回滚检查点。'}
+                  {liveDraft
+                    ? (locale === 'en' ? 'A checkpoint is saved before the agent runs.' : '代理执行前会保存草稿检查点。')
+                    : (locale === 'en' ? 'Every turn writes directly to draft with an automatic checkpoint rollback.'
+                      : '每轮对话自动写入飞书草稿并同步原型，支持随时一键回滚检查点。')}
                 </p>
               </div>
             ) : (
@@ -441,9 +444,10 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                   }
                 }}
                 placeholder={
-                  locale === 'en'
-                    ? 'Describe requirement or prototype changes (auto-writes to draft)…'
-                    : '输入需求或原型修改指令（直接写入草稿并同步原型，无需手动确认）…'
+                  liveDraft
+                    ? (locale === 'en' ? 'Describe requirement or prototype changes…' : '输入需求或原型修改指令…')
+                    : (locale === 'en' ? 'Describe requirement or prototype changes (auto-writes to draft)…'
+                      : '输入需求或原型修改指令（直接写入草稿并同步原型，无需手动确认）…')
                 }
               />
               <button

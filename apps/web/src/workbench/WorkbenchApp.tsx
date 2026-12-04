@@ -377,8 +377,8 @@ export function WorkbenchApp({
 }: WorkbenchAppProps = {}) {
   const prefs = useMemo(() => loadPersistedWorkbenchPrefs(), []);
   const persisted = useMemo(
-    () => (disablePersistence ? null : loadPersistedWorkbenchState()),
-    [disablePersistence],
+    () => (disablePersistence || !skipRemoteHydration ? null : loadPersistedWorkbenchState()),
+    [disablePersistence, skipRemoteHydration],
   );
   const [locale, setLocale] = useState<WorkbenchLocale>(prefs.locale);
   const [theme, setTheme] = useState<WorkbenchTheme>(prefs.theme);
@@ -387,28 +387,28 @@ export function WorkbenchApp({
   const [departments] = useState<DepartmentInfo[]>(INITIAL_DEPARTMENTS);
   const [selectedDeptId, setSelectedDeptId] = useState<string>('all');
   const [projects, setProjects] = useState<ProjectSummary[]>(
-    () => persisted?.projects ?? INITIAL_PROJECTS,
+    () => persisted?.projects ?? (skipRemoteHydration ? INITIAL_PROJECTS : []),
   );
   const [featureGroups, setFeatureGroups] = useState<FeatureGroup[]>(
-    () => persisted?.featureGroups ?? INITIAL_FEATURE_GROUPS,
+    () => persisted?.featureGroups ?? (skipRemoteHydration ? INITIAL_FEATURE_GROUPS : []),
   );
   const [requirements, setRequirements] = useState<RequirementItem[]>(
-    () => persisted?.requirements ?? INITIAL_REQUIREMENTS,
+    () => persisted?.requirements ?? (skipRemoteHydration ? INITIAL_REQUIREMENTS : []),
   );
   const [screens, setScreens] = useState<PrototypeScreen[]>(
-    () => persisted?.screens ?? INITIAL_SCREENS,
+    () => persisted?.screens ?? (skipRemoteHydration ? INITIAL_SCREENS : []),
   );
   const [pins, setPins] = useState<LayerPinAnnotation[]>(
-    () => persisted?.pins ?? INITIAL_PINS,
+    () => persisted?.pins ?? (skipRemoteHydration ? INITIAL_PINS : []),
   );
   const [comments, setComments] = useState<FeishuCommentItem[]>(
-    () => persisted?.comments ?? INITIAL_COMMENTS,
+    () => persisted?.comments ?? (skipRemoteHydration ? INITIAL_COMMENTS : []),
   );
   const [memories, setMemories] = useState<MemoryEntry[]>(
-    () => persisted?.memories ?? INITIAL_MEMORIES,
+    () => persisted?.memories ?? (skipRemoteHydration ? INITIAL_MEMORIES : []),
   );
   const [rules, setRules] = useState<AutomationRule[]>(
-    () => persisted?.rules ?? INITIAL_RULES,
+    () => persisted?.rules ?? (skipRemoteHydration ? INITIAL_RULES : []),
   );
   const [liveRoutines, setLiveRoutines] = useState<Routine[]>([]);
   const intakePending = useRef(false);
@@ -416,7 +416,7 @@ export function WorkbenchApp({
   const [routinePending, setRoutinePending] = useState(false);
   const routineRequest = useRef(false);
   const routineEpoch = useRef(0);
-  const [pendingJobs] = useState<PendingJobItem[]>(INITIAL_JOBS);
+  const [pendingJobs] = useState<PendingJobItem[]>(() => skipRemoteHydration ? INITIAL_JOBS : []);
 
   const [agents, setAgents] = useState<WorkbenchAgentConfig[]>(
     () => persisted?.agents ?? INITIAL_AGENTS,
@@ -573,7 +573,7 @@ export function WorkbenchApp({
 
   // Durable browser persistence synced synchronously after each client commit (zero reload race).
   useIsomorphicLayoutEffect(() => {
-    if (disablePersistence) return;
+    if (disablePersistence || !skipRemoteHydration) return;
     if (wasResetRef.current) {
       wasResetRef.current = false;
       skipNextSaveRef.current = false;
@@ -585,7 +585,7 @@ export function WorkbenchApp({
       return;
     }
     savePersistedWorkbenchState(currentSnapshot);
-  }, [disablePersistence, currentSnapshot]);
+  }, [disablePersistence, currentSnapshot, skipRemoteHydration]);
 
   const pushNotice = useCallback((tone: WorkbenchNotice['tone'], text: string) => {
     const id = `notice_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -988,6 +988,7 @@ export function WorkbenchApp({
     ?? projectRequirements.find((item) => item.id === liveReqId)
     ?? projectRequirements[0]
     ?? INITIAL_REQUIREMENTS[0]!;
+  const activeChatKey = skipRemoteHydration ? activeReq.id : `${activeReq.projectId}/${activeReq.id}`;
   const detailError = requirementLoadError?.projectId === liveProjectId && requirementLoadError.reqId === liveReqId
     ? requirementLoadError.message : null;
 
@@ -1335,14 +1336,14 @@ export function WorkbenchApp({
       const targetProjectId = targetReq.projectId;
       const targetAgent = activeAgent;
       const originalStatus = currentDetail.status;
-      const priorMessages = chatByReq[targetReq.id] ?? [];
+      const priorMessages = chatByReq[activeChatKey] ?? [];
       const assistantMsgId = `msg_${Date.now().toString(36)}_live`;
 
       setIsSending(true);
       setChatByReq((prev) => ({
         ...prev,
-        [targetReq.id]: [
-          ...(prev[targetReq.id] ?? []),
+        [activeChatKey]: [
+          ...(prev[activeChatKey] ?? []),
           {
             id: assistantMsgId,
             role: 'assistant',
@@ -1397,7 +1398,7 @@ export function WorkbenchApp({
               streamedText += delta;
               setChatByReq((prev) => ({
                 ...prev,
-                [targetReq.id]: (prev[targetReq.id] ?? []).map((msg) =>
+                [activeChatKey]: (prev[activeChatKey] ?? []).map((msg) =>
                   msg.id === assistantMsgId ? { ...msg, text: streamedText } : msg,
                 ),
               }));
@@ -1414,7 +1415,7 @@ export function WorkbenchApp({
           setRequirementRefresh((value) => value + 1);
           setChatByReq((prev) => ({
             ...prev,
-            [targetReq.id]: (prev[targetReq.id] ?? []).map((msg) => msg.id === assistantMsgId ? {
+            [activeChatKey]: (prev[activeChatKey] ?? []).map((msg) => msg.id === assistantMsgId ? {
               ...msg,
               text: finalText || (isZh ? '后台代理已完成执行。' : 'Daemon agent completed.'),
               checkpointId: checkpoint.id,
@@ -1445,7 +1446,7 @@ export function WorkbenchApp({
           const message = err instanceof Error ? err.message : String(err);
           setChatByReq((prev) => ({
             ...prev,
-            [targetReq.id]: (prev[targetReq.id] ?? []).map((msg) =>
+            [activeChatKey]: (prev[activeChatKey] ?? []).map((msg) =>
               msg.id === assistantMsgId
                 ? {
                     ...msg,
@@ -1463,7 +1464,7 @@ export function WorkbenchApp({
         }
       })();
     },
-    [activeReq, activeAgent, chatByReq, isZh, route, locale, currentDetail, pushNotice],
+    [activeReq, activeAgent, activeChatKey, chatByReq, isZh, route, locale, currentDetail, pushNotice],
   );
 
   const handleSendAiMessage = useCallback(
@@ -1471,13 +1472,13 @@ export function WorkbenchApp({
       const userMsg: AiChatMessage = {
         id: `usr_${Date.now().toString(36)}`,
         role: 'user',
-        author: isZh ? '林舟' : 'Lin Zhou',
+        author: skipRemoteHydration ? (isZh ? '林舟' : 'Lin Zhou') : (isZh ? '我' : 'You'),
         text,
-        createdAt: '2026-12-02',
+        createdAt: skipRemoteHydration ? '2026-12-02' : new Date().toISOString().slice(0, 10),
       };
       setChatByReq((prev) => ({
         ...prev,
-        [activeReq.id]: [...(prev[activeReq.id] ?? []), userMsg],
+        [activeChatKey]: [...(prev[activeChatKey] ?? []), userMsg],
       }));
       if (route.page === 'requirement' && route.version !== 'draft') {
         navigate({ ...route, version: 'draft' });
@@ -1492,6 +1493,7 @@ export function WorkbenchApp({
     },
     [
       activeReq,
+      activeChatKey,
       applyAiRequirementUpdate,
       dispatchLiveAiRun,
       isZh,
@@ -1633,7 +1635,7 @@ export function WorkbenchApp({
       };
       setChatByReq((prev) => ({
         ...prev,
-        [activeReq.id]: [...(prev[activeReq.id] ?? []), userMsg],
+        [activeChatKey]: [...(prev[activeChatKey] ?? []), userMsg],
       }));
 
       if (route.page === 'requirement') {
@@ -1667,6 +1669,7 @@ export function WorkbenchApp({
 
       applyAiRequirementUpdate(
         activeReq,
+      activeChatKey,
         workingSections,
         isZh ? `批量处理 ${totalCount} 条疑问` : `Batch resolve ${totalCount} items`,
         learnedRule,
@@ -2941,7 +2944,8 @@ export function WorkbenchApp({
                     return { ...prev, [activeReq.id]: next };
                   });
                 }}
-                messages={chatByReq[activeReq.id] ?? []}
+                messages={chatByReq[activeChatKey] ?? []}
+                liveDraft={!skipRemoteHydration}
                 checkpoints={skipRemoteHydration ? checkpointStore[activeReq.id] ?? []
                   : remoteCheckpoints?.projectId === activeReq.projectId && remoteCheckpoints.reqId === activeReq.id
                     ? remoteCheckpoints.items : []}
