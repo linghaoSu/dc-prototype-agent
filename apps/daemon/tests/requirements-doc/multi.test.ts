@@ -120,6 +120,29 @@ beforeEach(async () => {
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
 describe('two requirements in one project', () => {
+  it('retries history recording for an already written draft after a GitLab lease burst', async () => {
+    const base = ctx(DEV, true);
+    const id = 'lease-draft';
+    let attempts = 0;
+    const outcomes: string[] = [];
+    const svc = service({ team: true, extra: {
+      recordHistory: async () => {
+        attempts += 1;
+        expect(await readFile(path.join(dir, requirementsDraftPath(id)), 'utf8')).toBe(A1);
+        if (attempts === 1) throw Object.assign(new Error('GitLab lease rate limited'), {
+          code: 'GITLAB_LEASE_RATE_LIMITED', status: 429, details: { retryAfterSec: 1 },
+        });
+      },
+      emitProjectEvent: (_id, event) => {
+        if (event.type === 'requirements-changed' && typeof event.outcome === 'string') outcomes.push(event.outcome);
+      },
+    } });
+    expect(await svc.create(base, { id, title: 'Orders', content: A1 })).toMatchObject({ id, status: 'draft' });
+    expect(attempts).toBe(2);
+    expect(outcomes).toEqual(['created']);
+    await expect(svc.create(base, { id, title: 'Duplicate' })).rejects.toMatchObject({ code: 'REQ_EXISTS' });
+  });
+
   it('are created, confirmed and versioned independently', async () => {
     const svc = service({ team: false });
     const base = ctx(null, false);

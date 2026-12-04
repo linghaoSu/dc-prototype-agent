@@ -12,6 +12,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import {
   REQUIREMENTS_LIMITS,
@@ -1052,9 +1053,26 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
       }
       paths.push(draftPath);
     }
-    await deps.recordHistory(ctx, paths, `Create requirement ${meta.title}`);
-    emitChange(ctx.projectId, { type: 'requirements-changed', projectId: ctx.projectId, reqId, outcome: 'created', at: Date.now() });
-    return summary(ctx, reqId);
+    // The draft exists at this point. Give a transient GitLab lease burst time
+    // to settle during history recording and readback without writing it again.
+    const retryDeadline = Date.now() + 10_000;
+    let recorded = false;
+    for (;;) {
+      try {
+        if (!recorded) {
+          await deps.recordHistory(ctx, paths, `Create requirement ${meta.title}`);
+          recorded = true;
+          emitChange(ctx.projectId, { type: 'requirements-changed', projectId: ctx.projectId, reqId, outcome: 'created', at: Date.now() });
+        }
+        return await summary(ctx, reqId);
+      } catch (error) {
+        const lease = error as { code?: string; status?: number; details?: { retryAfterSec?: number } } | null;
+        const seconds = lease?.details?.retryAfterSec;
+        if (lease?.code !== 'GITLAB_LEASE_RATE_LIMITED' || lease.status !== 429 || typeof seconds !== 'number'
+          || !Number.isSafeInteger(seconds) || seconds <= 0 || Date.now() + seconds * 1000 > retryDeadline) throw error;
+        await delay(seconds * 1000);
+      }
+    }
   }
 
   /** A Hub receipt determines the requirement id. A retry can finish a partial write or acknowledge an existing draft. */

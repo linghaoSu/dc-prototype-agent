@@ -277,15 +277,15 @@ async function verifyPublicShare(owner: Page, visitor: Page, testInfo: TestInfo,
   expect(assetAfterRevoke.status()).toBe(404);
 }
 
-async function withGitLabLeaseRetry(send: () => Promise<APIResponse>): Promise<APIResponse> {
+async function withGitLabLeaseRetry(send: () => Promise<APIResponse>, canRetry?: () => Promise<boolean>): Promise<APIResponse> {
   let response = await send();
   for (let retry = 0; response.status() === 429 && retry < 3; retry += 1) {
     const { error } = await response.json() as { error?: { code?: string; details?: { retryAfterSec?: number; retryable?: boolean } } };
     const seconds = error?.details?.retryAfterSec;
     if (error?.code !== 'GITLAB_LEASE_RATE_LIMITED' || !error.details?.retryable
       || typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds < 1 || seconds > 60) break;
-    // The write was refused by the repository authority before the handler ran.
     await delay(seconds * 1000);
+    if (canRetry && !await canRetry()) break;
     response = await send();
   }
   return response;
@@ -313,7 +313,7 @@ async function verifyTeamShare(page: Page, testInfo: TestInfo, teamId: number,
   const requirement = await withGitLabLeaseRetry(() => page.request.post(`${projectPath}/requirements`, {
     headers: teamHeaders,
     data: { id: 'models', title: '模型管理', content: `# 模型管理\n\n## 验收标准\n${draftText}\n` },
-  }));
+  }), async () => (await page.request.get(`${projectPath}/requirements/models`, { headers: teamHeaders })).status() === 404);
   expect(requirement.status(), await requirement.text()).toBe(201);
   const pages = [['index.html', '模型列表'], ['details.html', '模型详情']] as const;
   for (const [name, heading] of pages) {
