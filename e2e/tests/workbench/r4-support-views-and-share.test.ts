@@ -401,8 +401,6 @@ describe('[F16] R4 Intake, /memory, /automation, Review/Lock & /share/:token bac
       const project = await createDaemonProject(baseUrl, 'F16 Share View');
       await createShareRequirement(baseUrl, project.id);
       const link = await createShareLink(baseUrl, project.id, { access: 'public', ttlHours: 7 * 24 });
-      const pageRes = await fetch(`${baseUrl}/share/${link.token}`);
-      expect(pageRes.status).toBe(200);
       const resolved = await apiRequest<ShareLinkResolveResponse>(baseUrl, `/api/share/${link.token}`);
       expect(resolved.status, resolved.text).toBe(200);
       expect(resolved.json?.requirement).toMatchObject({ id: 'r1', title: 'Shared requirement' });

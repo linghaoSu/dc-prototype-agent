@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { ShareLinkResponse } from '@open-design/contracts';
 import { expect, test } from '@/playwright/suite';
 import { T } from '@/timeouts';
 
@@ -104,6 +105,16 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await expect(shareInput).toHaveCount(0);
   await page.goto(shareUrl);
   await expect(page.getByText(/链接已失效或已撤销|This link has expired or was revoked/)).toBeVisible({ timeout: T.long });
+
+  const publicShare = await page.request.post(`${projectPath}/share-links`, {
+    data: { reqId: 'orders', screenId: 'index.html', access: 'public', ttlHours: 24 },
+  });
+  expect(publicShare.status(), await publicShare.text()).toBe(201);
+  const { shareLink } = await publicShare.json() as ShareLinkResponse;
+  const publicPage = await page.goto(`/share/${shareLink.token}`);
+  expect(publicPage?.status()).toBe(200);
+  await expect(page.getByText(draftText, { exact: true })).toBeVisible({ timeout: T.long });
+  await expect(page.frameLocator('iframe[title="分享的原型"]').getByRole('heading', { name: previewText })).toBeVisible({ timeout: T.long });
 
   await page.goto('/settings?section=design-system');
   await expect(page.getByRole('link', { name: /管理与导入|Manage and import/ }))

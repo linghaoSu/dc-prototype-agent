@@ -1,5 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
+import type {
+  FeishuBotConfigDto, FeishuNotificationListResponse, SendFeishuBotNotificationResponse, UpdateFeishuBotConfigRequest,
+} from '@open-design/contracts';
 import {
   apiRequest,
   createDaemonProject,
@@ -20,205 +23,150 @@ interface DevTicketDto {
   syncedAt: string;
 }
 
-interface FeishuBotConfigDto {
-  enabled: boolean;
-  webhookUrl?: string;
-  chatId?: string;
-  events: string[];
+const botNotice = { eventType: 'test', title: 'Delivery test', body: 'Project notification check' } as const;
+const webhookFixture = 'https://open.feishu.cn/open-apis/bot/v2/hook/workbench-test';
+
+async function createBotProject(baseUrl: string, name: string, headers: Record<string, string> = {}) {
+  const project = await createDaemonProject(baseUrl, name, headers);
+  return `/api/projects/${project.id}/feishu-bot`;
 }
 
-interface FeishuNotificationDto {
-  id: string;
-  projectId: string;
-  eventType: string;
-  title: string;
-  body: string;
-  target: string;
-  status: 'sent' | 'failed' | 'unconfigured';
-  error?: string;
-  createdAt: string;
+async function configureBot(
+  baseUrl: string, path: string, body: UpdateFeishuBotConfigRequest, headers: Record<string, string> = {},
+): Promise<FeishuBotConfigDto> {
+  const response = await apiRequest<FeishuBotConfigDto>(baseUrl, path, { method: 'PUT', headers, body });
+  expect(response.status, response.text).toBe(200);
+  return response.json!;
 }
 
 describe('[F8] Feishu IM notification / bot delivery & config', () => {
-  it('[Tier 1][P0] saves and reads FeishuBotConfigDto via PUT/GET /feishu-bot', async () => {
-    await withToolsDevWorkbench({ name: 'f8-t1-config', withFeishu: true }, async ({ baseUrl, feishu }) => {
-      const project = await createDaemonProject(baseUrl, 'F8 Bot Config');
-      const hook = feishu!.webhookUrl('team-alert');
-      const putRes = await apiRequest<FeishuBotConfigDto>(
-        baseUrl,
-        `/api/projects/${project.id}/feishu-bot`,
-        {
-          method: 'PUT',
-          body: {
-            enabled: true,
-            webhookUrl: hook,
-            events: ['requirement.locked', 'pin.created', 'ticket.synced'],
-          },
+  it('[Tier 1][P0] saves a webhook and returns only its configuration status', async () => {
+    await withToolsDevWorkbench({ name: 'f8-t1-config' }, async ({ baseUrl }) => {
+      const bot = await createBotProject(baseUrl, 'F8 Bot Config');
+      const saved = await configureBot(baseUrl, bot, {
+        enabled: true, webhookUrl: webhookFixture, events: ['review_ready', 'comment_mention'],
+      });
+      expect(saved).toMatchObject({ enabled: true, configured: true, events: ['review_ready', 'comment_mention'], webhookUrl: null });
+      const reloaded = await apiRequest<FeishuBotConfigDto>(baseUrl, bot);
+      expect(reloaded.status, reloaded.text).toBe(200);
+      expect(reloaded.json).toEqual(saved);
+      expect(reloaded.text).not.toContain(webhookFixture);
+    });
+  });
+
+  it('[Tier 1][P0] sends a configured webhook notification through the authenticated Hub', async () => {
+    const deliveries: unknown[] = [];
+    await withToolsDevWorkbench({
+      name: 'f8-t1-notify', multiUser: true,
+      feishuBotNotify: (body) => {
+        deliveries.push(body);
+        return { status: 200, body: { delivered: true } };
+      },
+    }, async ({ baseUrl, authHeaders }) => {
+      const bot = await createBotProject(baseUrl, 'F8 Notify', authHeaders);
+      await configureBot(baseUrl, bot, { enabled: true, webhookUrl: webhookFixture }, authHeaders);
+      const response = await apiRequest<SendFeishuBotNotificationResponse>(baseUrl, `${bot}/notify`, {
+        headers: authHeaders, body: botNotice,
+      });
+      expect(response.status, response.text).toBe(200);
+      expect(response.json).toMatchObject({ delivered: true, notification: { status: 'sent', target: 'webhook' } });
+      expect(deliveries).toEqual([expect.objectContaining({ channel: 'webhook', webhookUrl: webhookFixture, title: botNotice.title })]);
+    });
+  });
+
+  it('[Tier 1][P1] lists recorded notification history through /feishu-bot/notifications', async () => {
+    await withToolsDevWorkbench({ name: 'f8-t1-log' }, async ({ baseUrl }) => {
+      const bot = await createBotProject(baseUrl, 'F8 Log');
+      await configureBot(baseUrl, bot, { enabled: true });
+      const attempted = await apiRequest<SendFeishuBotNotificationResponse>(baseUrl, `${bot}/notify`, { body: botNotice });
+      expect(attempted.status, attempted.text).toBe(200);
+      const history = await apiRequest<FeishuNotificationListResponse>(baseUrl, `${bot}/notifications`);
+      expect(history.status, history.text).toBe(200);
+      expect(history.json?.notifications).toEqual([attempted.json?.notification]);
+    });
+  });
+
+  it('[Tier 1][P1] disables bot notifications while retaining the configured webhook', async () => {
+    await withToolsDevWorkbench({ name: 'f8-t1-toggle' }, async ({ baseUrl }) => {
+      const bot = await createBotProject(baseUrl, 'F8 Toggle');
+      await configureBot(baseUrl, bot, { enabled: true, webhookUrl: webhookFixture });
+      const saved = await configureBot(baseUrl, bot, { enabled: false });
+      expect(saved).toMatchObject({ enabled: false, configured: true });
+      const notification = await apiRequest<SendFeishuBotNotificationResponse>(baseUrl, `${bot}/notify`, { body: botNotice });
+      expect(notification.status, notification.text).toBe(200);
+      expect(notification.json).toMatchObject({ delivered: false, notification: { status: 'disabled' } });
+    });
+  });
+
+  it('[Tier 1][P1] persists separate project notification toggles and filters unknown event names', async () => {
+    await withToolsDevWorkbench({ name: 'f8-t1-events' }, async ({ baseUrl }) => {
+      const bot = await createBotProject(baseUrl, 'F8 Events');
+      const result = await apiRequest<FeishuBotConfigDto>(baseUrl, bot, {
+        method: 'PUT', body: {
+          enabled: true, notifyOnReviewReady: false, notifyOnPrototypeOutdated: true, notifyOnCommentMention: false,
+          events: ['review_ready', 'prototype_outdated', 'unknown_event'],
         },
-      );
-      expect(putRes.status).toBe(200);
-      expect(putRes.json?.enabled).toBe(true);
-      expect(putRes.json?.events).toContain('requirement.locked');
-
-      const getRes = await apiRequest<FeishuBotConfigDto>(
-        baseUrl,
-        `/api/projects/${project.id}/feishu-bot`,
-      );
-      expect(getRes.status).toBe(200);
-      expect(getRes.json?.webhookUrl).toBeNull();
-    });
-  });
-
-  it('[Tier 1][P0] delivers webhook notification to FakeFeishuServer and records sent status', async () => {
-    await withToolsDevWorkbench({ name: 'f8-t1-notify', withFeishu: true }, async ({ baseUrl, feishu }) => {
-      const project = await createDaemonProject(baseUrl, 'F8 Notify');
-      await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot`, {
-        method: 'PUT',
-        body: { enabled: true, webhookUrl: feishu!.webhookUrl('release-hook'), events: ['requirement.locked'] },
       });
-      const notifyRes = await apiRequest<FeishuNotificationDto>(
-        baseUrl,
-        `/api/projects/${project.id}/feishu-bot/notify`,
-        {
-          method: 'POST',
-          body: {
-            eventType: 'requirement.locked',
-            title: 'v1 Locked',
-            body: 'Autoscaling PRD v1 locked for dev handoff',
-          },
-        },
-      );
-      expect([200, 201]).toContain(notifyRes.status);
-      expect(notifyRes.json?.status).toBe('sent');
-      expect(feishu!.botNotifications).toHaveLength(1);
-    });
-  });
-
-  it('[Tier 1][P1] lists notification history via GET /feishu-bot/notifications', async () => {
-    await withToolsDevWorkbench({ name: 'f8-t1-log', withFeishu: true }, async ({ baseUrl, feishu }) => {
-      const project = await createDaemonProject(baseUrl, 'F8 Log');
-      await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot`, {
-        method: 'PUT',
-        body: { enabled: true, webhookUrl: feishu!.webhookUrl('log-hook'), events: ['test'] },
+      expect(result.status, result.text).toBe(200);
+      expect(result.json).toMatchObject({
+        notifyOnReviewReady: false, notifyOnPrototypeOutdated: true, notifyOnCommentMention: false,
+        events: ['review_ready', 'prototype_outdated'],
       });
-      await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot/notify`, {
-        method: 'POST',
-        body: { eventType: 'test', title: 'Test #1', body: 'Delivery test' },
-      });
-      const logs = await apiRequest<{ items: FeishuNotificationDto[] }>(
-        baseUrl,
-        `/api/projects/${project.id}/feishu-bot/notifications`,
-      );
-      expect(logs.status).toBe(200);
-      expect(logs.json?.items.length).toBeGreaterThanOrEqual(1);
     });
   });
 
-  it('[Tier 1][P1] supports disabling bot notifications cleanly without erasing webhook target', async () => {
-    await withToolsDevWorkbench({ name: 'f8-t1-toggle', withFeishu: true }, async ({ baseUrl, feishu }) => {
-      const project = await createDaemonProject(baseUrl, 'F8 Toggle');
-      const hook = feishu!.webhookUrl('toggle-hook');
-      await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot`, {
-        method: 'PUT',
-        body: { enabled: true, webhookUrl: hook, events: ['pin.created'] },
-      });
-      const disabled = await apiRequest<FeishuBotConfigDto>(
-        baseUrl,
-        `/api/projects/${project.id}/feishu-bot`,
-        { method: 'PUT', body: { enabled: false, webhookUrl: hook, events: ['pin.created'] } },
-      );
-      expect(disabled.status).toBe(200);
-      expect(disabled.json?.enabled).toBe(false);
-    });
-  });
-
-  it('[Tier 1][P1] filters subscribed event toggles independently', async () => {
-    await withToolsDevWorkbench({ name: 'f8-t1-events', withFeishu: true }, async ({ baseUrl, feishu }) => {
-      const project = await createDaemonProject(baseUrl, 'F8 Events');
-      const res = await apiRequest<FeishuBotConfigDto>(
-        baseUrl,
-        `/api/projects/${project.id}/feishu-bot`,
-        {
-          method: 'PUT',
-          body: {
-            enabled: true,
-            webhookUrl: feishu!.webhookUrl('events-hook'),
-            events: ['feishu.drift', 'requirement.locked'],
-          },
-        },
-      );
-      expect(res.status).toBe(200);
-      expect(res.json?.events).toEqual(['feishu.drift', 'requirement.locked']);
-    });
-  });
-
-  it('[Tier 2][P0] returns unconfigured status when notify is called with no webhookUrl/chatId configured', async () => {
+  it('[Tier 2][P0] records an unconfigured status when an enabled bot has no target', async () => {
     await withToolsDevWorkbench({ name: 'f8-t2-unconfigured' }, async ({ baseUrl }) => {
-      const project = await createDaemonProject(baseUrl, 'F8 Unconfigured');
-      const notifyRes = await apiRequest<FeishuNotificationDto>(
-        baseUrl,
-        `/api/projects/${project.id}/feishu-bot/notify`,
-        { method: 'POST', body: { eventType: 'test', title: 'No Config', body: 'Should fail safely' } },
-      );
-      if (notifyRes.ok) {
-        expect(notifyRes.json?.status).toBe('unconfigured');
-      } else {
-        expect([400, 409, 412]).toContain(notifyRes.status);
-      }
+      const bot = await createBotProject(baseUrl, 'F8 Unconfigured');
+      await configureBot(baseUrl, bot, { enabled: true });
+      const result = await apiRequest<SendFeishuBotNotificationResponse>(baseUrl, `${bot}/notify`, { body: botNotice });
+      expect(result.status, result.text).toBe(200);
+      expect(result.json).toMatchObject({
+        delivered: false, reason: 'feishu_bot_unconfigured', notification: { status: 'unconfigured' },
+      });
     });
   });
 
-  it('[Tier 2][P0] rejects invalid or SSRF webhook URLs on PUT /feishu-bot', async () => {
+  it('[Tier 2][P0] rejects URLs without the expected webhook format', async () => {
     await withToolsDevWorkbench({ name: 'f8-t2-invalid-url' }, async ({ baseUrl }) => {
-      const project = await createDaemonProject(baseUrl, 'F8 Bad URL');
-      const res = await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot`, {
-        method: 'PUT',
-        body: { enabled: true, webhookUrl: 'not-a-valid-url', events: [] },
+      const bot = await createBotProject(baseUrl, 'F8 Bad URL');
+      const result = await apiRequest(baseUrl, bot, {
+        method: 'PUT', body: { enabled: true, webhookUrl: 'not-a-valid-url' },
       });
-      expect(res.status).toBe(400);
+      expect(result.status, result.text).toBe(400);
+      expect(result.json).toMatchObject({ error: { code: 'FEISHU_BOT_INVALID_WEBHOOK' } });
     });
   });
 
-  it('[Tier 2][P1] records failed notification status when upstream Feishu webhook returns 503', async () => {
-    await withToolsDevWorkbench({ name: 'f8-t2-503', withFeishu: true }, async ({ baseUrl, feishu }) => {
-      const project = await createDaemonProject(baseUrl, 'F8 503');
-      await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot`, {
-        method: 'PUT',
-        body: { enabled: true, webhookUrl: feishu!.webhookUrl('err-hook'), events: ['test'] },
+  it('[Tier 2][P1] records a failed delivery when the Hub returns an upstream error', async () => {
+    await withToolsDevWorkbench({
+      name: 'f8-t2-503', multiUser: true,
+      feishuBotNotify: () => ({ status: 503, body: { error: 'feishu_unavailable' } }),
+    }, async ({ baseUrl, authHeaders }) => {
+      const bot = await createBotProject(baseUrl, 'F8 503', authHeaders);
+      await configureBot(baseUrl, bot, { enabled: true, chatId: 'oc_review' }, authHeaders);
+      const result = await apiRequest<SendFeishuBotNotificationResponse>(baseUrl, `${bot}/notify`, {
+        headers: authHeaders, body: botNotice,
       });
-      feishu!.injectFault('unavailable');
-      const res = await apiRequest<FeishuNotificationDto>(
-        baseUrl,
-        `/api/projects/${project.id}/feishu-bot/notify`,
-        { method: 'POST', body: { eventType: 'test', title: '503 Test', body: 'Upstream down' } },
-      );
-      if (res.ok) {
-        expect(res.json?.status).toBe('failed');
-      } else {
-        expect([502, 503]).toContain(res.status);
-      }
+      expect(result.status, result.text).toBe(200);
+      expect(result.json).toMatchObject({
+        delivered: false, reason: 'feishu_unavailable', notification: { status: 'failed', error: 'feishu_unavailable' },
+      });
     });
   });
 
-  it('[Tier 2][P1] rejects empty notification title or body with 400', async () => {
-    await withToolsDevWorkbench({ name: 'f8-t2-empty-msg', withFeishu: true }, async ({ baseUrl, feishu }) => {
-      const project = await createDaemonProject(baseUrl, 'F8 Empty Msg');
-      await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot`, {
-        method: 'PUT',
-        body: { enabled: true, webhookUrl: feishu!.webhookUrl('empty-hook'), events: ['test'] },
-      });
-      const res = await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot/notify`, {
-        method: 'POST',
-        body: { eventType: 'test', title: '', body: '' },
-      });
-      expect(res.status).toBe(400);
+  it('[Tier 2][P1] rejects an empty notification title or body with 400', async () => {
+    await withToolsDevWorkbench({ name: 'f8-t2-empty-msg' }, async ({ baseUrl }) => {
+      const bot = await createBotProject(baseUrl, 'F8 Empty Msg');
+      const result = await apiRequest(baseUrl, `${bot}/notify`, { body: { ...botNotice, title: '', body: '' } });
+      expect(result.status, result.text).toBe(400);
     });
   });
 
-  it('[Tier 2][P2] returns 404 for unknown projectId on /feishu-bot routes', async () => {
+  it('[Tier 2][P2] returns 404 for an unknown project', async () => {
     await withToolsDevWorkbench({ name: 'f8-t2-404' }, async ({ baseUrl }) => {
-      const res = await apiRequest(baseUrl, '/api/projects/unknown-bot-proj/feishu-bot');
-      expect(res.status).toBe(404);
+      const result = await apiRequest(baseUrl, '/api/projects/unknown-bot-proj/feishu-bot');
+      expect(result.status, result.text).toBe(404);
     });
   });
 });
