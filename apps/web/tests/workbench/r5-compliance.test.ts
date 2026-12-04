@@ -183,7 +183,7 @@ function collectDeclaredAndImportedIdentifiers(sourceFile: ts.SourceFile): {
 }
 
 function jsxRootIdentifier(tagName: ts.JsxTagNameExpression): string | null {
-  let current: ts.Expression = tagName;
+  let current: ts.Node = tagName;
   while (ts.isPropertyAccessExpression(current)) {
     current = current.expression;
   }

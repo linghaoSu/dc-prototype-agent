@@ -52,7 +52,7 @@ const collectionPath = (projectId: string) => `/api/projects/${encodeURIComponen
 
 export async function fetchWorkbenchProjectPlan(projectId: string, signal?: AbortSignal) {
   const path = collectionPath(projectId);
-  const init = { headers: headersFor(null), signal, cache: 'no-store' as const };
+  const init: RequestInit = { headers: headersFor(null), cache: 'no-store', ...(signal ? { signal } : {}) };
   const [groups, requirements] = await Promise.all([
     fetch(`${path}/feature-groups`, init).then(readJson<FeatureGroupsListResponse>),
     fetch(`${path}/requirements`, init).then(readJson<RequirementsListResponse>),
@@ -84,6 +84,14 @@ export async function saveWorkbenchRequirementDraft(projectId: string, reqId: st
   }));
 }
 
+export async function fetchWorkbenchRequirementStatus(projectId: string, reqId: string, signal?: AbortSignal): Promise<RequirementsStatusResponse> {
+  return readJson(await fetch(base(projectId, reqId), {
+    headers: headersFor(null),
+    cache: 'no-store',
+    ...(signal ? { signal } : {}),
+  }));
+}
+
 export async function fetchRequirementsStatus(projectId: string, workspaceContext?: WorkspaceCollabContext | null, signal?: AbortSignal, reqId: string = 'main'): Promise<RequirementsStatusResponse | null> {
   try {
     const resp = await fetch(workspaceResourceUrl(base(projectId, reqId), workspaceContext ?? null), { headers: headersFor(workspaceContext), ...(signal ? { signal } : {}) });
@@ -94,8 +102,11 @@ export async function fetchRequirementsStatus(projectId: string, workspaceContex
   }
 }
 
-export async function fetchRequirementsVersion(projectId: string, version: number, workspaceContext?: WorkspaceCollabContext | null, reqId: string = 'main'): Promise<RequirementsVersionResponse> {
-  return readJson(await fetch(workspaceResourceUrl(`${base(projectId, reqId)}/versions/${version}`, workspaceContext ?? null), { headers: headersFor(workspaceContext) }));
+export async function fetchRequirementsVersion(projectId: string, version: number, workspaceContext?: WorkspaceCollabContext | null, reqId: string = 'main', signal?: AbortSignal): Promise<RequirementsVersionResponse> {
+  return readJson(await fetch(workspaceResourceUrl(`${base(projectId, reqId)}/versions/${version}`, workspaceContext ?? null), {
+    headers: headersFor(workspaceContext),
+    ...(signal ? { signal } : {}),
+  }));
 }
 
 export async function fetchRequirementsPages(projectId: string, workspaceContext?: WorkspaceCollabContext | null, signal?: AbortSignal, reqId: string = 'main'): Promise<RequirementsPagesResponse | null> {

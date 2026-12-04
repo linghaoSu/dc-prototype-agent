@@ -133,7 +133,7 @@ async function setupHarness(opts: {
     ...commonDeps,
     multiUser: opts.multiUser ?? false,
     listProjectPages: async () => ['pages/orders.html'],
-    mintPreviewUrl: async (project, page) => `/api/projects/${project.id}/preview/scope1/${page}`,
+    mintPreviewUrl: async (_req, project, page) => `/api/projects/${project.id}/preview/scope1/${page}`,
   });
 
   const server = app.listen(0, '127.0.0.1');

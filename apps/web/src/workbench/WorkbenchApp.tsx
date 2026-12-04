@@ -1,4 +1,9 @@
-import type { Routine, RequirementSummary } from '@open-design/contracts';
+import {
+  renderWorkbenchSectionsToMarkdown,
+  type RequirementSummary,
+  type RequirementsStatusResponse,
+  type Routine,
+} from '@open-design/contracts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FeishuLinkStatus } from '@open-design/contracts';
 import './workbench.css';
@@ -22,7 +27,6 @@ import {
   type PersistedWorkbenchSnapshot,
 } from './persistence';
 import {
-  buildDefaultScaffoldForDaemonProject,
   mapDaemonAgentsToWorkbench,
   mapDaemonProjectsToWorkbench,
   runWorkbenchAiViaDaemon,
@@ -42,6 +46,7 @@ import {
   INITIAL_SCREENS,
 } from './seed';
 import { buildWorkbenchPath, parseWorkbenchRoute } from './workbench-router';
+import { readWorkbenchRequirementDraft, workbenchRequirementFromStatus } from './requirement-draft';
 import { WorkbenchShell, type WorkbenchBreadcrumb } from './components/WorkbenchShell';
 import { ProductFeatureTree, type FeatureTreeFilter } from './components/ProductFeatureTree';
 import { DocumentStage, type PrdCheckKey } from './components/DocumentStage';
@@ -93,7 +98,9 @@ import {
   confirmRequirements,
   createWorkbenchFeatureGroup,
   createWorkbenchRequirement,
+  fetchRequirementsVersion,
   fetchWorkbenchProjectPlan,
+  fetchWorkbenchRequirementStatus,
   saveWorkbenchRequirementDraft,
 } from '../providers/requirements-doc';
 import { fetchAuthMe } from '../providers/daemon';
@@ -423,6 +430,15 @@ export function WorkbenchApp({
   );
   const [daemonProjectIds, setDaemonProjectIds] = useState<string[]>([]);
   const [isSending, setIsSending] = useState(false);
+  const [requirementDetail, setRequirementDetail] = useState<{
+    item: RequirementItem;
+    status: RequirementsStatusResponse;
+    version: VersionSelector;
+  } | null>(null);
+  const [requirementLoadError, setRequirementLoadError] = useState<{ projectId: string; reqId: string; message: string } | null>(null);
+  const [requirementRefresh, setRequirementRefresh] = useState(0);
+  const [isConfirming, setIsConfirming] = useState(false);
+  const confirmPending = useRef(false);
   const skipNextSaveRef = useRef(true);
   const wasResetRef = useRef(false);
   const activeRunAbortRef = useRef<AbortController | null>(null);
@@ -584,28 +600,7 @@ export function WorkbenchApp({
           setDaemonProjectIds(remoteProjects.map((p) => p.id));
           const mappedProjects = mapDaemonProjectsToWorkbench(remoteProjects, projects);
           setProjects(mappedProjects);
-          if (mappedProjects.length > 0) {
-            const scaffolds = mappedProjects.map((p) => buildDefaultScaffoldForDaemonProject(p));
-            setFeatureGroups((prev) => {
-              const haveProj = new Set(prev.map((g) => g.projectId));
-              const add = scaffolds.filter((s) => !haveProj.has(s.group.projectId)).map((s) => s.group);
-              return add.length > 0 ? [...prev, ...add] : prev;
-            });
-            setRequirements((prev) => {
-              const haveProj = new Set(prev.map((r) => r.projectId));
-              const add = scaffolds
-                .filter((s) => !haveProj.has(s.requirement.projectId))
-                .map((s) => s.requirement);
-              return add.length > 0 ? [...prev, ...add] : prev;
-            });
-            setScreens((prev) => {
-              const haveProj = new Set(prev.map((sc) => sc.projectId));
-              const add = scaffolds
-                .filter((s) => !haveProj.has(s.screen.projectId))
-                .map((s) => s.screen);
-              return add.length > 0 ? [...prev, ...add] : prev;
-            });
-          }
+
         }
       } catch {
         if (!cancelled) {
@@ -726,7 +721,7 @@ export function WorkbenchApp({
       draftSections: item.draftSections ?? [],
       draftPrototypeData: item.draftPrototypeData ?? {},
       versions: [],
-      contentSha256: item.contentSha256,
+      ...(item.contentSha256 !== undefined ? { contentSha256: item.contentSha256 } : {}),
     }));
     setFeatureGroups((previous) => [...previous.filter((item) => item.projectId !== projectId), ...groups]);
     setRequirements((previous) => [...previous.filter((item) => item.projectId !== projectId), ...items]);
@@ -767,10 +762,53 @@ export function WorkbenchApp({
     [screens, activeProject.id],
   );
 
-  const activeReq = useMemo(() => {
-    if (route.page !== 'requirement') return projectRequirements[0] ?? INITIAL_REQUIREMENTS[0]!;
-    return projectRequirements.find((r) => r.id === route.reqId) ?? projectRequirements[0] ?? INITIAL_REQUIREMENTS[0]!;
-  }, [route, projectRequirements]);
+  const requirementRoute = route.page === 'requirement' ? route : null;
+  const liveProjectId = !skipRemoteHydration && requirementRoute && daemonProjectIds.includes(requirementRoute.projectId)
+    ? requirementRoute.projectId : null;
+  const liveReqId = requirementRoute?.reqId;
+  const liveVersion = requirementRoute?.version ?? 'draft';
+  const isLiveReview = requirementRoute?.mode === 'review';
+  const currentDetail = requirementDetail?.item.projectId === liveProjectId
+    && requirementDetail.item.id === liveReqId && requirementDetail.version === liveVersion
+    ? requirementDetail : null;
+
+  useEffect(() => {
+    if (!liveProjectId || !liveReqId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setRequirementLoadError(null);
+    void (async () => {
+      try {
+        const status = await fetchWorkbenchRequirementStatus(liveProjectId, liveReqId, signal);
+        const snapshotVersion = liveVersion !== 'draft' ? liveVersion : isLiveReview ? status.current : null;
+        const [draft, snapshot] = await Promise.all([
+          readWorkbenchRequirementDraft(liveProjectId, status, signal),
+          snapshotVersion === null ? null : fetchRequirementsVersion(liveProjectId, snapshotVersion, null, liveReqId, signal),
+        ]);
+        if (snapshot?.state === 'tampered') throw new Error('The stored version does not match its original checksum.');
+        if (!signal.aborted) {
+          setRequirementDetail({
+            item: workbenchRequirementFromStatus(liveProjectId, status, draft.sections, snapshot),
+            status,
+            version: liveVersion,
+          });
+        }
+      } catch (error) {
+        if (!signal.aborted) {
+          const message = error instanceof Error ? error.message : String(error);
+          setRequirementLoadError({ projectId: liveProjectId, reqId: liveReqId, message });
+        }
+      }
+    })();
+    return () => controller.abort();
+  }, [isLiveReview, liveProjectId, liveReqId, liveVersion, requirementRefresh]);
+
+  const activeReq = currentDetail?.item
+    ?? projectRequirements.find((item) => item.id === liveReqId)
+    ?? projectRequirements[0]
+    ?? INITIAL_REQUIREMENTS[0]!;
+  const detailError = requirementLoadError?.projectId === liveProjectId && requirementLoadError.reqId === liveReqId
+    ? requirementLoadError.message : null;
 
   // Soft per-project Feishu target & per-requirement comment hydration (non-blocking).
   useEffect(() => {
@@ -1435,6 +1473,47 @@ export function WorkbenchApp({
 
   const handleConfirmLock = useCallback(
     (payload: ConfirmLockPayload) => {
+      if (!skipRemoteHydration) {
+        if (!currentDetail) return;
+        const { status } = currentDetail;
+        const draftSha = status.contentSha256;
+        if (!draftSha || !status.permissions.canConfirm || confirmPending.current) return;
+        confirmPending.current = true;
+        setIsConfirming(true);
+        const { id: reqId, projectId } = currentDetail.item;
+        void (async () => {
+          try {
+            const result = await confirmRequirements(projectId, {
+              mode: status.team && payload.mrReviewMode ? 'review' : 'direct',
+              expectedContentSha256: draftSha,
+              note: payload.note,
+            }, null, reqId);
+            const pinnedVersion = result.version;
+            if (result.feishuWarning) {
+              setFeishuWarning({
+                message: isZh ? '已保存需求版本，飞书同步需要处理' : 'Version saved. Feishu sync needs attention.',
+              });
+            }
+            if (result.outcome === 'pending') {
+              pushNotice('warning', result.publishError?.message
+                ?? (isZh ? '已保存版本，等待发布' : 'Version saved and waiting to publish'));
+            } else {
+              pushNotice('success', result.outcome === 'in_review'
+                ? (isZh ? `v${pinnedVersion} 已提交评审` : `v${pinnedVersion} submitted for review`)
+                : (isZh ? `需求 v${pinnedVersion} 已确认` : `Requirement v${pinnedVersion} confirmed`));
+            }
+            setRequirementRefresh((value) => value + 1);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            pushNotice('warning', isZh ? '确认需求失败：' + message : 'Could not confirm requirement: ' + message);
+            setRequirementRefresh((value) => value + 1);
+          } finally {
+            confirmPending.current = false;
+            setIsConfirming(false);
+          }
+        })();
+        return;
+      }
       const nextVersion = payload.version;
       const snapshot = {
         version: nextVersion,
@@ -1471,15 +1550,6 @@ export function WorkbenchApp({
             : scr,
         ),
       );
-      if (!skipRemoteHydration) {
-        void confirmRequirements(activeReq.projectId, {
-          mode: payload.mrReviewMode ? 'review' : 'direct',
-          expectedContentSha256: '0'.repeat(64),
-          note: payload.note,
-        }).catch(() => {
-          // Local confirmation keeps state consistent
-        });
-      }
       if (route.page === 'requirement') {
         navigate({ ...route, version: nextVersion, mode: 'compare' });
       }
@@ -1499,7 +1569,7 @@ export function WorkbenchApp({
           : `Locked document + prototype baseline v${nextVersion}`,
       );
     },
-    [activeReq, feishuGate.accountName, skipRemoteHydration, route, navigate, pushNotice, isZh, botSettings],
+    [activeReq, currentDetail, feishuGate.accountName, skipRemoteHydration, route, navigate, pushNotice, isZh, botSettings],
   );
 
   const handleIntakeConfirm = useCallback(
@@ -1518,12 +1588,17 @@ export function WorkbenchApp({
             let reqId: string;
             if (payload.strategy === 'merge_existing') {
               const item = projectRequirements.find((row) => row.id === payload.targetReqId);
-              if (!item || item.contentSha256 === undefined) {
-                throw new Error(isZh ? '请先加载已有需求的草稿' : 'Load the existing draft before merging');
-              }
+              if (!item) throw new Error(isZh ? '请选择已有需求' : 'Select an existing requirement');
+              const status = await fetchWorkbenchRequirementStatus(projectId, item.id);
+              const draft = await readWorkbenchRequirementDraft(projectId, status);
+              const additions = payload.proposal.draftSections.slice(1);
+              const appendedMarkdown = renderWorkbenchSectionsToMarkdown(status.title, additions);
               await saveWorkbenchRequirementDraft(projectId, item.id, {
-                expectedContentSha256: item.contentSha256,
-                sections: [...item.draftSections, ...payload.proposal.draftSections.slice(1)],
+                expectedContentSha256: status.contentSha256,
+                content: draft.markdown.trim()
+                  ? draft.markdown.trimEnd() + '\n\n' + appendedMarkdown.split('\n').slice(2).join('\n')
+                  : appendedMarkdown,
+                sections: [...draft.sections, ...additions],
               });
               reqId = item.id;
             } else {
@@ -1829,19 +1904,9 @@ export function WorkbenchApp({
                     pendingPrompt: prompt,
                   });
                   const mapped = mapDaemonProjectsToWorkbench([created.project], projects)[0]!;
-                  const scaffold = buildDefaultScaffoldForDaemonProject(mapped);
                   conversationIdByProjectRef.current[mapped.id] = created.conversationId;
                   setDaemonProjectIds((prev) => (prev.includes(mapped.id) ? prev : [mapped.id, ...prev]));
                   setProjects((prev) => (prev.some((p) => p.id === mapped.id) ? prev : [mapped, ...prev]));
-                  setFeatureGroups((prev) =>
-                    prev.some((g) => g.projectId === mapped.id) ? prev : [...prev, scaffold.group],
-                  );
-                  setRequirements((prev) =>
-                    prev.some((r) => r.projectId === mapped.id) ? prev : [...prev, scaffold.requirement],
-                  );
-                  setScreens((prev) =>
-                    prev.some((s) => s.projectId === mapped.id) ? prev : [...prev, scaffold.screen],
-                  );
                   navigate({ page: 'intake', projectId: mapped.id, initialPrompt: prompt });
                 } catch (err) {
                   const msg = err instanceof Error ? err.message : String(err);
@@ -2136,13 +2201,26 @@ export function WorkbenchApp({
         />
       ) : null}
 
-      {route.page === 'requirement' ? (
+      {route.page === 'requirement' && !skipRemoteHydration && (!currentDetail || detailError) ? (
+        <section className="wb-stage-col" aria-live="polite">
+          <p>{detailError ?? (backendMode !== 'connecting' && !liveProjectId
+            ? (isZh ? '无法访问此项目的需求' : 'This project is unavailable')
+            : (isZh ? '正在读取需求…' : 'Loading requirement…'))}</p>
+          {detailError ? (
+            <button className="wb-btn" type="button" onClick={() => setRequirementRefresh((value) => value + 1)}>
+              {isZh ? '重试' : 'Retry'}
+            </button>
+          ) : null}
+        </section>
+      ) : null}
+
+      {route.page === 'requirement' && (skipRemoteHydration || (currentDetail && !detailError)) ? (
         <div className="wb-3col" style={{ flex: 1, minHeight: 0 }}>
           <aside className="wb-tree-col">
             <ProductFeatureTree
               locale={locale}
               groups={projectGroups}
-              requirements={projectRequirements}
+              requirements={projectRequirements.map((item) => item.id === activeReq.id ? activeReq : item)}
               screens={projectScreens}
               annotations={projectPins}
               selectedReqId={activeReq.id}
@@ -2214,7 +2292,7 @@ export function WorkbenchApp({
                     { value: 'draft', label: isZh ? '当前草稿' : 'Draft' },
                     ...activeReq.versions.map((v) => ({
                       value: String(v.version),
-                      label: `v${v.version} (${isZh ? '已确认' : 'Confirmed'})`,
+                      label: `v${v.version} (${v.status === 'in_review' ? (isZh ? '待评审' : 'Pending') : (isZh ? '已确认' : 'Confirmed')})`,
                     })),
                   ]}
                   onChange={(raw) => {
@@ -2461,11 +2539,16 @@ export function WorkbenchApp({
                   completeness={activeCompleteness}
                   linkedScreens={activeLinkedScreens}
                   comments={activeComments}
-                  feishuGate={feishuGate}
+                  feishuGate={skipRemoteHydration || currentDetail?.status.feishu ? feishuGate : null}
                   feishuWarning={feishuWarning}
                   note={reviewNote}
+                  live={!skipRemoteHydration}
+                  isLocking={isConfirming}
+                  canLock={skipRemoteHydration || Boolean(currentDetail?.status.contentSha256
+                    && currentDetail.status.permissions.canConfirm && activeVersion === 'draft'
+                    && currentDetail.status.status === 'draft')}
                   onNoteChange={setReviewNote}
-                  mrReviewAvailable
+                  mrReviewAvailable={skipRemoteHydration || currentDetail?.status.team}
                   mrReviewEnabled={mrReviewEnabled}
                   onMrReviewChange={setMrReviewEnabled}
                   onAiAutoComplete={handleAiCompleteMissingPrd}

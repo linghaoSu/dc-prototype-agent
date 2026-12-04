@@ -64,6 +64,8 @@ export interface ReviewStageProps {
   mrReviewEnabled?: boolean;
   onMrReviewChange?: (enabled: boolean) => void;
   isLocking?: boolean;
+  canLock?: boolean;
+  live?: boolean;
   isRetryingFeishu?: boolean;
   onAiAutoComplete?: (missingKeys: ReviewMissingCheckKey[]) => void;
   onJumpToComments?: (firstUnresolved?: FeishuCommentItem) => void;
@@ -257,6 +259,8 @@ export function ReviewStage({
   mrReviewEnabled,
   onMrReviewChange,
   isLocking = false,
+  canLock = true,
+  live = false,
   isRetryingFeishu = false,
   onAiAutoComplete,
   onJumpToComments,
@@ -656,7 +660,7 @@ export function ReviewStage({
           <button
             type="button"
             className="wb-btn-lock-primary"
-            disabled={isLocking || gateBlocked}
+            disabled={isLocking || gateBlocked || !canLock}
             onClick={() =>
               onConfirmLock({
                 version: targetVersion,
@@ -669,9 +673,11 @@ export function ReviewStage({
               ? locale === 'en'
                 ? `Locking v${targetVersion}...`
                 : `正在锁定 v${targetVersion}...`
-              : locale === 'en'
-                ? `Confirm & Lock v${targetVersion} (Freeze Doc + Prototype)`
-                : `确认并锁定 v${targetVersion}（文档 + 原型共同冻结）`}
+              : live
+                ? (locale === 'en' ? 'Confirm requirement' : '确认需求版本')
+                : locale === 'en'
+                  ? `Confirm & Lock v${targetVersion} (Freeze Doc + Prototype)`
+                  : `确认并锁定 v${targetVersion}（文档 + 原型共同冻结）`}
           </button>
         </section>
 
