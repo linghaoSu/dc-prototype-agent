@@ -8,7 +8,7 @@ on:
         type: string
         required: false
       archive_published:
-        description: 'Archive the pinned images of an existing release'
+        description: 'Split the verified Agent archive of an existing release'
         type: boolean
         default: false
 
@@ -20,44 +20,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  archive-existing:
+  split-published-agent:
     if: github.repository == 'linghaoSu/dc-prototype-agent' && github.ref == 'refs/heads/codex/release-archive-recovery' && inputs.archive_published == true
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
       contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        role: [hub, daemon, agent]
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_VERSION: ${{ inputs.version }}
-      IMAGE_ROLE: ${{ matrix.role }}
     steps:
-      - name: Archive the immutable public image
+      - name: Publish byte ranges of the verified public Agent archive
         run: |
           [[ "$RELEASE_VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          gh release view "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease |
-            jq -e '.isDraft == false and .isPrerelease == false' >/dev/null
           scratch=$(mktemp -d)
           trap 'rm -rf -- "$scratch"' EXIT
-          gh release download "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --dir "$scratch" --pattern 'deployment-manifest.json'
-          ref=$(jq -er --arg repository "$GITHUB_REPOSITORY" --arg version "$RELEASE_VERSION" --arg role "$IMAGE_ROLE" \
-            'select(.schemaVersion == 1 and .repository == $repository and .version == $version and .platform == "linux/amd64") | .images[$role]' \
-            "$scratch/deployment-manifest.json")
-          image="ghcr.io/${GITHUB_REPOSITORY,,}-$IMAGE_ROLE"
-          [[ "$ref" == "$image@"* && "${ref#*@}" =~ ^sha256:[0-9a-f]{64}$ ]]
-          tool_url=https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_x86_64.tar.gz
-          curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
-            --output "$scratch/crane.tar.gz" "$tool_url"
-          printf '%s  %s\n' '0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0' "$scratch/crane.tar.gz" | sha256sum --check
-          tar -xzf "$scratch/crane.tar.gz" -C "$scratch" crane
-          "$scratch/crane" pull --format=oci "$ref" "$scratch/layout"
-          [[ $(jq -er '.manifests | select(length == 1) | .[0].digest' "$scratch/layout/index.json") == "${ref#*@}" ]]
-          asset="$scratch/dc-prototype-agent-$IMAGE_ROLE-linux-amd64.oci.tar"
-          tar -C "$scratch/layout" -cf "$asset" oci-layout index.json blobs
-          gh release upload "$RELEASE_VERSION" "$asset" --repo "$GITHUB_REPOSITORY"
+          name=dc-prototype-agent-agent-linux-amd64.oci.tar
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_VERSION" > "$scratch/release.json"
+          expected=$(jq -er --arg name "$name" '
+            select(.draft == false and .prerelease == false) |
+            .assets[] | select(.name == $name and .state == "uploaded") |
+            .digest | select(test("^sha256:[0-9a-f]{64}$"))' "$scratch/release.json")
+          gh release download "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --dir "$scratch" --pattern "$name"
+          printf '%s  %s\n' "${expected#sha256:}" "$scratch/$name" | sha256sum --check
+          split --bytes=32M --numeric-suffixes=0 --suffix-length=2 "$scratch/$name" "$scratch/$name.part-"
+          parts=()
+          for part in "$scratch/$name".part-*; do
+            uploaded=$(jq -r --arg name "${part##*/}" '.assets[] | select(.name == $name) | .digest' "$scratch/release.json")
+            if [[ -z "$uploaded" ]]; then
+              parts+=("$part")
+            else
+              computed=$(sha256sum "$part" | cut -d ' ' -f1)
+              [[ "$uploaded" == "sha256:$computed" ]]
+            fi
+          done
+          if (( ${#parts[@]} > 0 )); then
+            gh release upload "$RELEASE_VERSION" "${parts[@]}" --repo "$GITHUB_REPOSITORY"
+          fi
 
   source:
     if: github.repository == 'linghaoSu/dc-prototype-agent' && github.ref == 'refs/heads/main'
