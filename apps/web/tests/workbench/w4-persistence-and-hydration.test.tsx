@@ -202,6 +202,9 @@ describe('Wave 4A persistence & daemon hydration', () => {
       if (url.includes('/comments') && (!init?.method || init.method === 'GET')) {
         return new Response(
           JSON.stringify({
+            reqId: 'billing-cycle',
+            docToken: 'doc-billing-cycle',
+            solved: 'all',
             items: [
               {
                 commentId: 'fc-remote-hydrated',

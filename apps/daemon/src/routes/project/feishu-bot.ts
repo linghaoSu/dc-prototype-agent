@@ -166,8 +166,8 @@ function isEventEnabled(config: FeishuBotConfigDto, eventType: FeishuBotEventTyp
 }
 
 export function feishuCommentSyncEnabled(db: Database.Database, projectId: string): boolean {
-  const config = toConfigDto(getFeishuBotConfig(db, projectId), projectId);
-  return config.events.includes('comment_mention') && isEventEnabled(config, 'comment_mention');
+  const config = getFeishuBotConfig(db, projectId);
+  return Boolean(config?.enabled && config.notifyOnCommentMention && parseEvents(config.eventsJson).includes('comment_mention'));
 }
 
 function extractHubError(result: HubHttpResult): string {
