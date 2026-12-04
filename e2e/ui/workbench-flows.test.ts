@@ -164,12 +164,13 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await page.reload();
   await expect(page.getByText(memoryTitle, { exact: true })).toBeVisible({ timeout: T.long });
 
-  await page.getByRole('button', { name: '账户记忆', exact: true }).click();
+  const memoryScope = page.getByRole('group', { name: '记忆范围' });
+  await memoryScope.getByRole('button', { name: '账户记忆', exact: true }).click();
   await expect(page.getByText(acceptedProposal.title, { exact: true })).toBeVisible({ timeout: T.long });
   await expect(page.getByText(rejectedProposal.title, { exact: true })).toHaveCount(0);
   await expect(page.getByText(memoryTitle, { exact: true })).toHaveCount(0);
   await screenshot('account-memory');
-  await page.getByRole('button', { name: '项目记忆', exact: true }).click();
+  await memoryScope.getByRole('button', { name: '项目记忆', exact: true }).click();
   await expect(page.getByText(memoryTitle, { exact: true })).toBeVisible();
 
   await page.goto(path);
