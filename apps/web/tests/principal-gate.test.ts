@@ -101,9 +101,14 @@ describe('installPrincipalGate', () => {
 
   it('lets a share link show its own sign-in prompt', async () => {
     active = harness(() => principalRequired(), { ...location, pathname: '/share/example-token' });
-    const result = await active.fetch('/api/share/example-token');
-    expect(result.status).toBe(401);
-    expect((await result.json()).error.code).toBe('PRINCIPAL_REQUIRED');
+    const responses = await Promise.all([
+      active.fetch('/api/share/example-token'),
+      active.fetch('/api/analytics/config'),
+    ]);
+    for (const result of responses) {
+      expect(result.status).toBe(401);
+      expect((await result.json()).error.code).toBe('PRINCIPAL_REQUIRED');
+    }
     expect(active.navigations).toEqual([]);
   });
 

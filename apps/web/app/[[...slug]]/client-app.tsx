@@ -8,7 +8,7 @@ import { installErrorHandlers } from '../../src/analytics/error-tracking';
 import { LoginGate } from '../../src/components/auth/LoginGate';
 import { MatrixLoader } from '../../src/components/MatrixLoader';
 import { installWebObservability } from '../../src/observability/install';
-import { parseRoute } from '../../src/router';
+import { parseRoute, parseWorkbenchShareToken } from '../../src/router';
 import { installPrincipalGate } from '../../src/runtime/auth/principal-gate';
 import { installChatScrollExperiments } from '../../src/runtime/chat-scroll-experiments';
 import { installChatScrollTakeover } from '../../src/runtime/chat-scroll-takeover';
@@ -114,7 +114,7 @@ export function ClientApp() {
   if (!hydrated) return <AppLoading />;
 
   const { pathname, search } = window.location;
-  const shareToken = /^\/share\/([A-Za-z0-9_-]{8,128})\/?$/u.exec(pathname)?.[1];
+  const shareToken = parseWorkbenchShareToken(pathname);
   if (shareToken) return <SharedWorkbenchView key={shareToken} token={shareToken} />;
   const useLegacy = shouldUseLegacyShell(pathname, search);
   return (

@@ -18,6 +18,7 @@
  */
 import { AUTH_LOGIN_PATH } from '@open-design/contracts';
 
+import { parseWorkbenchShareToken } from '../../router';
 import { invalidateAuthSession } from './use-auth-session';
 
 export const PRINCIPAL_GATE_THROTTLE_MS = 10_000;
@@ -124,7 +125,8 @@ export function installPrincipalGate(options: InstallPrincipalGateOptions = {}):
     const response = await original(input, init);
     if (response.status !== 401) return response;
     const apiPath = isSameOriginApiPath(requestUrl(input), location.origin);
-    if (!apiPath || apiPath.startsWith('/api/auth/') || apiPath.startsWith('/api/share/')) return response;
+    if (!apiPath || apiPath.startsWith('/api/auth/')) return response;
+    if (parseWorkbenchShareToken(location.pathname)) return response;
     let code: unknown = null;
     try {
       const body = (await response.clone().json()) as { error?: { code?: unknown } } | null;

@@ -270,6 +270,9 @@ async function verifyPublicShare(owner: Page, visitor: Page, testInfo: TestInfo,
   const heading = frame.contentFrame().getByRole('heading', { name: preview });
   await expect(heading).toBeVisible();
   await expect(heading).toHaveCSS('font-style', 'italic');
+  const visitorSession = await visitor.request.get('/api/auth/me');
+  expect(visitorSession.ok()).toBeTruthy();
+  expect(await visitorSession.json()).toMatchObject({ mode: 'multi-user', principal: null });
   await visitor.screenshot({ path: testInfo.outputPath('workbench-public-share-1440x900.png'), animations: 'disabled' });
 
   const revoked = await owner.request.delete(`${projectApi}/share-links/${shareLink.id}`, { headers });

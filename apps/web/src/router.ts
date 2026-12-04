@@ -82,6 +82,10 @@ export type Route =
   // Community template gallery — browse and remix shared design templates.
   | { kind: 'community' };
 
+export function parseWorkbenchShareToken(pathname: string): string | undefined {
+  return /^\/share\/([A-Za-z0-9_-]{8,128})\/?$/u.exec(pathname)?.[1];
+}
+
 export function parseRoute(pathname: string): Route {
   const parts = pathname.replace(/\/+$/, '').split('/').filter(Boolean);
   if (parts.length === 0) return { kind: 'home', view: 'home' };
