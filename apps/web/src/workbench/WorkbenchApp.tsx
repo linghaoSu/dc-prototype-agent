@@ -397,6 +397,7 @@ export function WorkbenchApp({
   const projectPlanEpoch = useRef(0);
   const [routinePending, setRoutinePending] = useState(false);
   const routineRequest = useRef(false);
+  const routineEpoch = useRef(0);
   const [pendingJobs] = useState<PendingJobItem[]>(INITIAL_JOBS);
 
   const [agents, setAgents] = useState<WorkbenchAgentConfig[]>(
@@ -778,8 +779,11 @@ export function WorkbenchApp({
   useEffect(() => {
     if (skipRemoteHydration || route.page !== 'automation') return;
     const controller = new AbortController();
+    const epoch = routineEpoch.current;
     void loadWorkbenchRoutines(controller.signal).then(
-      ({ routines }) => { if (!controller.signal.aborted) setLiveRoutines(routines); },
+      ({ routines }) => {
+        if (!controller.signal.aborted && epoch === routineEpoch.current) setLiveRoutines(routines);
+      },
       (error: unknown) => {
         if (controller.signal.aborted) return;
         const message = error instanceof Error ? error.message : String(error);
@@ -792,6 +796,7 @@ export function WorkbenchApp({
   async function mutateRoutine(action: () => Promise<void>): Promise<boolean> {
     if (routineRequest.current) return false;
     routineRequest.current = true;
+    routineEpoch.current += 1;
     setRoutinePending(true);
     try {
       await action();

@@ -1,6 +1,7 @@
 import type http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  REQUIREMENTS_LIMITS,
   requirementsContentSha,
   type RequirementSummary,
   type RequirementsConfirmResponse,
@@ -29,6 +30,24 @@ describe('requirements rich draft & metadata routes', () => {
       headers: body !== undefined ? { 'content-type': 'application/json' } : {},
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     }).then(json);
+
+  it('rejects an oversized rich draft without creating a requirement record', async () => {
+    const id = `req-oversized-${Date.now()}`;
+    const path = `/api/projects/${id}/requirements`;
+    expect((await req('POST', '/api/projects', { id, name: 'Draft size test' })).status).toBe(200);
+    const created = await req('POST', path, {
+      id: 'oversized',
+      title: 'Oversized approval',
+      sections: [{
+        id: 'scope',
+        key: 'scope',
+        title: { zh: '范围', en: 'Scope' },
+        body: { zh: 'x'.repeat(REQUIREMENTS_LIMITS.maxBytes), en: '' },
+      }],
+    });
+    expect(created.status).toBe(413);
+    expect((await req('GET', `${path}/oversized`)).status).toBe(404);
+  });
 
   it('persists rich metadata, draftSections, draftPrototypeData, feishuDoc, and enforces SHA-256 concurrency', async () => {
     const id = `req-rich-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;

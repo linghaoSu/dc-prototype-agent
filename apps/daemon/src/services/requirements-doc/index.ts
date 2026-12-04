@@ -969,6 +969,14 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     return normalized.length === 0 ? null : requirementsContentSha(normalized);
   }
 
+  function normalizeDraftForWrite(content: string): string {
+    const normalized = normalizeRequirementsText(content);
+    if (Buffer.byteLength(normalized, 'utf8') > REQUIREMENTS_LIMITS.maxBytes) {
+      throw new RequirementsDocError('REQ_DOC_TOO_LARGE', 413, 'the requirements document is too large');
+    }
+    return normalized;
+  }
+
   /** A new requirement: its metadata, and the first draft when given. Needs only write access (like editing a draft). */
   async function create(ctx: RequirementsDocContext, input: RequirementsCreateRequest): Promise<RequirementSummary> {
     await ctx.assertAuthorized?.();
@@ -1015,21 +1023,17 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
       ...(draftPrototypeData !== undefined ? { draftPrototypeData } : {}),
       ...(feishuDoc ? { feishuDoc } : {}),
     };
+    const initialDraft = content !== null
+      ? normalizeDraftForWrite(content)
+      : sections && sections.length > 0
+        ? normalizeDraftForWrite(renderWorkbenchSectionsToMarkdown(title, sections))
+        : '';
     const metaPath = requirementsMetaPath(reqId);
     await deps.writeProjectFile(projectsRoot, ctx.projectId, metaPath, encodeRequirementMeta(meta), { actor: ctx.actor }, ctx.metadata);
     const paths = [metaPath];
-    const initialDraft = content !== null
-      ? content
-      : sections && sections.length > 0
-        ? renderWorkbenchSectionsToMarkdown(title, sections)
-        : null;
-    if (initialDraft !== null && normalizeRequirementsText(initialDraft).length > 0) {
-      const normalized = normalizeRequirementsText(initialDraft);
-      if (Buffer.byteLength(normalized, 'utf8') > REQUIREMENTS_LIMITS.maxBytes) {
-        throw new RequirementsDocError('REQ_DOC_TOO_LARGE', 413, 'the requirements document is too large');
-      }
+    if (initialDraft.length > 0) {
       const draftPath = requirementsDraftPath(reqId);
-      await deps.writeProjectFile(projectsRoot, ctx.projectId, draftPath, normalized, { actor: ctx.actor }, ctx.metadata);
+      await deps.writeProjectFile(projectsRoot, ctx.projectId, draftPath, initialDraft, { actor: ctx.actor }, ctx.metadata);
       paths.push(draftPath);
     }
     await deps.recordHistory(ctx, paths, `Create requirement ${title}`);
@@ -1083,21 +1087,17 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
       if (feishuDoc) next.feishuDoc = feishuDoc; else delete next.feishuDoc;
     }
     next.updatedAt = now();
+    const nextDraft = content !== undefined
+      ? normalizeDraftForWrite(content)
+      : sections !== undefined && sections.length > 0
+        ? normalizeDraftForWrite(renderWorkbenchSectionsToMarkdown(next.title, sections))
+        : undefined;
     const metaPath = requirementsMetaPath(reqId);
     await deps.writeProjectFile(projectsRoot, ctx.projectId, metaPath, encodeRequirementMeta(next), { actor: ctx.actor }, ctx.metadata);
     const paths = [metaPath];
-    const nextDraft = content !== undefined
-      ? content
-      : sections !== undefined && sections.length > 0
-        ? renderWorkbenchSectionsToMarkdown(next.title, sections)
-        : undefined;
     if (nextDraft !== undefined) {
-      const normalized = normalizeRequirementsText(nextDraft);
-      if (Buffer.byteLength(normalized, 'utf8') > REQUIREMENTS_LIMITS.maxBytes) {
-        throw new RequirementsDocError('REQ_DOC_TOO_LARGE', 413, 'the requirements document is too large');
-      }
       const draftPath = requirementsDraftPath(reqId);
-      await deps.writeProjectFile(projectsRoot, ctx.projectId, draftPath, normalized, { actor: ctx.actor }, ctx.metadata);
+      await deps.writeProjectFile(projectsRoot, ctx.projectId, draftPath, nextDraft, { actor: ctx.actor }, ctx.metadata);
       paths.push(draftPath);
     }
     const what = input.archived === true ? 'Archive' : input.archived === false ? 'Restore' : 'Update';
@@ -1130,6 +1130,11 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     }
     const existing = await readMeta(ctx, reqId, view);
     const effectiveTitle = titleI18n?.zh || titleI18n?.en || existing?.title || requirementTitleFromDraft(reqId, working);
+    const nextDraft = content !== undefined
+      ? normalizeDraftForWrite(content)
+      : sections !== undefined
+        ? normalizeDraftForWrite(renderWorkbenchSectionsToMarkdown(effectiveTitle, sections))
+        : undefined;
     const hasMetaUpdates =
       titleI18n !== undefined
       || groupId !== undefined
@@ -1159,18 +1164,9 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
       await deps.writeProjectFile(projectsRoot, ctx.projectId, metaPath, encodeRequirementMeta(next), { actor: ctx.actor }, ctx.metadata);
       paths.push(metaPath);
     }
-    const nextDraft = content !== undefined
-      ? content
-      : sections !== undefined
-        ? renderWorkbenchSectionsToMarkdown(effectiveTitle, sections)
-        : undefined;
     if (nextDraft !== undefined) {
-      const normalized = normalizeRequirementsText(nextDraft);
-      if (Buffer.byteLength(normalized, 'utf8') > REQUIREMENTS_LIMITS.maxBytes) {
-        throw new RequirementsDocError('REQ_DOC_TOO_LARGE', 413, 'the requirements document is too large');
-      }
       const draftPath = requirementsDraftPath(reqId);
-      await deps.writeProjectFile(projectsRoot, ctx.projectId, draftPath, normalized, { actor: ctx.actor }, ctx.metadata);
+      await deps.writeProjectFile(projectsRoot, ctx.projectId, draftPath, nextDraft, { actor: ctx.actor }, ctx.metadata);
       paths.push(draftPath);
     }
     if (paths.length > 0) {
