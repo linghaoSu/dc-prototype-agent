@@ -48,6 +48,8 @@ describe('FeishuQrCode', () => {
     render(<FeishuQrCode text={QR} label="Scan with Feishu" />);
     const svg = screen.getByTestId('feishu-qr-code');
     expect(svg.getAttribute('aria-label')).toBe('Scan with Feishu');
+    expect(svg.querySelector('rect')).toHaveAttribute('fill', 'var(--qr-ground)');
+    expect(svg.querySelector('path')).toHaveAttribute('fill', 'var(--qr-ink)');
     expect(svg.querySelector('path')!.getAttribute('d')!.length).toBeGreaterThan(100);
   });
 });
