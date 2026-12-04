@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import {
-  projectFeishuTargetPath, projectRequirementFeishuCommentsPath, USER_FEISHU_PATH, USER_FEISHU_SPACES_PATH, userFeishuSpaceNodesPath,
+  AUTH_LOGIN_PATH, projectFeishuTargetPath, projectRequirementFeishuCommentsPath, USER_FEISHU_PATH, USER_FEISHU_SPACES_PATH, userFeishuSpaceNodesPath,
   WORKSPACE_DESIGN_SYSTEM_DEFAULT_PATH,
 } from '@open-design/contracts';
 import type {
@@ -18,7 +18,7 @@ import type {
 import { startFakeGitLab } from '@/collab-hub-core/fake-gitlab';
 import { activeArtifactPreviewFrame } from '@/playwright/artifact-preview';
 import { suppressWhatsNew } from '@/playwright/mock-factory';
-import { signInThroughNativeGitLab, startNativeGitLabRuntime } from '@/playwright/native-gitlab-runtime';
+import { startNativeGitLabRuntime } from '@/playwright/native-gitlab-runtime';
 import { clusterTest, expect, test } from '@/playwright/suite';
 import { T } from '@/timeouts';
 
@@ -53,7 +53,19 @@ clusterTest('persists Workbench design system and agent credentials through the 
       await suppressWhatsNew(page);
       const browserErrors: string[] = [];
       page.on('pageerror', (error) => browserErrors.push(error.message));
-      await signInThroughNativeGitLab(page, testInfo, gitlabUserId);
+      const settingsPath = '/settings?section=design-system';
+      // Use the same OAuth endpoint as the sign-in button. The settings test
+      // does not need to compile the legacy account page before signing in.
+      const login = await page.goto(`${AUTH_LOGIN_PATH}?next=${encodeURIComponent(settingsPath)}`, {
+        waitUntil: 'commit', timeout: T.xlong,
+      });
+      expect(login?.ok(), 'GitLab OAuth must land on the Workbench settings page').toBeTruthy();
+      await expect(page).toHaveURL(new URL(settingsPath, runtime.webUrl).href);
+      const session = await page.request.get('/api/auth/me');
+      expect(session.ok()).toBeTruthy();
+      expect(await session.json()).toMatchObject({
+        mode: 'multi-user', principal: { kind: 'user', hubUserId: String(gitlabUserId) },
+      });
 
       const directoryResponse = await page.request.get('/api/workspace/directory');
       expect(directoryResponse.ok(), await directoryResponse.text()).toBeTruthy();
@@ -72,10 +84,10 @@ clusterTest('persists Workbench design system and agent credentials through the 
       expect(system.status(), await system.text()).toBe(201);
       const { designSystem: { id: systemId } } = await system.json() as { designSystem: { id: string } };
 
-      await page.goto('/settings?section=design-system');
+      await page.goto(settingsPath);
       const settings = page.getByTestId('settings-workspace-default-ds');
       const picker = settings.getByRole('button', { name: '默认设计体系' });
-      await expect(picker).toHaveText('不设置', { timeout: T.long });
+      await expect(picker).toHaveText('不设置', { timeout: T.xlong });
       await expect(settings.locator('select')).toHaveCount(0);
       await picker.press('ArrowDown');
       const options = settings.getByRole('listbox').getByRole('option');
