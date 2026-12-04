@@ -32,9 +32,14 @@ function workbenchDocument(projectId: string, reqId: string, title: string) {
     permissions: { canConfirm: true, reason: null },
   };
   const base = `/api/projects/${projectId}`;
-  return (url: string): Response | null => {
+  return (url: string, init?: RequestInit): Response | null => {
     if (url.startsWith(`${base}/raw/${status.path}`)) return new Response(markdown);
     if (url === `${base}/requirements/${reqId}`) return Response.json(status);
+    if (url === `${base}/requirements/${reqId}/checkpoints`) {
+      return init?.method === 'POST'
+        ? Response.json({ checkpoint: { id: 'checkpoint-1' } })
+        : Response.json({ checkpoints: [] });
+    }
     if (url === `${base}/requirements`) return Response.json({ requirements: [], team: false, permissions: status.permissions });
     if (url === `${base}/feature-groups`) return Response.json({ groups: [] });
     return null;
@@ -169,7 +174,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
-      const documentResponse = readDocument(url);
+      const documentResponse = readDocument(url, init);
       if (documentResponse) return documentResponse;
       if (url.includes('/feishu/target') && (!init?.method || init.method === 'GET')) {
         return new Response(
@@ -395,7 +400,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
     let pinPayload: unknown;
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      const document = readDocument(url);
+      const document = readDocument(url, init);
       if (document) return document;
       if (url === '/api/projects') return Response.json({
         projects: [{ id: projectId, name: '订单中心', createdAt: 1733000000000, updatedAt: 1733100000000 }],
@@ -469,7 +474,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
-      const documentResponse = readDocument(url);
+      const documentResponse = readDocument(url, init);
       if (documentResponse) return documentResponse;
       if (url.endsWith('/api/agents')) {
         return new Response(

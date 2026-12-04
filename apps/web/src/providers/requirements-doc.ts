@@ -1,5 +1,10 @@
 import type {
   ChatRequirementsDocRef,
+  DraftCheckpointCreateRequest,
+  DraftCheckpointResponse,
+  DraftCheckpointRollbackRequest,
+  DraftCheckpointRollbackResponse,
+  DraftCheckpointsListResponse,
   FeatureGroupCreateRequest,
   FeatureGroupResponse,
   FeatureGroupsListResponse,
@@ -79,6 +84,31 @@ export async function createWorkbenchRequirement(projectId: string, body: Requir
 export async function saveWorkbenchRequirementDraft(projectId: string, reqId: string, body: RequirementsDraftSaveRequest): Promise<RequirementsStatusResponse> {
   return readJson(await fetch(`${base(projectId, reqId)}/draft`, {
     method: 'PUT',
+    headers: headersFor(null, true),
+    body: JSON.stringify(body),
+  }));
+}
+
+export async function loadWorkbenchCheckpoints(projectId: string, reqId: string, signal: AbortSignal): Promise<DraftCheckpointsListResponse> {
+  return readJson(await fetch(`${base(projectId, reqId)}/checkpoints`, {
+    headers: headersFor(null),
+    cache: 'no-store',
+    signal,
+  }));
+}
+
+export async function createWorkbenchCheckpoint(projectId: string, reqId: string, body: DraftCheckpointCreateRequest, signal: AbortSignal): Promise<DraftCheckpointResponse> {
+  return readJson(await fetch(`${base(projectId, reqId)}/checkpoints`, {
+    method: 'POST',
+    headers: headersFor(null, true),
+    body: JSON.stringify(body),
+    signal,
+  }));
+}
+
+export async function rollbackWorkbenchCheckpoint(projectId: string, reqId: string, id: string, body: DraftCheckpointRollbackRequest): Promise<DraftCheckpointRollbackResponse> {
+  return readJson(await fetch(`${base(projectId, reqId)}/checkpoints/${encodeURIComponent(id)}/rollback`, {
+    method: 'POST',
     headers: headersFor(null, true),
     body: JSON.stringify(body),
   }));
