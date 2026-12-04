@@ -39,7 +39,7 @@ describe('[F1] GitHub Actions pull request gates', () => {
   const rootPkg = JSON.parse(readRepo('package.json')) as { scripts: Record<string, string> };
 
   it('[Tier 1][P0] runs all four validation lanes for pull requests without publication permissions', () => {
-    expect(ciWorkflow).toContain('pull_request:');
+    expect(ciWorkflow).toMatch(/^  pull_request:\n(?=  \w)/m);
     expect(ciWorkflow).toContain('lane: [static, daemon, hub, web]');
     expect(ciWorkflow).toContain('contents: read');
     expect(ciWorkflow).not.toContain('packages: write');
@@ -460,9 +460,15 @@ describe('[F18] Final next CI verification & design-loom-next deployment gate', 
     expect(serverTs).toContain('RUNTIME_DATA_DIR');
   });
 
-  it('[Tier 2][P1] runs Workbench integration suites as a separate hosted job', () => {
+  it('[Tier 2][P1] runs complete Workbench acceptance automatically and supports targeted dispatch', () => {
     const ciWorkflow = readRepo('.github/workflows/ci.yml');
-    expect(ciWorkflow).toMatch(/workbench-e2e:\s+if: inputs\.workbench_e2e == true \|\| inputs\.workbench_browser == true\s+runs-on: ubuntu-24\.04/);
+    const automaticEvents = "github.event_name == 'pull_request' || github.event_name == 'push'";
+    expect(ciWorkflow).toContain('workbench-e2e:\n    if: >-\n      ' + automaticEvents + ' ||\n' +
+      '      inputs.workbench_e2e == true || inputs.workbench_browser == true');
+    expect(ciWorkflow).toContain('RUN_WORKBENCH_E2E: ${{ ' + automaticEvents + ' || inputs.workbench_e2e == true }}');
+    expect(ciWorkflow).toContain('RUN_WORKBENCH_BROWSER: ${{ ' + automaticEvents + ' || inputs.workbench_browser == true }}');
+    expect(ciWorkflow).toContain("if: env.RUN_WORKBENCH_E2E == 'true'");
+    expect(ciWorkflow).toContain("if: env.RUN_WORKBENCH_BROWSER == 'true'");
     expect(ciWorkflow).toMatch(/args=\(run -c vitest\.config\.ts\b[^\n]*\btests\/workbench\)/);
     expect(ciWorkflow).toContain('pnpm --filter @open-design/e2e exec vitest "${args[@]}"');
   });
