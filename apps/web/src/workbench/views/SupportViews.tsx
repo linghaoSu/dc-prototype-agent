@@ -21,11 +21,13 @@ export interface MemoryViewProps {
   projects: ProjectSummary[];
   selectedProjectId?: string;
   memories: MemoryEntry[];
+  onSelectProject?: (id: string) => void;
+  busy?: boolean;
   onAddMemory: (entry: {
     projectId: string;
     title: LocalizedText;
     description: LocalizedText;
-  }) => void;
+  }) => boolean | void | Promise<boolean | void>;
   onDeleteMemory?: (id: string) => void;
 }
 
@@ -34,13 +36,14 @@ export function MemoryView({
   projects,
   selectedProjectId,
   memories,
+  onSelectProject,
+  busy = false,
   onAddMemory,
   onDeleteMemory,
 }: MemoryViewProps) {
   const isZh = locale === 'zh';
-  const [projectFilter, setProjectFilter] = useState<string>(
-    selectedProjectId ?? 'all',
-  );
+  const [localProjectFilter, setProjectFilter] = useState<string>(selectedProjectId ?? 'all');
+  const projectFilter = onSelectProject ? selectedProjectId ?? '' : localProjectFilter;
   const [sourceFilter, setSourceFilter] = useState<'all' | 'implicit_chat' | 'manual'>(
     'all',
   );
@@ -66,18 +69,20 @@ export function MemoryView({
     });
   }, [memories, projectFilter, sourceFilter]);
 
-  const handleAdd = () => {
+  const handleAdd = async () => {
     const t = titleInput.trim();
     const d = descInput.trim();
-    const pid = targetProjectId || projects[0]?.id || '';
+    const pid = onSelectProject ? selectedProjectId : targetProjectId || projects[0]?.id;
     if (!t || !d || !pid) return;
-    onAddMemory({
+    const result = await onAddMemory({
       projectId: pid,
       title: { zh: t, en: t },
       description: { zh: d, en: d },
     });
-    setTitleInput('');
-    setDescInput('');
+    if (result !== false) {
+      setTitleInput('');
+      setDescInput('');
+    }
   };
 
   return (
@@ -87,11 +92,12 @@ export function MemoryView({
           <h1 className="wb-page-title">
             {isZh ? '项目记忆库' : 'Project Memory'}
           </h1>
-          <p className="wb-home-subtitle" style={{ marginTop: 4 }}>
-            {isZh
-              ? '沉淀对话隐式偏好与显式产品规范，在需求拆解与原型生成时自动注入上下文。'
-              : 'Captures implicit chat preferences and explicit product rules for requirement & prototype generation.'}
-          </p>
+          {onSelectProject ? null : (
+            <p className="wb-home-subtitle" style={{ marginTop: 4 }}>
+              {isZh ? '沉淀对话隐式偏好与显式产品规范，在需求拆解与原型生成时自动注入上下文。'
+                : 'Captures implicit chat preferences and explicit product rules for requirement & prototype generation.'}
+            </p>
+          )}
         </div>
 
         <div className="wb-header-actions">
@@ -100,13 +106,13 @@ export function MemoryView({
             size="sm"
             value={projectFilter}
             options={[
-              { value: 'all', label: isZh ? '全部项目' : 'All Projects' },
+              ...(!onSelectProject ? [{ value: 'all', label: isZh ? '全部项目' : 'All Projects' }] : []),
               ...projects.map((proj) => ({ value: proj.id, label: proj.name[locale] })),
             ]}
-            onChange={setProjectFilter}
+            onChange={onSelectProject ?? setProjectFilter}
           />
 
-          <div className="wb-tabs">
+          {onSelectProject ? null : <div className="wb-tabs">
             {(['all', 'implicit_chat', 'manual'] as const).map((src) => (
               <button
                 key={src}
@@ -127,7 +133,7 @@ export function MemoryView({
                       : 'Manual'}
               </button>
             ))}
-          </div>
+          </div>}
         </div>
       </header>
 
@@ -136,14 +142,14 @@ export function MemoryView({
           <span className="wb-section-title">
             {isZh ? '新增长期记忆条目' : 'Add Memory Rule'}
           </span>
-          <WorkbenchDropdown
+          {onSelectProject ? null : <WorkbenchDropdown
             ariaLabel={isZh ? '选择记忆归属项目' : 'Target project for memory'}
             size="sm"
             align="right"
             value={targetProjectId}
             options={projects.map((proj) => ({ value: proj.id, label: proj.name[locale] }))}
             onChange={setTargetProjectId}
-          />
+          />}
         </div>
 
         <div className="wb-agent-fields">
@@ -169,8 +175,8 @@ export function MemoryView({
           <button
             type="button"
             className="wb-btn-primary wb-btn-sm"
-            disabled={!titleInput.trim() || !descInput.trim() || !targetProjectId}
-            onClick={handleAdd}
+            disabled={busy || !titleInput.trim() || !descInput.trim() || !(onSelectProject ? selectedProjectId : targetProjectId)}
+            onClick={() => void handleAdd()}
           >
             {isZh ? '写入记忆库' : 'Save Memory'}
           </button>

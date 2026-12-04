@@ -410,6 +410,25 @@ describe('workbench routes & persistence', () => {
     expect(remaining.body.pins[0]?.replies.map((reply) => reply.body)).toEqual([otherProjectId]);
   });
 
+  it('creates and deletes private project memories without touching another user’s entries', async () => {
+    const { projectId, reqJson } = await setupHarness({ multiUser: true });
+    const path = `/api/projects/${projectId}/workbench-memories`;
+    const owner = { 'x-test-user': 'owner' };
+    const other = { 'x-test-user': 'other' };
+    const input = {
+      title: { zh: '表格规范', en: 'Table rules' },
+      description: { zh: '保留筛选条件。', en: 'Keep the filters.' },
+    };
+
+    const response = await reqJson<{ memory: { id: string } }>('POST', path, input, owner);
+    expect(response.status).toBe(201);
+    expect((await reqJson('GET', path, undefined, owner)).body.memories).toEqual([response.body.memory]);
+    expect((await reqJson('GET', path, undefined, other)).body.memories).toEqual([]);
+    expect((await reqJson('DELETE', `${path}/${response.body.memory.id}`, undefined, other)).status).toBe(404);
+    expect((await reqJson('DELETE', `${path}/${response.body.memory.id}`, undefined, owner)).status).toBe(200);
+    expect((await reqJson('GET', path, undefined, owner)).body.memories).toEqual([]);
+  });
+
   it('keeps draft checkpoints private to their creator on multi-user projects', async () => {
     const { projectId, events, reqJson } = await setupHarness({ multiUser: true });
     const path = `/api/projects/${projectId}/requirements/main/checkpoints`;

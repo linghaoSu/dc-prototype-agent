@@ -14,6 +14,8 @@ import type {
   ShareLinkAccess,
   ShareLinkCreateRequest,
   ShareLinkDto,
+  WorkbenchMemoryCreateRequest,
+  WorkbenchMemoryDto,
   WorkbenchPinCreateRequest,
   WorkbenchPinDto,
   WorkbenchPinUiStateDto,
@@ -75,6 +77,20 @@ export function migrateWorkbenchTables(db: SqliteDb): void {
       created_at INTEGER NOT NULL,
       FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS workbench_project_memories (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      owner_id TEXT NOT NULL,
+      title_zh TEXT NOT NULL,
+      title_en TEXT NOT NULL,
+      description_zh TEXT NOT NULL,
+      description_en TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_workbench_project_memories_scope
+      ON workbench_project_memories(project_id, owner_id, updated_at DESC);
 
     CREATE TABLE IF NOT EXISTS workbench_pins (
       id TEXT NOT NULL,
@@ -343,6 +359,45 @@ export function createRequirementCheckpoint(
     const created = db.prepare(`SELECT * FROM requirement_checkpoints WHERE id = ?`).get(id) as DbRow;
     return mapCheckpointRow(created);
   })();
+}
+
+// ---- Workbench Project Memory ----
+
+export function listWorkbenchMemories(db: SqliteDb, projectId: string, ownerId: string): WorkbenchMemoryDto[] {
+  const rows = db.prepare(`
+    SELECT * FROM workbench_project_memories
+    WHERE project_id = ? AND owner_id = ?
+    ORDER BY updated_at DESC, rowid DESC
+  `).all(projectId, ownerId) as DbRow[];
+  return rows.map((row) => ({
+    id: String(row.id),
+    projectId,
+    title: { zh: String(row.title_zh), en: String(row.title_en) },
+    description: { zh: String(row.description_zh), en: String(row.description_en) },
+    source: 'manual',
+    updatedAt: toIso(row.updated_at),
+  }));
+}
+
+export function createWorkbenchMemory(
+  db: SqliteDb,
+  projectId: string,
+  ownerId: string,
+  input: WorkbenchMemoryCreateRequest,
+): WorkbenchMemoryDto {
+  const id = randomUUID();
+  const updatedAt = Date.now();
+  db.prepare(`
+    INSERT INTO workbench_project_memories (id, project_id, owner_id, title_zh, title_en, description_zh, description_en, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, projectId, ownerId, input.title.zh, input.title.en, input.description.zh, input.description.en, updatedAt);
+  return { id, projectId, ...input, source: 'manual', updatedAt: toIso(updatedAt) };
+}
+
+export function deleteWorkbenchMemory(db: SqliteDb, projectId: string, ownerId: string, memoryId: string): boolean {
+  return db.prepare(`
+    DELETE FROM workbench_project_memories WHERE id = ? AND project_id = ? AND owner_id = ?
+  `).run(memoryId, projectId, ownerId).changes === 1;
 }
 
 // ---- Workbench Pins & Replies ----

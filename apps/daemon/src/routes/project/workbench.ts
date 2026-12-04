@@ -14,6 +14,7 @@ import {
   type JsonValue,
   type PinReplyCreateRequest,
   type ShareLinkCreateRequest,
+  type WorkbenchMemoryCreateRequest,
   type WorkbenchPinCreateRequest,
   type WorkbenchPinUpdateRequest,
 } from '@open-design/contracts';
@@ -29,16 +30,19 @@ import {
   createFeatureGroup,
   createRequirementCheckpoint,
   createShareLink,
+  createWorkbenchMemory,
   createWorkbenchPin,
   createWorkbenchPinReply,
   deleteFeatureGroup,
   deleteShareLink,
+  deleteWorkbenchMemory,
   deleteWorkbenchPin,
   getRequirementCheckpoint,
   getWorkbenchPin,
   listFeatureGroups,
   listRequirementCheckpoints,
   listShareLinks,
+  listWorkbenchMemories,
   listWorkbenchPins,
   replaceFeatureGroups,
   updateFeatureGroup,
@@ -202,15 +206,15 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
   }));
 
   // Draft checkpoints contain a private working draft on multi-user daemons.
-  const checkpointOwner = (context: RequirementsDocContext, res: Response) => {
+  const privateWorkbenchOwner = (context: RequirementsDocContext, res: Response) => {
     const ownerId = ctx.multiUser ? context.actor?.hubUserId ?? null : '';
-    if (ownerId === null) sendApiError(res, 401, 'UNAUTHORIZED', 'Sign in to access draft checkpoints.');
+    if (ownerId === null) sendApiError(res, 401, 'UNAUTHORIZED', 'Sign in to access personal workbench data.');
     return ownerId;
   };
 
   app.get('/api/projects/:id/requirements/:reqId/checkpoints', handle('read', async (_req, res, context) => {
     const reqId = context.reqId!;
-    const ownerId = checkpointOwner(context, res);
+    const ownerId = privateWorkbenchOwner(context, res);
     if (ownerId === null) return;
     if (!(await ctx.requirementsDoc.exists(context, reqId))) {
       return sendApiError(res, 404, 'REQ_NOT_FOUND', `requirement ${reqId} does not exist`);
@@ -220,7 +224,7 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
 
   app.post('/api/projects/:id/requirements/:reqId/checkpoints', handle('writeFiles', async (req, res, context) => {
     const reqId = context.reqId!;
-    const ownerId = checkpointOwner(context, res);
+    const ownerId = privateWorkbenchOwner(context, res);
     if (ownerId === null) return;
     if (!(await ctx.requirementsDoc.exists(context, reqId))) {
       return sendApiError(res, 404, 'REQ_NOT_FOUND', `requirement ${reqId} does not exist`);
@@ -267,7 +271,7 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
 
   app.post('/api/projects/:id/requirements/:reqId/checkpoints/:checkpointId/rollback', handle('writeFiles', async (req, res, context) => {
     const reqId = context.reqId!;
-    const ownerId = checkpointOwner(context, res);
+    const ownerId = privateWorkbenchOwner(context, res);
     if (ownerId === null) return;
     const checkpointId = String(req.params.checkpointId ?? '').trim();
     if (!checkpointId) return sendApiError(res, 400, 'BAD_REQUEST', 'invalid checkpointId');
@@ -306,6 +310,39 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     });
     return res.json({ checkpoint, rollbackCheckpoint, status });
   }, { reqScoped: true }));
+
+  app.get('/api/projects/:id/workbench-memories', handle('read', async (_req, res, context) => {
+    const ownerId = privateWorkbenchOwner(context, res);
+    if (ownerId === null) return;
+    return res.json({ memories: listWorkbenchMemories(ctx.db, context.projectId, ownerId) });
+  }));
+
+  app.post('/api/projects/:id/workbench-memories', handle('writeFiles', async (req, res, context) => {
+    const ownerId = privateWorkbenchOwner(context, res);
+    if (ownerId === null) return;
+    const body = (req.body ?? {}) as Partial<WorkbenchMemoryCreateRequest>;
+    if (!isLocalizedTextDto(body.title) || !isLocalizedTextDto(body.description)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'Memory title and description are required.');
+    }
+    const title = { zh: body.title.zh.trim(), en: body.title.en.trim() };
+    const description = { zh: body.description.zh.trim(), en: body.description.en.trim() };
+    if (Object.values(title).some((text) => !text || text.length > 160)
+      || Object.values(description).some((text) => !text || text.length > 4000)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'Use a title of up to 160 characters and a description of up to 4000 characters.');
+    }
+    const memory = createWorkbenchMemory(ctx.db, context.projectId, ownerId, { title, description });
+    return res.status(201).json({ memory });
+  }));
+
+  app.delete('/api/projects/:id/workbench-memories/:memoryId', handle('writeFiles', async (req, res, context) => {
+    const ownerId = privateWorkbenchOwner(context, res);
+    if (ownerId === null) return;
+    const memoryId = String(req.params.memoryId ?? '');
+    if (!deleteWorkbenchMemory(ctx.db, context.projectId, ownerId, memoryId)) {
+      return sendApiError(res, 404, 'NOT_FOUND', 'Project memory not found.');
+    }
+    return res.json({ ok: true });
+  }));
 
   // ---- Pins & Reply Threads ----
 

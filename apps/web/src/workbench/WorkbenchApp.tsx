@@ -117,6 +117,7 @@ import {
   updateWorkbenchRoutine,
 } from '../providers/workbench-routines';
 import { fetchAgents } from '../providers/registry';
+import { createWorkbenchMemory, deleteWorkbenchMemory, loadWorkbenchMemories } from '../providers/workbench-memory';
 import {
   createWorkbenchTicket,
   importWorkbenchIntake,
@@ -414,6 +415,10 @@ export function WorkbenchApp({
   const intakePending = useRef(false);
   const projectPlanEpoch = useRef(0);
   const [routinePending, setRoutinePending] = useState(false);
+  const [remoteMemories, setRemoteMemories] = useState<MemoryEntry[]>([]);
+  const [memoryBusy, setMemoryBusy] = useState(false);
+  const memoryRequest = useRef(false);
+  const memoryEpoch = useRef(0);
   const routineRequest = useRef(false);
   const [pendingJobs] = useState<PendingJobItem[]>(INITIAL_JOBS);
 
@@ -721,6 +726,47 @@ export function WorkbenchApp({
     () => projects.filter((project) => daemonProjectIds.includes(project.id)),
     [daemonProjectIds, projects],
   );
+  const memoryProjectId = route.page === 'memory' && !skipRemoteHydration
+    ? (liveProjects.find((project) => project.id === (route.projectId ?? activeProject.id)) ?? liveProjects[0])?.id
+    : undefined;
+
+  useEffect(() => {
+    if (!memoryProjectId) return;
+    const controller = new AbortController();
+    const epoch = memoryEpoch.current;
+    void loadWorkbenchMemories(memoryProjectId, controller.signal).then(
+      (result) => {
+        if (!controller.signal.aborted && memoryEpoch.current === epoch) {
+          setRemoteMemories((previous) => [
+            ...previous.filter((item) => item.projectId !== memoryProjectId), ...result.memories,
+          ]);
+        }
+      },
+      (error: Error) => {
+        if (!controller.signal.aborted) pushNotice('warning', isZh ? '无法读取项目记忆：' + error.message : 'Could not load project memory: ' + error.message);
+      },
+    );
+    return () => controller.abort();
+  }, [isZh, memoryProjectId, pushNotice]);
+
+  async function mutateMemory(operation: (projectId: string) => Promise<void>) {
+    if (!memoryProjectId || memoryRequest.current) return false;
+    memoryRequest.current = true;
+    memoryEpoch.current += 1;
+    setMemoryBusy(true);
+    try {
+      await operation(memoryProjectId);
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '项目记忆操作失败：' + message : 'Project memory action failed: ' + message);
+      return false;
+    } finally {
+      memoryRequest.current = false;
+      setMemoryBusy(false);
+    }
+  }
+
   const botProjectId = route.page === 'settings' && !skipRemoteHydration
     ? (liveProjects.find((project) => project.id === (botProjectSelection ?? activeProject.id)) ?? liveProjects[0])?.id
     : undefined;
@@ -2357,16 +2403,35 @@ export function WorkbenchApp({
       {route.page === 'memory' ? (
         <MemoryView
           locale={locale}
-          projects={projects}
-          selectedProjectId={activeProject.id}
-          memories={memories}
+          projects={skipRemoteHydration ? projects : liveProjects}
+          selectedProjectId={skipRemoteHydration ? activeProject.id : memoryProjectId}
+          memories={skipRemoteHydration ? memories : remoteMemories}
+          busy={memoryBusy}
+          {...(!skipRemoteHydration ? { onSelectProject: (id) => navigate({ page: 'memory', projectId: id }) } : {})}
           onAddMemory={(entry) => {
+            if (!skipRemoteHydration) {
+              return mutateMemory(async (projectId) => {
+                const { memory } = await createWorkbenchMemory(projectId, {
+                  title: entry.title, description: entry.description,
+                });
+                setRemoteMemories((previous) => [memory, ...previous]);
+              });
+            }
             setMemories((prev) => [
               { id: `mem-${Date.now().toString(36)}`, ...entry, source: 'manual', updatedAt: '2026-12-02' },
               ...prev,
             ]);
           }}
-          onDeleteMemory={(id) => setMemories((prev) => prev.filter((m) => m.id !== id))}
+          onDeleteMemory={(id) => {
+            if (!skipRemoteHydration) {
+              void mutateMemory(async (projectId) => {
+                await deleteWorkbenchMemory(projectId, id);
+                setRemoteMemories((previous) => previous.filter((entry) => entry.id !== id || entry.projectId !== projectId));
+              });
+              return;
+            }
+            setMemories((prev) => prev.filter((m) => m.id !== id));
+          }}
         />
       ) : null}
 
