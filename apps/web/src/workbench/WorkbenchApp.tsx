@@ -119,6 +119,7 @@ import {
   loadWorkbenchCheckpoints,
   rollbackWorkbenchCheckpoint,
   saveWorkbenchRequirementDraft,
+  updateWorkbenchFeatureGroup,
 } from '../providers/requirements-doc';
 import { fetchAuthMe } from '../providers/daemon';
 import {
@@ -182,6 +183,7 @@ import type {
   FeishuNotificationEvent,
   LayerPinAnnotation,
   LinkedHighlightState,
+  LocalizedText,
   MemoryEntry,
   PendingJobItem,
   ProjectSummary,
@@ -977,7 +979,7 @@ function WorkbenchSurface({
     if (!liveWorkbenchProjectId) return;
     const controller = new AbortController();
     const epoch = projectPlanEpoch.current;
-    void fetchWorkbenchProjectPlan(liveWorkbenchProjectId, controller.signal).then(
+    void fetchWorkbenchProjectPlan(liveWorkbenchProjectId, controller.signal, workspaceContext).then(
       (plan) => {
         if (!controller.signal.aborted && epoch === projectPlanEpoch.current) {
           replaceProjectPlan(liveWorkbenchProjectId, plan.groups, plan.requirements);
@@ -990,7 +992,19 @@ function WorkbenchSurface({
       },
     );
     return () => controller.abort();
-  }, [isZh, liveWorkbenchProjectId, projectPlanRefresh, pushNotice, replaceProjectPlan, route.page]);
+  }, [isZh, liveWorkbenchProjectId, projectPlanRefresh, pushNotice, replaceProjectPlan, route.page, workspaceContext]);
+
+  async function saveProjectFeatureGroup(projectId: string, name: LocalizedText, groupId?: string) {
+    const { group } = groupId
+      ? await updateWorkbenchFeatureGroup(projectId, groupId, { name }, workspaceContext)
+      : await createWorkbenchFeatureGroup(projectId, { name }, workspaceContext);
+    projectPlanEpoch.current += 1;
+    setFeatureGroups((previous) => [
+      ...previous.filter((item) => item.projectId !== projectId || item.id !== group.id),
+      group,
+    ]);
+    setProjectPlanRefresh((value) => value + 1);
+  }
 
   const projectGroups = useMemo(
     () => featureGroups.filter((g) => g.projectId === activeProject.id),
@@ -1141,7 +1155,7 @@ function WorkbenchSurface({
       setShareRefresh((value) => value + 1);
       refreshLivePrototypes(prototypeProjectId);
     },
-  });
+  }, workspaceContext);
 
   const activeReq = currentDetail?.item
     ?? projectRequirements.find((item) => item.id === liveReqId)
@@ -2131,7 +2145,7 @@ function WorkbenchSurface({
             sync ||= feishuGate.allowedWrite && Boolean(status.feishu?.docToken ?? status.feishuDoc?.token);
           } else {
             const groupId = payload.strategy === 'new_group' && payload.newGroupName
-              ? (await createWorkbenchFeatureGroup(projectId, { name: payload.newGroupName })).group.id
+              ? (await createWorkbenchFeatureGroup(projectId, { name: payload.newGroupName }, workspaceContext)).group.id
               : payload.targetGroupId;
             const draft = await createWorkbenchRequirement(projectId, {
               title: payload.proposedTitle[locale],
@@ -2246,6 +2260,7 @@ function WorkbenchSurface({
     [
       activeProject.id, applyAiRequirementUpdate, canGenerateIntakePrototype, canWriteNewFeishuDoc, feishuGate.allowedWrite,
       isZh, locale, navigate, projectRequirements, pushNotice, saveIntakeDraft, skipRemoteHydration,
+      workspaceContext,
     ],
   );
 
@@ -2597,6 +2612,7 @@ function WorkbenchSurface({
 
       {route.page === 'project' && route.view !== 'prototype' && canOpenProject ? (
         <ProjectOverviewView
+          key={activeProject.id}
           locale={locale}
           project={activeProject}
           department={departments.find((d) => d.id === activeProject.deptId)}
@@ -2606,6 +2622,9 @@ function WorkbenchSurface({
           userFlow={projectUserFlow}
           feishuGate={feishuGate}
           onNewRequirement={() => navigate({ page: 'intake', projectId: activeProject.id })}
+          {...(liveWorkbenchProjectId ? {
+            onSaveFeatureGroup: (name: LocalizedText, groupId?: string) => saveProjectFeatureGroup(liveWorkbenchProjectId, name, groupId),
+          } : {})}
           onOpenRequirement={(reqId) =>
             navigate({
               page: 'requirement',

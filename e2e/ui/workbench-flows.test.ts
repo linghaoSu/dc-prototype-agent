@@ -8,6 +8,8 @@ import {
 import type {
   AutomationEvolutionProposalResponse,
   ConversationResponse,
+  FeatureGroupResponse,
+  FeatureGroupsListResponse,
   FeishuRequirementDocResponse,
   FeishuRequirementDriftResponse,
   FeishuProjectTargetRequest,
@@ -137,8 +139,11 @@ clusterTest('persists Workbench settings and previews an imported project throug
       await expect(credentials.getByText(credentialName, { exact: true })).toBeVisible({ timeout: T.long });
       await page.goto('/settings?section=agents');
       await expect(credentials.getByText(credentialName, { exact: true })).toBeVisible({ timeout: T.long });
-      await clusterTest.step('open workspace-scoped imported files', () => {
+      const projectPage = await clusterTest.step('open workspace-scoped imported files', () => {
         return verifyImportedPrototypeWorkspace(page, testInfo, workspaceHeaders, systemId);
+      });
+      await clusterTest.step('create, rename, and refresh a persisted feature group', () => {
+        return verifyProjectFeatureGroups(page, projectPage, workspaceHeaders, testInfo);
       });
       expect(browserErrors).toEqual([]);
     } finally {
@@ -208,6 +213,54 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
     animations: 'disabled',
     style: 'nextjs-portal { visibility: hidden; }',
   });
+  return projectPage;
+}
+
+async function verifyProjectFeatureGroups(page: Page, projectPage: string, headers: Record<string, string>, testInfo: TestInfo) {
+  const groupsPath = `/api${projectPage}/feature-groups`;
+  const name = { zh: '模型部署', en: 'Model deployment' };
+  const renamed = { ...name, zh: '模型服务部署' };
+  await page.goto(projectPage);
+  await page.getByRole('button', { name: '新建分组' }).click();
+  const createForm = page.getByRole('form', { name: '新建分组' });
+  const save = createForm.getByRole('button', { name: '保存分组' });
+  await expect(save).toBeDisabled();
+  await createForm.getByRole('textbox', { name: '中文名称' }).fill(name.zh);
+  await createForm.getByRole('textbox', { name: '英文名称' }).fill(name.en);
+  const [created] = await Promise.all([
+    page.waitForResponse((response) => new URL(response.url()).pathname === groupsPath && response.request().method() === 'POST'),
+    save.click(),
+  ]);
+  expect(created.status(), await created.text()).toBe(201);
+  const { group } = await created.json() as FeatureGroupResponse;
+  expect(group.name).toEqual(name);
+  await expect(page.getByRole('heading', { name: name.zh })).toBeVisible();
+
+  await page.getByRole('button', { name: `重命名 ${name.zh}` }).click();
+  const renameForm = page.getByRole('form', { name: '重命名分组' });
+  const groupPath = `${groupsPath}/${encodeURIComponent(group.id)}`;
+  await renameForm.getByRole('textbox', { name: '中文名称' }).fill(renamed.zh);
+  const [updated] = await Promise.all([
+    page.waitForResponse((response) => new URL(response.url()).pathname === groupPath && response.request().method() === 'PATCH'),
+    renameForm.getByRole('button', { name: '保存分组' }).click(),
+  ]);
+  expect(updated.ok(), await updated.text()).toBeTruthy();
+  await expect(page.getByRole('heading', { name: renamed.zh })).toBeVisible();
+
+  const events = page.waitForResponse((response) => new URL(response.url()).pathname === `/api${projectPage}/events`
+    && response.request().resourceType() === 'eventsource' && response.ok());
+  await page.reload();
+  await events;
+  await expect(page.getByRole('heading', { name: renamed.zh })).toBeVisible();
+  const saved = await page.request.get(groupsPath, { headers });
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  expect((await saved.json() as FeatureGroupsListResponse).groups).toContainEqual(expect.objectContaining({ id: group.id, name: renamed }));
+
+  const changed = { ...renamed, zh: '模型服务上线' };
+  const otherClient = await page.request.patch(groupPath, { headers, data: { name: changed } });
+  expect(otherClient.ok(), await otherClient.text()).toBeTruthy();
+  await expect(page.getByRole('heading', { name: changed.zh })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('workbench-feature-groups-1440x900.png'), animations: 'disabled' });
 }
 
 test('reads a saved PRD and prototype, saves workbench changes, and manages a share link', async ({ page }, testInfo) => {

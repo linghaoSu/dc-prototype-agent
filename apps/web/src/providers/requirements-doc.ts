@@ -7,6 +7,7 @@ import type {
   DraftCheckpointsListResponse,
   FeatureGroupCreateRequest,
   FeatureGroupResponse,
+  FeatureGroupUpdateRequest,
   FeatureGroupsListResponse,
   RequirementSummary,
   RequirementsCreateRequest,
@@ -55,9 +56,13 @@ const base = (projectId: string, reqId: string = 'main') => `/api/projects/${enc
 
 const collectionPath = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}`;
 
-export async function fetchWorkbenchProjectPlan(projectId: string, signal?: AbortSignal) {
+export async function fetchWorkbenchProjectPlan(
+  projectId: string,
+  signal?: AbortSignal,
+  workspaceContext?: WorkspaceCollabContext | null,
+) {
   const path = collectionPath(projectId);
-  const init: RequestInit = { headers: headersFor(null), cache: 'no-store', ...(signal ? { signal } : {}) };
+  const init: RequestInit = { headers: headersFor(workspaceContext), cache: 'no-store', ...(signal ? { signal } : {}) };
   const [groups, requirements] = await Promise.all([
     fetch(`${path}/feature-groups`, init).then(readJson<FeatureGroupsListResponse>),
     fetch(`${path}/requirements`, init).then(readJson<RequirementsListResponse>),
@@ -65,10 +70,27 @@ export async function fetchWorkbenchProjectPlan(projectId: string, signal?: Abor
   return { groups: groups.groups, requirements: requirements.requirements };
 }
 
-export async function createWorkbenchFeatureGroup(projectId: string, body: FeatureGroupCreateRequest): Promise<FeatureGroupResponse> {
+export async function createWorkbenchFeatureGroup(
+  projectId: string,
+  body: FeatureGroupCreateRequest,
+  workspaceContext?: WorkspaceCollabContext | null,
+): Promise<FeatureGroupResponse> {
   return readJson(await fetch(`${collectionPath(projectId)}/feature-groups`, {
     method: 'POST',
-    headers: headersFor(null, true),
+    headers: headersFor(workspaceContext, true),
+    body: JSON.stringify(body),
+  }));
+}
+
+export async function updateWorkbenchFeatureGroup(
+  projectId: string,
+  groupId: string,
+  body: FeatureGroupUpdateRequest,
+  workspaceContext?: WorkspaceCollabContext | null,
+): Promise<FeatureGroupResponse> {
+  return readJson(await fetch(`${collectionPath(projectId)}/feature-groups/${encodeURIComponent(groupId)}`, {
+    method: 'PATCH',
+    headers: headersFor(workspaceContext, true),
     body: JSON.stringify(body),
   }));
 }

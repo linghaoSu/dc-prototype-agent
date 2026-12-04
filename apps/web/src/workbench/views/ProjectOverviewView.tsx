@@ -1,8 +1,9 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import type {
   DepartmentInfo,
   FeatureGroup,
   FeishuGateSummary,
+  LocalizedText,
   ProjectSummary,
   PrototypeScreen,
   RequirementItem,
@@ -21,11 +22,73 @@ export interface ProjectOverviewViewProps {
   userFlow?: UserFlowGraph;
   feishuGate?: FeishuGateSummary;
   onNewRequirement: () => void;
+  onSaveFeatureGroup?: (name: LocalizedText, groupId?: string) => Promise<void>;
   onOpenRequirement: (reqId: string) => void;
   onOpenPrototypeWorkspace: (reqId?: string, screenId?: string) => void;
   onUpdateFeishuTarget?: (target: NonNullable<ProjectSummary['feishuTarget']>) => void;
   renderFeishuTargetPicker?: (onClose: () => void) => ReactNode;
   onOpenFeishuSettings?: () => void;
+}
+
+function FeatureGroupEditor({ locale, group, onSave, onClose }: {
+  locale: WorkbenchLocale;
+  group: FeatureGroup | null;
+  onSave: NonNullable<ProjectOverviewViewProps['onSaveFeatureGroup']>;
+  onClose: () => void;
+}) {
+  const isZh = locale === 'zh';
+  const [name, setName] = useState<LocalizedText>(group?.name ?? { zh: '', en: '' });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const zh = name.zh.trim();
+  const en = name.en.trim();
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving || !(zh || en)) return;
+    setSaving(true);
+    setError('');
+    try {
+      await onSave({ zh: zh || en, en: en || zh }, group?.id);
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : isZh ? '保存分组失败' : 'Could not save the group');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form
+      className="wb-panel-card"
+      aria-label={group ? (isZh ? '重命名分组' : 'Rename Group') : (isZh ? '新建分组' : 'New Group')}
+      onSubmit={submit}
+    >
+      <label className="wb-field">
+        <span className="wb-field-label">{isZh ? '中文名称' : 'Chinese Name'}</span>
+        <input
+          className="wb-input" value={name.zh} disabled={saving} autoFocus
+          onChange={(event) => setName({ ...name, zh: event.target.value })}
+        />
+      </label>
+      <label className="wb-field">
+        <span className="wb-field-label">{isZh ? '英文名称' : 'English Name'}</span>
+        <input
+          className="wb-input" value={name.en} disabled={saving}
+          onChange={(event) => setName({ ...name, en: event.target.value })}
+        />
+      </label>
+      {error ? <p className="wb-muted" role="alert">{error}</p> : null}
+      <div className="wb-header-actions">
+        <button type="button" className="wb-btn wb-btn-sm" onClick={onClose} disabled={saving}>
+          {isZh ? '取消' : 'Cancel'}
+        </button>
+        <button type="submit" className="wb-btn-primary wb-btn-sm" disabled={saving || !(zh || en)}>
+          {saving ? (isZh ? '保存中…' : 'Saving…') : (isZh ? '保存分组' : 'Save Group')}
+        </button>
+      </div>
+    </form>
+  );
 }
 
 function statusBadgeMeta(
@@ -67,6 +130,7 @@ export function ProjectOverviewView({
   userFlow,
   feishuGate,
   onNewRequirement,
+  onSaveFeatureGroup,
   onOpenRequirement,
   onOpenPrototypeWorkspace,
   onUpdateFeishuTarget,
@@ -74,6 +138,7 @@ export function ProjectOverviewView({
   onOpenFeishuSettings,
 }: ProjectOverviewViewProps) {
   const isZh = locale === 'zh';
+  const [editingGroup, setEditingGroup] = useState<{ id: string | null } | null>(null);
   const [editingTarget, setEditingTarget] = useState(false);
   const [spaceNameInput, setSpaceNameInput] = useState(
     project.feishuTarget?.spaceName ?? (isZh ? '产研知识库' : 'Product Space'),
@@ -86,6 +151,9 @@ export function ProjectOverviewView({
     () => [...featureGroups].sort((a, b) => a.order - b.order),
     [featureGroups],
   );
+  const groupEditor = editingGroup?.id === null
+    ? 'new'
+    : featureGroups.find((group) => group.id === editingGroup?.id) ?? null;
 
   const screensByReqId = useMemo(() => {
     const map = new Map<string, PrototypeScreen[]>();
@@ -101,8 +169,9 @@ export function ProjectOverviewView({
     const knownGroupIds = new Set(sortedGroups.map((g) => g.id));
     const sections = sortedGroups.map((group) => ({
       id: group.id,
-      name: group.name[locale],
+      name: group.name[locale] || group.name[isZh ? 'en' : 'zh'],
       items: requirements.filter((r) => r.groupId === group.id),
+      editable: true,
     }));
     const ungrouped = requirements.filter((r) => !knownGroupIds.has(r.groupId));
     if (ungrouped.length > 0) {
@@ -110,6 +179,7 @@ export function ProjectOverviewView({
         id: '__ungrouped__',
         name: isZh ? '未分组需求' : 'Ungrouped',
         items: ungrouped,
+        editable: false,
       });
     }
     return sections;
@@ -184,6 +254,12 @@ export function ProjectOverviewView({
             {isZh ? '原型工作区' : 'Prototype Workspace'}
           </button>
 
+          {onSaveFeatureGroup ? (
+            <button type="button" className="wb-btn" onClick={() => setEditingGroup({ id: null })} disabled={groupEditor !== null}>
+              {isZh ? '新建分组' : 'New Group'}
+            </button>
+          ) : null}
+
           <button
             type="button"
             className="wb-btn-primary"
@@ -193,6 +269,10 @@ export function ProjectOverviewView({
           </button>
         </div>
       </header>
+
+      {groupEditor === 'new' && onSaveFeatureGroup ? (
+        <FeatureGroupEditor locale={locale} group={null} onSave={onSaveFeatureGroup} onClose={() => setEditingGroup(null)} />
+      ) : null}
 
       <div className="wb-feishu-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -336,8 +416,25 @@ export function ProjectOverviewView({
         <section key={group.id} className="wb-group-block">
           <div className="wb-section-head">
             <h2 className="wb-section-title">{group.name}</h2>
-            <span className="wb-badge">{group.items.length}</span>
+            <div className="wb-header-actions">
+              <span className="wb-badge">{group.items.length}</span>
+              {onSaveFeatureGroup && group.editable ? (
+                <button
+                  type="button"
+                  className="wb-btn wb-btn-sm"
+                  aria-label={isZh ? `重命名 ${group.name}` : `Rename ${group.name}`}
+                  onClick={() => setEditingGroup({ id: group.id })}
+                  disabled={groupEditor !== null}
+                >
+                  {isZh ? '重命名' : 'Rename'}
+                </button>
+              ) : null}
+            </div>
           </div>
+
+          {onSaveFeatureGroup && groupEditor && groupEditor !== 'new' && groupEditor.id === group.id ? (
+            <FeatureGroupEditor locale={locale} group={groupEditor} onSave={onSaveFeatureGroup} onClose={() => setEditingGroup(null)} />
+          ) : null}
 
           <div className="wb-table-wrap">
             <table className="wb-table">
