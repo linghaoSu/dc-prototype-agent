@@ -45,9 +45,13 @@ function headersFor(workspaceContext: WorkspaceCollabContext | null | undefined,
 }
 
 async function readJson<T>(resp: Response): Promise<T> {
-  const body = (await resp.json().catch(() => null)) as (T & { error?: { code?: string; message?: string } }) | null;
-  if (!resp.ok) throw new RequirementsRequestError(body?.error?.code ?? `HTTP_${resp.status}`, body?.error?.message ?? `HTTP ${resp.status}`, resp.status);
-  return body as T;
+  if (resp.ok) return await resp.json() as T;
+  const body = (await resp.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
+  throw new RequirementsRequestError(
+    body?.error?.code ?? `HTTP_${resp.status}`,
+    body?.error?.message ?? `HTTP ${resp.status}`,
+    resp.status,
+  );
 }
 
 // Per requirement (`specs/current/multi-requirements.md`); `reqId` defaults to `main`

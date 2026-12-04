@@ -15,6 +15,7 @@ import {
   updateProjectFeishuTarget,
   writeRequirementFeishuDoc,
 } from '../../src/providers/feishu-workbench';
+import { loadWorkbenchCheckpoints } from '../../src/providers/requirements-doc';
 import {
   MAX_CHECKPOINTS_PER_REQ,
   WORKBENCH_PREFS_STORAGE_KEY,
@@ -485,6 +486,22 @@ describe('workbench-router: parseWorkbenchRoute & buildWorkbenchPath', () => {
     expect(parseWorkbenchRoute('/settings', '?section=unknown')).toEqual({ page: 'settings' });
     expect(parseWorkbenchRoute('/unknown/path')).toEqual({ page: 'workbench' });
   });
+});
+
+it('preserves an abort while reading a successful checkpoint response', async () => {
+  const controller = new AbortController();
+  const abortError = new DOMException('Response body aborted', 'AbortError');
+  const response = new Response('{}');
+  vi.spyOn(response, 'json').mockImplementationOnce(async () => {
+    controller.abort(abortError);
+    throw abortError;
+  });
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
+  try {
+    await expect(loadWorkbenchCheckpoints('project', 'requirement', controller.signal)).rejects.toBe(abortError);
+  } finally {
+    fetchMock.mockRestore();
+  }
 });
 
 describe('feishu-workbench provider: HTTP helpers & error handling', () => {
