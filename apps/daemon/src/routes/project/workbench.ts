@@ -141,7 +141,8 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     const groupIds = new Set<string>();
     const normalized: FeatureGroupsBulkPutRequest['groups'] = [];
     for (const g of body.groups) {
-      if (!isPlainRecord(g) || typeof g.id !== 'string' || !g.id.trim() || !isLocalizedTextDto(g.name) || typeof g.order !== 'number' || !Number.isFinite(g.order)) {
+      if (!isPlainRecord(g) || typeof g.id !== 'string' || !g.id.trim() || !isLocalizedTextDto(g.name)
+        || !(g.name.zh.trim() || g.name.en.trim()) || typeof g.order !== 'number' || !Number.isFinite(g.order)) {
         return sendApiError(res, 400, 'BAD_REQUEST', 'each group requires id, name { zh, en }, and finite order');
       }
       const id = g.id.trim();
@@ -156,8 +157,8 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
 
   app.post('/api/projects/:id/feature-groups', handle('writeFiles', async (req, res, context) => {
     const body = (req.body ?? {}) as Partial<FeatureGroupCreateRequest>;
-    if (!isLocalizedTextDto(body.name)) {
-      return sendApiError(res, 400, 'BAD_REQUEST', 'name { zh, en } is required');
+    if (!isLocalizedTextDto(body.name) || !(body.name.zh.trim() || body.name.en.trim())) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'a non-empty name { zh, en } is required');
     }
     if (body.id !== undefined && (typeof body.id !== 'string' || !body.id.trim())) {
       return sendApiError(res, 400, 'BAD_REQUEST', 'id must be a non-empty string');
@@ -181,8 +182,8 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     if (body.name === undefined && body.order === undefined) {
       return sendApiError(res, 400, 'BAD_REQUEST', 'nothing to change');
     }
-    if (body.name !== undefined && !isLocalizedTextDto(body.name)) {
-      return sendApiError(res, 400, 'BAD_REQUEST', 'name must be { zh, en }');
+    if (body.name !== undefined && (!isLocalizedTextDto(body.name) || !(body.name.zh.trim() || body.name.en.trim()))) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'name must be a non-empty { zh, en }');
     }
     if (body.order !== undefined && (typeof body.order !== 'number' || !Number.isFinite(body.order))) {
       return sendApiError(res, 400, 'BAD_REQUEST', 'order must be a finite number');

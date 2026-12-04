@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import {
   createCollabHubCore,
@@ -309,7 +310,7 @@ export async function createDaemonProject(baseUrl: string, name: string, headers
   const res = await apiRequest<{ project?: { id: string; name: string }; id?: string; name?: string }>(
     baseUrl,
     '/api/projects',
-    { method: 'POST', body: { name }, headers },
+    { method: 'POST', body: { id: randomUUID(), name }, headers },
   );
   if (!res.ok) {
     throw new Error(`POST /api/projects failed (${res.status}): ${res.text}`);

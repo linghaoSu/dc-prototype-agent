@@ -1,84 +1,90 @@
 // @vitest-environment node
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type {
+  ShareLinkCreateRequest,
+  ShareLinkDto,
+  ShareLinkResolveResponse,
+  ShareLinkResponse,
+  ShareLinksListResponse,
+} from '@open-design/contracts';
 import {
   apiRequest,
   createDaemonProject,
   withToolsDevWorkbench,
 } from '@/vitest/workbench-api';
 
-interface ShareLinkDto {
-  id: string;
-  token: string;
-  projectId: string;
-  reqId: string;
-  screenId?: string;
-  access: 'team' | 'public';
-  url: string;
-  expiresAt: string;
-  createdAt: string;
-  createdBy?: string;
+async function createShareRequirement(baseUrl: string, projectId: string, headers?: Record<string, string>) {
+  const created = await apiRequest(baseUrl, `/api/projects/${projectId}/requirements`, {
+    method: 'POST',
+    ...(headers ? { headers } : {}),
+    body: { id: 'r1', title: 'Shared requirement', content: '# Shared requirement\n\n## Acceptance\nA saved requirement.\n' },
+  });
+  expect(created.status, created.text).toBe(201);
+}
+
+async function createShareLink(
+  baseUrl: string,
+  projectId: string,
+  input: Omit<ShareLinkCreateRequest, 'reqId'>,
+  headers?: Record<string, string>,
+): Promise<ShareLinkDto> {
+  const created = await apiRequest<ShareLinkResponse>(baseUrl, `/api/projects/${projectId}/share-links`, {
+    method: 'POST',
+    ...(headers ? { headers } : {}),
+    body: { reqId: 'r1', ...input },
+  });
+  expect(created.status, created.text).toBe(201);
+  return created.json!.shareLink;
 }
 
 describe('[F7] Share Links backend & token resolve', () => {
   it('[Tier 1][P0] creates a public ShareLinkDto and resolves it via GET /api/share/:token', async () => {
     await withToolsDevWorkbench({ name: 'f7-t1-public' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F7 Public Share');
-      const created = await apiRequest<ShareLinkDto>(
-        baseUrl,
-        `/api/projects/${project.id}/share-links`,
-        {
-          method: 'POST',
-          body: { reqId: 'scale-policy', screenId: 'scr-main', access: 'public', ttlDays: 7 },
-        },
-      );
-      expect(created.status).toBe(201);
-      expect(created.json?.token).toBeTruthy();
-      expect(created.json?.access).toBe('public');
+      await createShareRequirement(baseUrl, project.id);
+      const created = await createShareLink(baseUrl, project.id, { screenId: 'index.html', access: 'public', ttlHours: 7 * 24 });
+      expect(created.token).toBeTruthy();
+      expect(created.access).toBe('public');
 
-      const resolved = await apiRequest<{ shareLink?: ShareLinkDto; project?: unknown }>(
+      const resolved = await apiRequest<ShareLinkResolveResponse>(
         baseUrl,
-        `/api/share/${created.json!.token}`,
+        `/api/share/${created.token}`,
       );
       expect(resolved.status).toBe(200);
+      expect(resolved.json?.project).toEqual({ id: project.id, name: project.name });
+      expect(resolved.json?.requirement?.title).toBe('Shared requirement');
     });
   });
 
   it('[Tier 1][P0] creates a team-scoped ShareLinkDto and lists it via GET /share-links', async () => {
     await withToolsDevWorkbench({ name: 'f7-t1-team' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F7 Team Share');
-      const created = await apiRequest<ShareLinkDto>(
-        baseUrl,
-        `/api/projects/${project.id}/share-links`,
-        { method: 'POST', body: { reqId: 'scale-policy', access: 'team', ttlDays: 30 } },
-      );
-      expect(created.status).toBe(201);
-      expect(created.json?.access).toBe('team');
+      await createShareRequirement(baseUrl, project.id);
+      const created = await createShareLink(baseUrl, project.id, { access: 'team', ttlHours: 30 * 24 });
+      expect(created.access).toBe('team');
 
-      const list = await apiRequest<{ items: ShareLinkDto[] }>(
+      const list = await apiRequest<ShareLinksListResponse>(
         baseUrl,
         `/api/projects/${project.id}/share-links`,
       );
       expect(list.status).toBe(200);
-      expect(list.json?.items.some((s) => s.id === created.json?.id)).toBe(true);
+      expect(list.json?.shareLinks.some((s) => s.id === created.id)).toBe(true);
     });
   });
 
   it('[Tier 1][P1] revokes a ShareLink via DELETE and makes GET /api/share/:token return 404/410', async () => {
     await withToolsDevWorkbench({ name: 'f7-t1-revoke' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F7 Revoke');
-      const created = await apiRequest<ShareLinkDto>(
-        baseUrl,
-        `/api/projects/${project.id}/share-links`,
-        { method: 'POST', body: { reqId: 'scale-policy', access: 'public', ttlDays: 7 } },
-      );
+      await createShareRequirement(baseUrl, project.id);
+      const created = await createShareLink(baseUrl, project.id, { access: 'public', ttlHours: 7 * 24 });
       const del = await apiRequest(
         baseUrl,
-        `/api/projects/${project.id}/share-links/${created.json!.id}`,
+        `/api/projects/${project.id}/share-links/${created.id}`,
         { method: 'DELETE' },
       );
       expect([200, 204]).toContain(del.status);
-      const after = await apiRequest(baseUrl, `/api/share/${created.json!.token}`);
+      const after = await apiRequest(baseUrl, `/api/share/${created.token}`);
       expect([404, 410]).toContain(after.status);
     });
   });
@@ -86,14 +92,11 @@ describe('[F7] Share Links backend & token resolve', () => {
   it('[Tier 1][P1] supports 7/30/90 day expiry durations accurately', async () => {
     await withToolsDevWorkbench({ name: 'f7-t1-ttl' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F7 TTL');
-      const link = await apiRequest<ShareLinkDto>(
-        baseUrl,
-        `/api/projects/${project.id}/share-links`,
-        { method: 'POST', body: { reqId: 'r1', access: 'public', ttlDays: 90 } },
-      );
-      expect(link.status).toBe(201);
-      const expiresMs = Date.parse(link.json!.expiresAt) - Date.now();
-      expect(expiresMs).toBeGreaterThan(80 * 24 * 3600 * 1000);
+      await createShareRequirement(baseUrl, project.id);
+      for (const days of [7, 30, 90]) {
+        const link = await createShareLink(baseUrl, project.id, { access: 'public', ttlHours: days * 24 });
+        expect(Date.parse(link.expiresAt) - Date.parse(link.createdAt)).toBe(days * 24 * 60 * 60 * 1000);
+      }
     });
   });
 
@@ -105,12 +108,9 @@ describe('[F7] Share Links backend & token resolve', () => {
       dataDir = join(suite.root, 'shared-f7');
       await withToolsDevWorkbench({ name: 'f7-t1-restart-a', dataDir }, async ({ baseUrl }) => {
         const project = await createDaemonProject(baseUrl, 'F7 Restart');
-        const link = await apiRequest<ShareLinkDto>(
-          baseUrl,
-          `/api/projects/${project.id}/share-links`,
-          { method: 'POST', body: { reqId: 'r1', access: 'public', ttlDays: 7 } },
-        );
-        token = link.json!.token;
+        await createShareRequirement(baseUrl, project.id);
+        const link = await createShareLink(baseUrl, project.id, { access: 'public', ttlHours: 7 * 24 });
+        token = link.token;
       });
     });
 
@@ -130,20 +130,10 @@ describe('[F7] Share Links backend & token resolve', () => {
   it('[Tier 2][P0] rejects expired share link tokens with 410 or 404', async () => {
     await withToolsDevWorkbench({ name: 'f7-t2-expired' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F7 Expired');
-      const res = await apiRequest<ShareLinkDto>(
-        baseUrl,
-        `/api/projects/${project.id}/share-links`,
-        {
-          method: 'POST',
-          body: { reqId: 'r1', access: 'public', expiresAt: '2020-01-01T00:00:00.000Z' },
-        },
-      );
-      if (res.status === 201) {
-        const resolveRes = await apiRequest(baseUrl, `/api/share/${res.json!.token}`);
-        expect([404, 410]).toContain(resolveRes.status);
-      } else {
-        expect(res.status).toBe(400);
-      }
+      await createShareRequirement(baseUrl, project.id);
+      const link = await createShareLink(baseUrl, project.id, { access: 'public', expiresAt: '2020-01-01T00:00:00.000Z' });
+      const resolveRes = await apiRequest(baseUrl, `/api/share/${link.token}`);
+      expect(resolveRes.status).toBe(410);
     });
   });
 
@@ -152,13 +142,12 @@ describe('[F7] Share Links backend & token resolve', () => {
       { name: 'f7-t2-team-auth', multiUser: true },
       async ({ baseUrl, authHeaders }) => {
         const project = await createDaemonProject(baseUrl, 'F7 Team Auth', authHeaders);
-        const created = await apiRequest<ShareLinkDto>(
-          baseUrl,
-          `/api/projects/${project.id}/share-links`,
-          { method: 'POST', headers: authHeaders, body: { reqId: 'r1', access: 'team', ttlDays: 7 } },
-        );
-        const anonRes = await apiRequest(baseUrl, `/api/share/${created.json!.token}`);
+        await createShareRequirement(baseUrl, project.id, authHeaders);
+        const created = await createShareLink(baseUrl, project.id, { access: 'team', ttlHours: 7 * 24 }, authHeaders);
+        const anonRes = await apiRequest(baseUrl, `/api/share/${created.token}`);
         expect([401, 403]).toContain(anonRes.status);
+        const memberRes = await apiRequest(baseUrl, `/api/share/${created.token}`, { headers: authHeaders });
+        expect(memberRes.status, memberRes.text).toBe(200);
       },
     );
   });
@@ -178,13 +167,11 @@ describe('[F7] Share Links backend & token resolve', () => {
     await withToolsDevWorkbench({ name: 'f7-t2-cross-delete' }, async ({ baseUrl }) => {
       const p1 = await createDaemonProject(baseUrl, 'F7 P1');
       const p2 = await createDaemonProject(baseUrl, 'F7 P2');
-      const link = await apiRequest<ShareLinkDto>(baseUrl, `/api/projects/${p1.id}/share-links`, {
-        method: 'POST',
-        body: { reqId: 'r1', access: 'public', ttlDays: 7 },
-      });
+      await createShareRequirement(baseUrl, p1.id);
+      const link = await createShareLink(baseUrl, p1.id, { access: 'public', ttlHours: 7 * 24 });
       const del = await apiRequest(
         baseUrl,
-        `/api/projects/${p2.id}/share-links/${link.json!.id}`,
+        `/api/projects/${p2.id}/share-links/${link.id}`,
         { method: 'DELETE' },
       );
       expect(del.status).toBe(404);

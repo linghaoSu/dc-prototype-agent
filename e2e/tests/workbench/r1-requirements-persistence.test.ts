@@ -1,20 +1,13 @@
 // @vitest-environment node
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { FeatureGroupResponse, FeatureGroupsListResponse } from '@open-design/contracts';
 import {
   apiRequest,
   createDaemonProject,
   openSseStream,
   withToolsDevWorkbench,
 } from '@/vitest/workbench-api';
-
-interface FeatureGroupDto {
-  id: string;
-  projectId: string;
-  name: { zh: string; en: string };
-  order: number;
-  updatedAt: string;
-}
 
 interface DraftCheckpointDto {
   id: string;
@@ -33,7 +26,7 @@ describe('[F4] Feature Groups persistence & API', () => {
   it('[Tier 1][P0] creates, lists, and fetches bilingual FeatureGroupRecord items', async () => {
     await withToolsDevWorkbench({ name: 'f4-t1-crud' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F4 CRUD');
-      const created = await apiRequest<FeatureGroupDto>(
+      const created = await apiRequest<FeatureGroupResponse>(
         baseUrl,
         `/api/projects/${project.id}/feature-groups`,
         {
@@ -42,41 +35,42 @@ describe('[F4] Feature Groups persistence & API', () => {
         },
       );
       expect(created.status).toBe(201);
-      expect(created.json?.id).toBeTruthy();
-      expect(created.json?.name).toEqual({ zh: '推理调度', en: 'Inference Scheduling' });
+      expect(created.json?.group.id).toBeTruthy();
+      expect(created.json?.group.name).toEqual({ zh: '推理调度', en: 'Inference Scheduling' });
 
-      const listed = await apiRequest<{ items: FeatureGroupDto[] }>(
+      const listed = await apiRequest<FeatureGroupsListResponse>(
         baseUrl,
         `/api/projects/${project.id}/feature-groups`,
       );
       expect(listed.status).toBe(200);
-      expect(listed.json?.items.some((g) => g.id === created.json?.id)).toBe(true);
+      expect(listed.json?.groups.some((g) => g.id === created.json?.group.id)).toBe(true);
     });
   });
 
   it('[Tier 1][P0] updates FeatureGroup name and order via PATCH and preserves across GET', async () => {
     await withToolsDevWorkbench({ name: 'f4-t1-patch' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F4 Patch');
-      const created = await apiRequest<FeatureGroupDto>(
+      const created = await apiRequest<FeatureGroupResponse>(
         baseUrl,
         `/api/projects/${project.id}/feature-groups`,
         { method: 'POST', body: { name: { zh: '初始组', en: 'Initial Group' }, order: 2 } },
       );
-      const id = created.json!.id;
-      const patched = await apiRequest<FeatureGroupDto>(
+      expect(created.status).toBe(201);
+      const id = created.json!.group.id;
+      const patched = await apiRequest<FeatureGroupResponse>(
         baseUrl,
         `/api/projects/${project.id}/feature-groups/${id}`,
         { method: 'PATCH', body: { name: { zh: '模型路由', en: 'Model Routing' }, order: 0 } },
       );
       expect(patched.status).toBe(200);
-      expect(patched.json?.name.en).toBe('Model Routing');
-      expect(patched.json?.order).toBe(0);
+      expect(patched.json?.group.name.en).toBe('Model Routing');
+      expect(patched.json?.group.order).toBe(0);
 
-      const listed = await apiRequest<{ items: FeatureGroupDto[] }>(
+      const listed = await apiRequest<FeatureGroupsListResponse>(
         baseUrl,
         `/api/projects/${project.id}/feature-groups`,
       );
-      const reloaded = listed.json?.items.find((g) => g.id === id);
+      const reloaded = listed.json?.groups.find((g) => g.id === id);
       expect(reloaded?.name.zh).toBe('模型路由');
     });
   });
@@ -84,13 +78,13 @@ describe('[F4] Feature Groups persistence & API', () => {
   it('[Tier 1][P1] replaces feature group list atomically via PUT ordering', async () => {
     await withToolsDevWorkbench({ name: 'f4-t1-put' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F4 Put');
-      const putRes = await apiRequest<{ items: FeatureGroupDto[] }>(
+      const putRes = await apiRequest<FeatureGroupsListResponse>(
         baseUrl,
         `/api/projects/${project.id}/feature-groups`,
         {
           method: 'PUT',
           body: {
-            items: [
+            groups: [
               { id: 'grp-a', name: { zh: '组 A', en: 'Group A' }, order: 2 },
               { id: 'grp-b', name: { zh: '组 B', en: 'Group B' }, order: 1 },
             ],
@@ -98,29 +92,30 @@ describe('[F4] Feature Groups persistence & API', () => {
         },
       );
       expect(putRes.status).toBe(200);
-      expect(putRes.json?.items).toHaveLength(2);
+      expect(putRes.json?.groups.map((group) => group.id)).toEqual(['grp-b', 'grp-a']);
     });
   });
 
   it('[Tier 1][P1] deletes a FeatureGroup via DELETE and excludes it from subsequent GET', async () => {
     await withToolsDevWorkbench({ name: 'f4-t1-delete' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F4 Delete');
-      const created = await apiRequest<FeatureGroupDto>(
+      const created = await apiRequest<FeatureGroupResponse>(
         baseUrl,
         `/api/projects/${project.id}/feature-groups`,
         { method: 'POST', body: { name: { zh: '临时组', en: 'Temp Group' }, order: 3 } },
       );
+      expect(created.status).toBe(201);
       const del = await apiRequest(
         baseUrl,
-        `/api/projects/${project.id}/feature-groups/${created.json!.id}`,
+        `/api/projects/${project.id}/feature-groups/${created.json!.group.id}`,
         { method: 'DELETE' },
       );
       expect([200, 204]).toContain(del.status);
-      const listed = await apiRequest<{ items: FeatureGroupDto[] }>(
+      const listed = await apiRequest<FeatureGroupsListResponse>(
         baseUrl,
         `/api/projects/${project.id}/feature-groups`,
       );
-      expect(listed.json?.items.some((g) => g.id === created.json?.id)).toBe(false);
+      expect(listed.json?.groups.some((g) => g.id === created.json?.group.id)).toBe(false);
     });
   });
 
@@ -136,13 +131,13 @@ describe('[F4] Feature Groups persistence & API', () => {
         async ({ baseUrl: innerUrl }) => {
           const project = await createDaemonProject(innerUrl, 'F4 Restart');
           projectId = project.id;
-          const created = await apiRequest<FeatureGroupDto>(
+          const created = await apiRequest<FeatureGroupResponse>(
             innerUrl,
             `/api/projects/${project.id}/feature-groups`,
             { method: 'POST', body: { name: { zh: '持久组', en: 'Persistent Group' }, order: 1 } },
           );
           expect(created.ok).toBe(true);
-          groupId = created.json!.id;
+          groupId = created.json!.group.id;
         },
       );
       expect(baseUrl).toBeTruthy();
@@ -151,12 +146,12 @@ describe('[F4] Feature Groups persistence & API', () => {
     await withToolsDevWorkbench(
       { name: 'f4-t1-restart-2', dataDir: sharedDataDir },
       async ({ baseUrl }) => {
-        const listed = await apiRequest<{ items: FeatureGroupDto[] }>(
+        const listed = await apiRequest<FeatureGroupsListResponse>(
           baseUrl,
           `/api/projects/${projectId}/feature-groups`,
         );
         expect(listed.status).toBe(200);
-        expect(listed.json?.items.some((g) => g.id === groupId)).toBe(true);
+        expect(listed.json?.groups.some((g) => g.id === groupId)).toBe(true);
       },
     );
   });
@@ -192,7 +187,7 @@ describe('[F4] Feature Groups persistence & API', () => {
     });
   });
 
-  it('[Tier 2][P1] rejects non-numeric or negative order boundary when invalid payload is sent', async () => {
+  it('[Tier 2][P1] rejects non-numeric order', async () => {
     await withToolsDevWorkbench({ name: 'f4-t2-bad-order' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F4 Bad Order');
       const res = await apiRequest(
@@ -208,17 +203,18 @@ describe('[F4] Feature Groups persistence & API', () => {
     await withToolsDevWorkbench({ name: 'f4-t2-isolation' }, async ({ baseUrl }) => {
       const p1 = await createDaemonProject(baseUrl, 'F4 Proj 1');
       const p2 = await createDaemonProject(baseUrl, 'F4 Proj 2');
-      const g1 = await apiRequest<FeatureGroupDto>(
+      const g1 = await apiRequest<FeatureGroupResponse>(
         baseUrl,
         `/api/projects/${p1.id}/feature-groups`,
         { method: 'POST', body: { name: { zh: 'P1组', en: 'P1 Group' }, order: 1 } },
       );
       expect(g1.ok).toBe(true);
-      const p2List = await apiRequest<{ items: FeatureGroupDto[] }>(
+      const p2List = await apiRequest<FeatureGroupsListResponse>(
         baseUrl,
         `/api/projects/${p2.id}/feature-groups`,
       );
-      expect(p2List.json?.items.some((g) => g.id === g1.json?.id)).toBe(false);
+      expect(p2List.status).toBe(200);
+      expect(p2List.json?.groups.some((g) => g.id === g1.json?.group.id)).toBe(false);
     });
   });
 });
@@ -561,12 +557,12 @@ describe('[F10] R1 Hydration, versions, checkpoints & real-time SSE', () => {
       });
 
       const [groupsRes, reqsRes] = await Promise.all([
-        apiRequest<{ items: FeatureGroupDto[] }>(baseUrl, `/api/projects/${project.id}/feature-groups`),
+        apiRequest<FeatureGroupsListResponse>(baseUrl, `/api/projects/${project.id}/feature-groups`),
         apiRequest<{ items: unknown[] }>(baseUrl, `/api/projects/${project.id}/requirements`),
       ]);
       expect(groupsRes.status).toBe(200);
       expect(reqsRes.status).toBe(200);
-      expect(groupsRes.json?.items.length).toBeGreaterThanOrEqual(1);
+      expect(groupsRes.json?.groups.length).toBeGreaterThanOrEqual(1);
       expect(reqsRes.json?.items.length).toBeGreaterThanOrEqual(1);
     });
   });
@@ -657,18 +653,18 @@ describe('[F10] R1 Hydration, versions, checkpoints & real-time SSE', () => {
       const project = await createDaemonProject(baseUrl, 'F10 Concurrent');
       const results = await Promise.all(
         [1, 2, 3, 4].map((idx) =>
-          apiRequest<FeatureGroupDto>(baseUrl, `/api/projects/${project.id}/feature-groups`, {
+          apiRequest<FeatureGroupResponse>(baseUrl, `/api/projects/${project.id}/feature-groups`, {
             method: 'POST',
             body: { name: { zh: `并发${idx}`, en: `Concurrent ${idx}` }, order: idx },
           }),
         ),
       );
       expect(results.every((r) => r.ok)).toBe(true);
-      const list = await apiRequest<{ items: FeatureGroupDto[] }>(
+      const list = await apiRequest<FeatureGroupsListResponse>(
         baseUrl,
         `/api/projects/${project.id}/feature-groups`,
       );
-      expect(list.json?.items).toHaveLength(4);
+      expect(list.json?.groups).toHaveLength(4);
     });
   });
 
