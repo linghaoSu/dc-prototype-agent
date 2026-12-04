@@ -1,15 +1,16 @@
 import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { startFakeGitLab } from '../collab-hub-core/fake-gitlab.ts';
 import { T } from '../timeouts.ts';
+import { allocateToolsDevPorts } from '../tools-dev/ports.ts';
 import { e2eWorkspaceRoot } from '../tools-dev/runtime.ts';
 import { CookieJar } from './auth-client.ts';
 import { startFakeFeishuServer, type FakeFeishuServer } from './fake-feishu-server.ts';
 import { createSmokeSuite } from './suite.ts';
 
-function startHub(root: string, gitlabUrl: string, feishuUrl: string) {
+function startHub(root: string, gitlabUrl: string, feishuUrl: string, webOrigin: string) {
   const workspace = e2eWorkspaceRoot();
   const binary = join(workspace, 'tools/od-hub/bin/od-hub.mjs');
   const child = spawn(process.execPath, [
@@ -22,7 +23,7 @@ function startHub(root: string, gitlabUrl: string, feishuUrl: string) {
       GITLAB_OAUTH_CLIENT_ID: 'native-feishu-fixture',
       GITLAB_OAUTH_CLIENT_SECRET: randomBytes(32).toString('hex'),
       TOKEN_ENC_KEY: randomBytes(32).toString('base64'),
-      HUB_ALLOWED_DAEMON_REDIRECTS: feishuUrl,
+      HUB_ALLOWED_DAEMON_REDIRECTS: webOrigin,
       FEISHU_ACCOUNTS_URL: feishuUrl,
       FEISHU_OPEN_URL: feishuUrl,
       FEISHU_LARK_ACCOUNTS_URL: feishuUrl,
@@ -73,31 +74,18 @@ function readRedirect(response: Response, origin: string): URL {
   return location;
 }
 
-async function signIn(hubUrl: string, gitlabUrl: string, callbackOrigin: string): Promise<string> {
-  const jar = new CookieJar();
-  const verifier = randomBytes(32).toString('base64url');
-  const state = randomBytes(32).toString('base64url');
-  const callback = new URL('/unused-oauth-callback', callbackOrigin);
-  const authorize = new URL('/console/oauth/authorize', hubUrl);
-  authorize.search = new URLSearchParams({
-    redirect_uri: callback.href,
-    code_challenge: createHash('sha256').update(verifier).digest('base64url'),
-    code_challenge_method: 'S256',
-    state,
-  }).toString();
-  const gitlabAuthorize = readRedirect(await jar.fetch(authorize), gitlabUrl);
+async function signIn(webUrl: string, hubUrl: string, gitlabUrl: string): Promise<Record<string, string>> {
+  const daemonJar = new CookieJar();
+  const hubJar = new CookieJar();
+  const webOrigin = new URL(webUrl).origin;
+  const authorize = readRedirect(await daemonJar.fetch(new URL('/api/auth/login?next=/', webUrl)), hubUrl);
+  const gitlabAuthorize = readRedirect(await hubJar.fetch(authorize), gitlabUrl);
   const hubCallback = readRedirect(await fetch(gitlabAuthorize, { redirect: 'manual' }), hubUrl);
-  const daemonCallback = readRedirect(await jar.fetch(hubCallback), callbackOrigin);
-  assert.equal(daemonCallback.searchParams.get('state'), state);
-  const result = await fetch(new URL('/api/v1/auth/browser/exchange', hubUrl), {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ code: daemonCallback.searchParams.get('code'), code_verifier: verifier, redirect_uri: callback.href }),
-  });
-  assert.equal(result.status, 200, 'The Hub should issue a control key');
-  const { controlKey } = await result.json() as { controlKey?: string };
-  assert.ok(typeof controlKey === 'string' && controlKey.startsWith('odc_'));
-  return controlKey;
+  const daemonCallback = readRedirect(await hubJar.fetch(hubCallback), webOrigin);
+  const result = await daemonJar.fetch(daemonCallback);
+  assert.equal(result.status, 302, 'The daemon should complete browser sign-in');
+  assert.ok(daemonJar.has('od_session'), 'The daemon should issue a browser session');
+  return { cookie: daemonJar.header(), origin: webOrigin };
 }
 
 /** Uses a production Hub and daemon, with loopback GitLab and Feishu providers. */
@@ -109,6 +97,7 @@ export async function withNativeFeishuWorkbench(
   const feishu = await startFakeFeishuServer();
   let gitlab: Awaited<ReturnType<typeof startFakeGitLab>> | undefined;
   let hub: ReturnType<typeof startHub> | undefined;
+  let reserved: Awaited<ReturnType<typeof allocateToolsDevPorts>> | undefined;
   try {
     const user = {
       memberId: 'feishu-e2e', userId: 4501, username: 'feishu-e2e',
@@ -119,27 +108,35 @@ export async function withNativeFeishuWorkbench(
       validTokens: () => null,
       oauth: { users: [user], browserUser: () => user.userId },
     });
-    hub = startHub(suite.scratchDir, gitlab.url, feishu.url);
+    const ports = await allocateToolsDevPorts();
+    reserved = ports;
+    const webOrigin = `http://127.0.0.1:${ports.webPort}`;
+    const gitlabUrl = gitlab.url;
+    hub = startHub(suite.scratchDir, gitlabUrl, feishu.url, webOrigin);
     const hubUrl = await hub.ready;
-    const controlKey = await signIn(hubUrl, gitlab.url, feishu.url);
     await suite.with.toolsDev(async ({ webUrl }) => {
-      await run({ baseUrl: webUrl, authHeaders: { authorization: `Bearer ${controlKey}` }, feishu });
+      const authHeaders = await signIn(webUrl, hubUrl, gitlabUrl);
+      await run({ baseUrl: webUrl, authHeaders, feishu });
     }, {
-      env: ({ webPort }) => {
-        const origin = `http://127.0.0.1:${webPort}`;
-        return {
-          OD_MULTI_USER: '1',
-          OD_HUB_URL: hubUrl,
-          OD_PUBLIC_ORIGIN: origin,
-          OD_ALLOWED_ORIGINS: origin,
-          OD_SESSION_ENC_KEY: randomBytes(32).toString('hex'),
-          OD_MULTI_USER_ALLOW_SHARED_PROCESS: '1',
-          OD_GITLAB_ALLOW_INSECURE_TEST: '1',
-        };
+      allocatePorts: async () => ports,
+      env: {
+        OD_MULTI_USER: '1',
+        OD_HUB_URL: hubUrl,
+        OD_PUBLIC_ORIGIN: webOrigin,
+        OD_ALLOWED_ORIGINS: webOrigin,
+        OD_COOKIE_SUFFIX: '',
+        OD_SESSION_ENC_KEY: randomBytes(32).toString('hex'),
+        OD_MULTI_USER_ALLOW_SHARED_PROCESS: '1',
+        OD_GITLAB_ALLOW_INSECURE_TEST: '1',
+      },
+      onFailure: async ({ context }) => {
+        const logs = await context?.logs();
+        const failures = logs?.daemon?.lines.filter((line) => line.includes('[requirements-doc] request failed:'));
+        if (failures?.length) process.stderr.write(`${failures.slice(-4).join('\n')}\n`);
       },
     });
   } finally {
     await hub?.close();
-    await Promise.all([gitlab?.close(), feishu.close()]);
+    await Promise.all([gitlab?.close(), feishu.close(), reserved?.release()]);
   }
 }

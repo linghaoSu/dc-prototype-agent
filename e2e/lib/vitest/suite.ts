@@ -73,6 +73,8 @@ export type ToolsDevSuiteContext = {
 export type ToolsDevSuiteOptions = {
   /** Plain env, or a function of the allocated ports (see `ToolsDevEnvInput`). */
   env?: ToolsDevEnvInput;
+  /** Used when an external fixture must register the daemon's origin before startup. */
+  allocatePorts?: () => Promise<ToolsDevPortAllocation>;
   onFailure?: (input: {
     context: ToolsDevSuiteContext | null;
     error: unknown;
@@ -242,7 +244,7 @@ async function runToolsDevSuite(
     namespace: suite.namespace,
     root: suite.root,
     toolsDevRoot: suite.toolsDevRoot,
-  });
+  }, options.allocatePorts ? { allocatePorts: options.allocatePorts } : {});
   let context: ToolsDevSuiteContext | null = null;
   let diagnostics: unknown = null;
   let caughtError: unknown = null;

@@ -5493,6 +5493,10 @@ export interface Dict {
   'settings.feishu.qr.failed.feishu_error': string;
   'settings.feishu.linkedPerson': string;
   'settings.feishu.docAccess.title': string;
+  'settings.feishu.docAccess.tickets.start': string;
+  'settings.feishu.docAccess.tickets.hint': string;
+  'settings.feishu.docAccess.intake.start': string;
+  'settings.feishu.docAccess.intake.hint': string;
   'settings.feishu.docAccess.authorized': string;
   'settings.feishu.docAccess.none': string;
   'settings.feishu.docAccess.needsAuth': string;
