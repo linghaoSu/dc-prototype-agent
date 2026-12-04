@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { projectRequirementFeishuCommentsPath } from '@open-design/contracts';
+import {
+  projectFeishuTargetPath, projectRequirementFeishuCommentsPath, USER_FEISHU_SPACES_PATH, userFeishuSpaceNodesPath,
+} from '@open-design/contracts';
 import type {
   AutomationEvolutionProposalResponse,
   FeishuRequirementDocResponse,
   FeishuRequirementDriftResponse,
+  FeishuProjectTargetRequest,
+  FeishuProjectTargetResponse,
   RequirementsStatusResponse,
   ShareLinkResponse,
 } from '@open-design/contracts';
@@ -298,4 +302,76 @@ test('shows current Feishu changes and only the affected prototype from the daem
   await refresh.click();
   await expect(panel.getByText('暂时无法读取飞书文档。')).toBeVisible();
   await expect(panel.getByText('order-search.html', { exact: true })).toHaveCount(0);
+});
+
+test('selects a nested Feishu directory and keeps the saved project target', async ({ page }, testInfo) => {
+  test.setTimeout(T.xlong);
+  const projectId = randomUUID();
+  const targetPath = projectFeishuTargetPath(projectId);
+  const spaceId = 'space_product';
+  const rootToken = 'node_product_root';
+  const childToken = 'node_order_intake';
+  const project = await page.request.post('/api/projects', {
+    data: { id: projectId, name: '订单目录验证', skillId: null, designSystemId: null },
+  });
+  expect(project.ok(), await project.text()).toBeTruthy();
+  await page.route((url) => url.pathname === USER_FEISHU_SPACES_PATH, async (route) => {
+    const nextPage = new URL(route.request().url()).searchParams.has('pageToken');
+    await route.fulfill({ json: nextPage
+      ? { items: [{ spaceId, name: '订单知识库', description: '' }], pageToken: null }
+      : { items: [{ spaceId: 'my_library', name: '个人文档库', description: '' }], pageToken: 'page_product' },
+    });
+  });
+  await page.route((url) => url.pathname === userFeishuSpaceNodesPath(spaceId), async (route) => {
+    const parentNodeToken = new URL(route.request().url()).searchParams.get('parentNodeToken');
+    const child = parentNodeToken === rootToken;
+    await route.fulfill({ json: {
+      spaceId, parentNodeToken, pageToken: null,
+      items: [{
+        spaceId, parentNodeToken, objType: 'docx', objToken: 'fixture_doc',
+        nodeToken: child ? childToken : rootToken,
+        title: child ? '订单需求' : '产品项目', hasChild: !child,
+      }],
+    } });
+  });
+  let savedTarget: FeishuProjectTargetResponse['target'] = null;
+  let permitWrite = false;
+  await page.route((url) => url.pathname === targetPath, async (route) => {
+    if (route.request().method() === 'PUT') {
+      if (!permitWrite) {
+        await route.fulfill({ status: 403, json: { error: { message: '此目录不在允许写入的范围内。' } } });
+        return;
+      }
+      const selected = route.request().postDataJSON() as FeishuProjectTargetRequest;
+      savedTarget = { ...selected, setAt: '2026-12-04T00:00:00Z' };
+    }
+    await route.fulfill({ json: { projectKey: projectId, target: savedTarget } });
+  });
+
+  await page.goto(`/projects/${projectId}`);
+  await page.getByRole('button', { name: '修改写入目录' }).click();
+  const editor = page.getByRole('region', { name: '飞书项目目录' });
+  await editor.getByRole('button', { name: '加载更多' }).click();
+  await editor.getByRole('button', { name: '选择飞书知识空间' }).click();
+  await expect(editor.getByRole('option', { name: '个人文档库' })).toHaveCount(0);
+  await editor.getByRole('option', { name: '订单知识库' }).click();
+  const folder = editor.getByRole('button', { name: '选择飞书目录' });
+  await folder.click();
+  await editor.getByRole('option', { name: '产品项目' }).click();
+  await editor.getByRole('button', { name: '查看下一级目录' }).click();
+  await folder.click();
+  await editor.getByRole('option', { name: '订单需求' }).click();
+  await page.screenshot({
+    path: testInfo.outputPath('workbench-feishu-folder-1440x900.png'),
+    animations: 'disabled', style: 'nextjs-portal { visibility: hidden; }',
+  });
+  await editor.getByRole('button', { name: '保存飞书目录' }).click();
+  await expect(editor.getByRole('alert')).toHaveText('此目录不在允许写入的范围内。');
+  await expect(page.getByText('尚未配置默认写入目录')).toBeVisible();
+  permitWrite = true;
+  await editor.getByRole('button', { name: '保存飞书目录' }).click();
+  await expect(page.getByText('订单知识库 · 产品项目 / 订单需求')).toBeVisible();
+  expect(savedTarget).toMatchObject({ spaceId, parentNodeToken: childToken });
+  await page.reload();
+  await expect(page.getByText(`${spaceId} · ${childToken}`)).toBeVisible({ timeout: T.long });
 });

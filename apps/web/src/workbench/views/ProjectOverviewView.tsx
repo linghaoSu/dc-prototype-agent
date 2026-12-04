@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type {
   DepartmentInfo,
   FeatureGroup,
@@ -24,6 +24,7 @@ export interface ProjectOverviewViewProps {
   onOpenRequirement: (reqId: string) => void;
   onOpenPrototypeWorkspace: (reqId?: string, screenId?: string) => void;
   onUpdateFeishuTarget?: (target: NonNullable<ProjectSummary['feishuTarget']>) => void;
+  renderFeishuTargetPicker?: (onClose: () => void) => ReactNode;
   onOpenFeishuSettings?: () => void;
 }
 
@@ -69,6 +70,7 @@ export function ProjectOverviewView({
   onOpenRequirement,
   onOpenPrototypeWorkspace,
   onUpdateFeishuTarget,
+  renderFeishuTargetPicker,
   onOpenFeishuSettings,
 }: ProjectOverviewViewProps) {
   const isZh = locale === 'zh';
@@ -239,7 +241,7 @@ export function ProjectOverviewView({
         </button>
       </div>
 
-      {editingTarget ? (
+      {editingTarget && (renderFeishuTargetPicker ? renderFeishuTargetPicker(() => setEditingTarget(false)) : (
         <div className="wb-panel-card">
           <div className="wb-agent-fields">
             <label className="wb-field">
@@ -280,7 +282,7 @@ export function ProjectOverviewView({
             </button>
           </div>
         </div>
-      ) : null}
+      ))}
 
       {userFlow && userFlow.nodes.length > 0 ? (
         <section className="wb-group-block" data-testid="wb-userflow-canvas">

@@ -62,6 +62,7 @@ import { ProductFeatureTree, type FeatureTreeFilter } from './components/Product
 import { DocumentStage, type PrdCheckKey } from './components/DocumentStage';
 import { CompareStage } from './components/CompareStage';
 import { LiveRequirementFeishuDrift } from './components/LiveRequirementFeishuDrift';
+import { FeishuProjectTargetPicker } from './components/FeishuProjectTargetPicker';
 import {
   ReviewStage,
   type ConfirmLockPayload,
@@ -1056,6 +1057,23 @@ export function WorkbenchApp({
     ? JSON.stringify([liveProjectId, liveReqId, feishuDocToken]) : null;
   const detailError = requirementLoadError?.projectId === liveProjectId && requirementLoadError.reqId === liveReqId
     ? requirementLoadError.message : null;
+
+  async function saveProjectFeishuLocation(projectId: string, selection: NonNullable<ProjectSummary['feishuTarget']>) {
+    const { target } = await updateProjectFeishuTarget(projectId, {
+      spaceId: selection.spaceId, parentNodeToken: selection.parentNodeToken,
+    });
+    if (!target) throw new Error(isZh ? '服务端未返回保存后的飞书目录。' : 'The server did not return the saved Feishu folder.');
+    setProjects((previous) => previous.map((project) => project.id !== projectId ? project : {
+      ...project,
+      feishuTarget: {
+        spaceId: target.spaceId,
+        spaceName: target.spaceId === selection.spaceId ? selection.spaceName : target.spaceId,
+        parentNodeToken: target.parentNodeToken,
+        folderLabel: target.parentNodeToken === selection.parentNodeToken ? selection.folderLabel : target.parentNodeToken,
+      },
+    }));
+    pushNotice('success', isZh ? '已保存飞书目录' : 'Feishu folder saved');
+  }
 
   // Soft per-project Feishu target & per-requirement comment hydration (non-blocking).
   useEffect(() => {
@@ -2389,14 +2407,16 @@ export function WorkbenchApp({
             setProjects((prev) =>
               prev.map((p) => (p.id === activeProject.id ? { ...p, feishuTarget: nextTarget } : p)),
             );
-            if (!skipRemoteHydration && typeof fetch === 'function') {
-              void updateProjectFeishuTarget(activeProject.id, {
-                spaceId: nextTarget.spaceId,
-                parentNodeToken: nextTarget.parentNodeToken,
-              }).catch(() => {});
-            }
             pushNotice('success', isZh ? '已更新项目飞书目标目录' : 'Updated Feishu folder target');
           }}
+          {...(!skipRemoteHydration ? { renderFeishuTargetPicker: (onClose: () => void) => (
+            <FeishuProjectTargetPicker
+              key={activeProject.id}
+              locale={locale}
+              onSave={(target) => saveProjectFeishuLocation(activeProject.id, target)}
+              onClose={onClose}
+            />
+          ) } : {})}
           onOpenFeishuSettings={() => navigate({ page: 'settings', section: 'feishu' })}
         />
       ) : null}
