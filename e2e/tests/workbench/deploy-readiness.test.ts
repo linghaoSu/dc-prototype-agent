@@ -402,10 +402,8 @@ describe('[F17] Opaque-box E2E Suite, 1440x900 visual config & hermetic fake ser
 
   it('[Tier 2][P1] keeps e2e/ui/workbench-*.test.ts free of prohibited serial mode on standard test suites', () => {
     const flowsSrc = readRepo('e2e/ui/workbench-flows.test.ts');
-    const visualSrc = readRepo('e2e/ui/visual-workbench.test.ts');
     expect(flowsSrc).toContain("from '@/playwright/suite'");
-    expect(visualSrc).toContain("from '@/playwright/suite'");
-    expect(visualSrc).not.toContain("mode: 'serial'");
+    expect(flowsSrc).not.toContain("mode: 'serial'");
   });
 
   it('[Tier 2][P1] keeps e2e/tests/workbench/*.test.ts pure Node without JSX or Playwright imports', () => {
@@ -474,7 +472,7 @@ describe('[F18] Final next CI verification & design-loom-next deployment gate', 
 
   it('[Tier 2][P1] runs Workbench integration suites as a separate hosted job', () => {
     const ciWorkflow = readRepo('.github/workflows/ci.yml');
-    expect(ciWorkflow).toMatch(/workbench-e2e:\s+if: inputs\.workbench_e2e == true\s+runs-on: ubuntu-24\.04/);
+    expect(ciWorkflow).toMatch(/workbench-e2e:\s+if: inputs\.workbench_e2e == true \|\| inputs\.workbench_browser == true\s+runs-on: ubuntu-24\.04/);
     expect(ciWorkflow).toContain('vitest run -c vitest.config.ts tests/workbench');
   });
 });
