@@ -1,9 +1,13 @@
 // @vitest-environment node
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { PinReplyResponse, WorkbenchPinResponse, WorkbenchPinsListResponse } from '@open-design/contracts';
+import type {
+  PinReplyResponse, ProjectPreviewUrlResponse, RequirementsPageLink, WorkbenchPinResponse, WorkbenchPinsListResponse,
+} from '@open-design/contracts';
+import { waitForRunTerminal } from '@/vitest/runs';
 import {
   apiRequest,
+  confirmDaemonRequirement,
   createDaemonProject,
   createDaemonRequirement,
   openSseStream,
@@ -246,14 +250,16 @@ describe('[F11] R2 PrototypeStage HTML/iframe preview & generation', () => {
   it('[Tier 1][P0] resolves preview-url metadata for a project prototype', async () => {
     await withToolsDevWorkbench({ name: 'f11-t1-preview-url' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F11 Preview URL');
-      const res = await apiRequest<{ url?: string; entryPath?: string }>(
-        baseUrl,
-        `/api/projects/${project.id}/preview-url`,
-      );
-      expect([200, 404]).toContain(res.status);
-      if (res.status === 200) {
-        expect(res.json?.url).toBeTruthy();
-      }
+      const projectPath = `/api/projects/${project.id}`;
+      const file = 'index.html';
+      const written = await apiRequest(baseUrl, `${projectPath}/files`, {
+        body: { name: file, content: '<h1>Prototype overview</h1>' },
+      });
+      expect(written.ok, written.text).toBe(true);
+      const res = await apiRequest<ProjectPreviewUrlResponse>(baseUrl, `${projectPath}/preview-url`);
+      expect(res.status, res.text).toBe(200);
+      expect(res.json).toMatchObject({ file, opaqueOrigin: true, iframeSandbox: 'allow-scripts allow-forms' });
+      expect(res.json?.url).toMatch(new RegExp(`^${projectPath}/preview/[^/]+/index\\.html$`));
     });
   });
 
@@ -280,32 +286,40 @@ describe('[F11] R2 PrototypeStage HTML/iframe preview & generation', () => {
   it('[Tier 1][P1] aligns prototype page metadata with requirements via align endpoint', async () => {
     await withToolsDevWorkbench({ name: 'f11-t1-align' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F11 Align');
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
-        method: 'POST',
-        body: { reqId: 'align-req', titleI18n: { zh: '对齐', en: 'Align' }, sections: [] },
+      const file = 'pages/overview.html';
+      const reqId = 'align-req';
+      await createDaemonRequirement(baseUrl, project.id, { id: reqId, title: 'Align', content: '# Align\n\nRender the overview.' });
+      const confirmed = await confirmDaemonRequirement(baseUrl, project.id, reqId);
+      const written = await apiRequest(baseUrl, `/api/projects/${project.id}/files`, {
+        body: { name: file, content: '<h1>Overview</h1>' },
       });
-      const res = await apiRequest(
+      expect(written.ok, written.text).toBe(true);
+      const res = await apiRequest<RequirementsPageLink>(
         baseUrl,
-        `/api/projects/${project.id}/requirements/align-req/align`,
-        { method: 'POST', body: { pagePath: 'pages/overview.html' } },
+        `/api/projects/${project.id}/requirements/${reqId}/pages/align`,
+        { body: { file } },
       );
-      expect([200, 201]).toContain(res.status);
+      expect(res.status, res.text).toBe(200);
+      expect(res.json).toMatchObject({ file, reqId, latest: confirmed.version, state: 'current' });
     });
   });
 
   it('[Tier 1][P1] serves generated static HTML prototype page from project preview route', async () => {
     await withToolsDevWorkbench({ name: 'f11-t1-serve-html' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F11 Serve HTML');
-      await apiRequest(baseUrl, `/api/projects/${project.id}/files/write`, {
-        method: 'POST',
-        body: { path: 'pages/index.html', content: '<!doctype html><html><body><h1>Proto</h1></body></html>' },
+      const projectPath = `/api/projects/${project.id}`;
+      const file = 'pages/index.html';
+      const written = await apiRequest(baseUrl, `${projectPath}/files`, {
+        body: { name: file, content: '<!doctype html><html><body><h1>Proto</h1></body></html>' },
       });
-      const preview = await apiRequest<{ url?: string }>(
-        baseUrl,
-        `/api/projects/${project.id}/preview-url`,
-      );
-      expect(preview.status).toBe(200);
-      expect(preview.json?.url).toBeTruthy();
+      expect(written.ok, written.text).toBe(true);
+      const query = new URLSearchParams({ file });
+      const preview = await apiRequest<ProjectPreviewUrlResponse>(baseUrl, `${projectPath}/preview-url?${query}`);
+      expect(preview.status, preview.text).toBe(200);
+      const page = await apiRequest(baseUrl, preview.json!.url);
+      expect(page.status, page.text).toBe(200);
+      expect(page.headers.get('content-type')).toContain('text/html');
+      expect(page.text).toContain('<h1>Proto</h1>');
     });
   });
 
@@ -330,23 +344,25 @@ describe('[F11] R2 PrototypeStage HTML/iframe preview & generation', () => {
     });
   });
 
-  it('[Tier 2][P0] rejects POST /api/runs with empty prompt or unknown agentId', async () => {
+  it('[Tier 2][P0] fails an accepted run when the requested agent does not exist', async () => {
     await withToolsDevWorkbench({ name: 'f11-t2-bad-run' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F11 Bad Run');
-      const res = await apiRequest(baseUrl, '/api/runs', {
+      const res = await apiRequest<{ runId: string }>(baseUrl, '/api/runs', {
         method: 'POST',
-        body: { projectId: project.id, agentId: 'opencode', mode: 'design', prompt: '' },
+        body: { projectId: project.id, agentId: 'missing-agent', mode: 'design', prompt: 'Generate an overview' },
       });
-      expect(res.status).toBe(400);
+      expect(res.status, res.text).toBe(202);
+      const run = await waitForRunTerminal(baseUrl, res.json!.runId);
+      expect(run.status).toBe('failed');
     });
   });
 
   it('[Tier 2][P1] blocks path traversal in prototype file write / preview path', async () => {
     await withToolsDevWorkbench({ name: 'f11-t2-traversal' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F11 Traversal');
-      const res = await apiRequest(baseUrl, `/api/projects/${project.id}/files/write`, {
+      const res = await apiRequest(baseUrl, `/api/projects/${project.id}/files`, {
         method: 'POST',
-        body: { path: '../../outside.html', content: '<p>bad</p>' },
+        body: { name: '../../outside.html', content: '<p>bad</p>' },
       });
       expect([400, 403]).toContain(res.status);
     });
@@ -356,7 +372,8 @@ describe('[F11] R2 PrototypeStage HTML/iframe preview & generation', () => {
     await withToolsDevWorkbench({ name: 'f11-t2-no-html' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F11 No HTML');
       const res = await apiRequest(baseUrl, `/api/projects/${project.id}/preview-url`);
-      expect([200, 404]).toContain(res.status);
+      expect(res.status, res.text).toBe(404);
+      expect(res.json).toMatchObject({ error: { code: 'FILE_NOT_FOUND' } });
     });
   });
 
@@ -365,8 +382,8 @@ describe('[F11] R2 PrototypeStage HTML/iframe preview & generation', () => {
       const project = await createDaemonProject(baseUrl, 'F11 Align 404');
       const res = await apiRequest(
         baseUrl,
-        `/api/projects/${project.id}/requirements/missing-req/align`,
-        { method: 'POST', body: { pagePath: 'pages/index.html' } },
+        `/api/projects/${project.id}/requirements/missing-req/pages/align`,
+        { body: { file: 'pages/index.html' } },
       );
       expect(res.status).toBe(404);
     });

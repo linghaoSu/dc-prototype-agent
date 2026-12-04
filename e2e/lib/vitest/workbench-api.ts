@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import type { RequirementsCreateRequest, RequirementSummary } from '@open-design/contracts';
+import type {
+  RequirementsConfirmResponse,
+  RequirementsCreateRequest,
+  RequirementsStatusResponse,
+  RequirementSummary,
+} from '@open-design/contracts';
 import {
   createCollabHubCore,
   listenCollabHub,
@@ -336,4 +341,19 @@ export async function createDaemonRequirement(
     throw new Error(`Creating a requirement failed (${response.status}): ${response.text}`);
   }
   return response.json;
+}
+
+export async function confirmDaemonRequirement(baseUrl: string, projectId: string, reqId: string): Promise<RequirementsConfirmResponse> {
+  const requirement = `/api/projects/${projectId}/requirements/${reqId}`;
+  const draft = await apiRequest<RequirementsStatusResponse>(baseUrl, requirement);
+  if (!draft.ok || !draft.json?.contentSha256) {
+    throw new Error(`Reading the draft failed (${draft.status}): ${draft.text}`);
+  }
+  const result = await apiRequest<RequirementsConfirmResponse>(baseUrl, `${requirement}/confirm`, {
+    body: { mode: 'direct', expectedContentSha256: draft.json.contentSha256 },
+  });
+  if (!result.ok || result.json?.outcome !== 'confirmed') {
+    throw new Error(`Confirming the draft failed (${result.status}): ${result.text}`);
+  }
+  return result.json;
 }

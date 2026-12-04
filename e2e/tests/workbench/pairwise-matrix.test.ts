@@ -3,9 +3,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import type { RequirementsPagesResponse, WorkbenchPinResponse } from '@open-design/contracts';
 import {
   apiRequest,
+  confirmDaemonRequirement,
   createDaemonProject,
+  createDaemonRequirement,
   openSseStream,
   withToolsDevWorkbench,
 } from '@/vitest/workbench-api';
@@ -22,12 +25,20 @@ describe('[Tier 3] Pairwise Cross-Feature Matrix (F1–F18)', () => {
 
   it('[Tier 3][Pair 02][F2×F18] next overlay isolates ports/cookies/PVs across deploy manifests and runbook', () => {
     const envYaml = readFileSync(path.join(REPO_ROOT, 'deploy/k8s/overlays/next/environment.yaml'), 'utf8');
+    const volumesYaml = readFileSync(path.join(REPO_ROOT, 'deploy/k8s/overlays/next/site-volumes.yaml'), 'utf8');
     const readme = readFileSync(path.join(REPO_ROOT, 'deploy/k8s/README-next.md'), 'utf8');
-    expect(envYaml).toContain('31457');
-    expect(envYaml).toContain('31891');
-    expect(envYaml).toContain('_next');
-    expect(readme).toContain('31457');
-    expect(readme).toContain('31891');
+    const webPort = envYaml.match(/^\s+OD_PUBLIC_ORIGIN: https?:\/\/[^:\n]+:(\d+)$/m)?.[1];
+    const hubPort = envYaml.match(/^\s+HUB_PUBLIC_URL: https?:\/\/[^:\n]+:(\d+)$/m)?.[1];
+    const nodePorts = [...envYaml.matchAll(/^\s+nodePort: (\d+)$/gm)].map((match) => match[1]);
+    expect(nodePorts).toEqual([webPort, hubPort]);
+    expect(new Set(nodePorts).size).toBe(2);
+    expect(envYaml.match(/^\s+OD_COOKIE_SUFFIX: _next$/gm)).toHaveLength(2);
+    for (const volume of envYaml.matchAll(/^\s+volumeName: (\S+)$/gm)) {
+      expect(volumesYaml).toContain(`name: ${volume[1]}`);
+    }
+    expect(volumesYaml.match(/^\s+namespace: design-loom-next$/gm)).toHaveLength(2);
+    expect(readme).toContain('Create a site overlay with the namespace, public origins');
+    expect(readme).toContain('PersistentVolumes separately');
   });
 
   it('[Tier 3][Pair 03][F3×F15] design system tokens match Settings Design System backend listing', async () => {
@@ -117,44 +128,60 @@ describe('[Tier 3] Pairwise Cross-Feature Matrix (F1–F18)', () => {
   it('[Tier 3][Pair 07][F5×F11] Requirement confirm + prototype align links immutable version to screen', async () => {
     await withToolsDevWorkbench({ name: 'p07-f5-f11' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'Pair F5xF11');
-      await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
-        method: 'POST',
-        body: { reqId: 'align-ver', titleI18n: { zh: '对齐版本', en: 'Align Ver' }, sections: [] },
+      const reqId = 'align-ver';
+      const file = 'pages/index.html';
+      const projectPath = `/api/projects/${project.id}`;
+      const requirementPath = `${projectPath}/requirements/${reqId}`;
+      await createDaemonRequirement(baseUrl, project.id, { id: reqId, title: 'Align', content: '# Align\n\nInitial draft.' });
+      const first = await confirmDaemonRequirement(baseUrl, project.id, reqId);
+      const written = await apiRequest(baseUrl, `${projectPath}/files`, {
+        body: { name: file, content: '<h1>Initial prototype</h1>' },
       });
-      const confirm = await apiRequest<{ version?: number }>(
-        baseUrl,
-        `/api/projects/${project.id}/requirements/align-ver/confirm`,
-        { method: 'POST', body: { note: 'v1' } },
-      );
-      expect(confirm.status).toBe(200);
-      const align = await apiRequest(
-        baseUrl,
-        `/api/projects/${project.id}/requirements/align-ver/align`,
-        { method: 'POST', body: { pagePath: 'pages/index.html', version: confirm.json?.version ?? 1 } },
-      );
-      expect([200, 201]).toContain(align.status);
+      expect(written.ok, written.text).toBe(true);
+      const align = await apiRequest(baseUrl, `${requirementPath}/pages/align`, { body: { file } });
+      expect(align.status, align.text).toBe(200);
+      const draft = await apiRequest(baseUrl, `${requirementPath}/draft`, {
+        method: 'PUT',
+        body: { content: '# Align\n\nChanged draft with a new acceptance criterion.' },
+      });
+      expect(draft.status, draft.text).toBe(200);
+      const second = await confirmDaemonRequirement(baseUrl, project.id, reqId);
+      const pages = await apiRequest<RequirementsPagesResponse>(baseUrl, `${requirementPath}/pages`);
+      expect(pages.status, pages.text).toBe(200);
+      expect(pages.json?.pages).toEqual([expect.objectContaining({
+        file, state: 'stale', latest: second.version,
+        designedFrom: expect.objectContaining({ docVersion: first.version }),
+      })]);
     });
   });
 
   it('[Tier 3][Pair 08][F6×F12] Pin creation + reply + resolve sequence stays coherent across REST and SSE', async () => {
     await withToolsDevWorkbench({ name: 'p08-f6-f12' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'Pair F6xF12');
+      await createDaemonRequirement(baseUrl, project.id, { id: 'r1', title: 'Prototype feedback' });
       const sse = await openSseStream(baseUrl, `/api/projects/${project.id}/events`);
       try {
-        const pin = await apiRequest<{ id: string }>(baseUrl, `/api/projects/${project.id}/pins`, {
+        const pins = `/api/projects/${project.id}/pins`;
+        const pin = await apiRequest<WorkbenchPinResponse>(baseUrl, pins, {
           method: 'POST',
           body: { reqId: 'r1', screenId: 's1', layerId: 'l1', layerLabel: 'L1', uiState: 'default', xPct: 33, yPct: 44, body: 'Fix spacing', author: 'A' },
         });
-        await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pin.json!.id}/replies`, {
+        expect(pin.status, pin.text).toBe(201);
+        const id = pin.json!.pin.id;
+        const replied = await apiRequest(baseUrl, `${pins}/${id}/replies`, {
           method: 'POST',
           body: { author: 'B', body: 'Fixed' },
         });
-        await apiRequest(baseUrl, `/api/projects/${project.id}/pins/${pin.json!.id}`, {
+        expect(replied.status, replied.text).toBe(201);
+        const resolved = await apiRequest<WorkbenchPinResponse>(baseUrl, `${pins}/${id}`, {
           method: 'PATCH',
           body: { resolved: true },
         });
-        const frame = await sse.waitForFrame((f) => f.data.includes(pin.json!.id) || f.data.includes('pin'));
-        expect(frame).toBeTruthy();
+        expect(resolved.status, resolved.text).toBe(200);
+        expect(resolved.json?.pin).toMatchObject({ id, resolved: true, replies: [expect.objectContaining({ body: 'Fixed' })] });
+        for (const action of ['created', 'replied', 'updated']) {
+          await sse.waitForFrame((f) => f.event === 'pin-changed' && f.json?.pinId === id && f.json.action === action);
+        }
       } finally {
         sse.close();
       }

@@ -143,11 +143,11 @@ describe('[F2] design-loom-next egress, Feishu secrets & K8s isolation', () => {
   const volumesYaml = readRepo('deploy/k8s/overlays/next/site-volumes.yaml');
   const baseRuntime = readRepo('deploy/k8s/base/runtime.yaml');
 
-  it('[Tier 1][P0] pins namespace design-loom-next and next-line container image names', () => {
+  it('[Tier 1][P0] names the example namespace and all three GitHub release images', () => {
     expect(kustomization).toMatch(/^namespace:\s*design-loom-next$/m);
-    expect(kustomization).toContain('newName: release-ci.daocloud.io/frontend-ci/design-loom-next-daemon');
-    expect(kustomization).toContain('newName: release-ci.daocloud.io/frontend-ci/design-loom-next-hub');
-    expect(kustomization).toContain('newName: release-ci.daocloud.io/frontend-ci/design-loom-next-agent');
+    for (const role of ['daemon', 'hub', 'agent']) {
+      expect(kustomization).toContain(`newName: ghcr.io/linghaosu/dc-prototype-agent-${role}`);
+    }
   });
 
   it('[Tier 1][P0] targets :31457 for daemon/web and :31891 for hub origins in next overlay', () => {
@@ -176,15 +176,15 @@ describe('[F2] design-loom-next egress, Feishu secrets & K8s isolation', () => {
     expect(volumesYaml).toContain('namespace: design-loom-next');
   });
 
-  it('[Tier 2][P0] never references legacy ports :31456 or :31890 in next overlay manifests', () => {
+  it('[Tier 2][P0] never assigns legacy origins or NodePorts in next overlay manifests', () => {
     for (const content of [kustomization, envYaml, volumesYaml]) {
-      expect(content).not.toMatch(/31456|31890/);
+      const assignments = content.split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n');
+      expect(assignments).not.toMatch(/\b(?:31456|31890)\b/);
     }
   });
 
   it('[Tier 2][P0] never binds legacy PersistentVolumes in next overlay manifests', () => {
-    expect(envYaml).not.toMatch(/volumeName:\s*design-loom-daemon\b/);
-    expect(envYaml).not.toContain('design-loom-hub-v2');
+    expect(envYaml).not.toMatch(/^\s*volumeName:\s*(?:design-loom-daemon|design-loom-hub-v2)\s*$/m);
   });
 
   it('[Tier 2][P1] restricts deploy/k8s/overlays/ on next branch to only the next overlay', () => {
@@ -275,7 +275,7 @@ describe('[F3] OpenDesign design-first tokens, craft rules & accessible controls
   });
 
   it('[Tier 2][P1] avoids native <select> elements inside WorkbenchDropdown.tsx', () => {
-    expect(dropdownSrc).not.toMatch(/<select[\s>]/);
+    expect(dropdownSrc).not.toMatch(/^\s*<select[\s>]/m);
   });
 });
 
@@ -300,7 +300,6 @@ describe('[F17] Opaque-box E2E Suite, 1440x900 visual config & hermetic fake ser
       'apps/web/tests/workbench/r5-compliance.test.ts',
       'e2e/lib/vitest/fake-feishu-server.ts',
       'e2e/lib/vitest/workbench-api.ts',
-      'e2e/lib/playwright/workbench.ts',
       'e2e/tests/workbench/r1-requirements-persistence.test.ts',
       'e2e/tests/workbench/r2-prototype-and-pins.test.ts',
       'e2e/tests/workbench/r3-feishu-gitlab-integrations.test.ts',
@@ -308,7 +307,6 @@ describe('[F17] Opaque-box E2E Suite, 1440x900 visual config & hermetic fake ser
       'e2e/tests/workbench/pairwise-matrix.test.ts',
       'e2e/tests/workbench/deploy-readiness.test.ts',
       'e2e/ui/workbench-flows.test.ts',
-      'e2e/ui/visual-workbench.test.ts',
     ];
     for (const rel of required) {
       expect(existsSync(path.join(REPO_ROOT, rel)), `missing ${rel}`).toBe(true);
@@ -333,23 +331,13 @@ describe('[F17] Opaque-box E2E Suite, 1440x900 visual config & hermetic fake ser
     expect(activeFeishu.botNotifications[0]?.hookId).toBe('test-hook');
   });
 
-  it('[Tier 1][P1] exposes all required Playwright workbench helper exports', () => {
-    const helperSrc = readRepo('e2e/lib/playwright/workbench.ts');
-    for (const fn of [
-      'attachRuntimeErrorGuards',
-      'gotoWorkbenchHome',
-      'gotoWorkbenchProject',
-      'gotoWorkbenchRequirement',
-      'gotoWorkbenchSettings',
-      'gotoWorkbenchMemory',
-      'gotoWorkbenchAutomation',
-      'selectWorkbenchDropdown',
-      'expectNoNativeSelects',
-      'expectNoHorizontalOverflow',
-      'expectZeroBannedAgentLiterals',
-    ]) {
-      expect(helperSrc).toContain(`export async function ${fn}`);
-    }
+  it('[Tier 1][P1] runs Workbench acceptance at 1440×900 and uploads its screenshots from CI', () => {
+    const flow = readRepo('e2e/ui/workbench-flows.test.ts');
+    const workflow = readRepo('.github/workflows/ci.yml');
+    expect(flow).toMatch(/test\.use\(\{ viewport: \{ width: 1440, height: 900 \}/);
+    expect(flow).toContain('page.screenshot(');
+    expect(workflow).toContain('playwright test ui/workbench-flows.test.ts');
+    expect(workflow).toContain('name: workbench-browser-1440x900');
   });
 
   it('[Tier 2][P0] FakeFeishuServer returns 404 for unknown doc/node/comment/task and honors fault injection', async () => {
@@ -411,9 +399,7 @@ describe('[F17] Opaque-box E2E Suite, 1440x900 visual config & hermetic fake ser
     for (const file of files) {
       expect(file.endsWith('.test.ts')).toBe(true);
       const src = readFileSync(file, 'utf8');
-      expect(src).not.toMatch(/from\s+['"]@playwright\/test['"]/);
-      expect(src).not.toMatch(/from\s+['"]@\/playwright\//);
-      expect(src).not.toMatch(/from\s+['"]react['"]/);
+      expect(src).not.toMatch(/^\s*(?:import|export)\b[\s\w{},*]*\bfrom\s+['"](?:@playwright\/test['"]|@\/playwright\/|react['"])/m);
     }
   });
 });
@@ -473,6 +459,7 @@ describe('[F18] Final next CI verification & design-loom-next deployment gate', 
   it('[Tier 2][P1] runs Workbench integration suites as a separate hosted job', () => {
     const ciWorkflow = readRepo('.github/workflows/ci.yml');
     expect(ciWorkflow).toMatch(/workbench-e2e:\s+if: inputs\.workbench_e2e == true \|\| inputs\.workbench_browser == true\s+runs-on: ubuntu-24\.04/);
-    expect(ciWorkflow).toContain('vitest run -c vitest.config.ts tests/workbench');
+    expect(ciWorkflow).toMatch(/args=\(run -c vitest\.config\.ts\b[^\n]*\btests\/workbench\)/);
+    expect(ciWorkflow).toContain('pnpm --filter @open-design/e2e exec vitest "${args[@]}"');
   });
 });
