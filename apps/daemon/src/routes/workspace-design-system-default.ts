@@ -24,6 +24,8 @@ import {
 } from '@open-design/contracts';
 
 import { createRequireGitLabScope, onHubUnauthorized, userPrincipalOr403, type GitLabScopeDeps } from '../auth/gitlab-scope.js';
+import type { UserPrincipal } from '../auth/principal.js';
+import type { WorkspaceDirectoryFetchResult } from '../collab/native-hub-workspace-context.js';
 import { sendApiError } from '../http/api-errors.js';
 import { mapWorkspaceSettingsFailure } from './workspace-settings.js';
 import type { WorkspaceDesignSystemDefaultRow } from '../db.js';
@@ -31,8 +33,9 @@ import type { WorkspaceDesignSystemDefaultRow } from '../db.js';
 export interface WorkspaceDesignSystemDefaultDeps extends GitLabScopeDeps {
   read: (workspaceId: string) => WorkspaceDesignSystemDefaultRow | null;
   write: (input: { workspaceId: string; designSystemId: string | null; updatedBy: string; now: number }) => void;
+  workspaceDirectory: (principal: UserPrincipal) => Promise<WorkspaceDirectoryFetchResult>;
   /** The workspace's design-system catalogue as its members see it. */
-  catalog: (workspaceId: string) => Promise<ReadonlyArray<Parameters<typeof isWorkspaceDefaultDesignSystemCandidate>[0] & { id: string }>>;
+  catalog: (scope: { workspaceId: string; workspaceMemberId: string }) => Promise<ReadonlyArray<Parameters<typeof isWorkspaceDefaultDesignSystemCandidate>[0] & { id: string }>>;
 }
 
 function body(raw: unknown): Record<string, unknown> | null {
@@ -47,7 +50,7 @@ export function registerWorkspaceDesignSystemDefaultRoutes(app: Express, deps: W
    * Who is asking and what they may do here, or null once an error has been
    * written. Membership and manage rights are the hub's answer.
    */
-  const authority = async (req: Request, res: Response): Promise<{ workspaceId: string; hubUserId: string; canEdit: boolean; workspaceType: 'personal' | 'team' } | null> => {
+  const authority = async (req: Request, res: Response): Promise<{ workspaceId: string; principal: UserPrincipal; canEdit: boolean; workspaceType: 'personal' | 'team' } | null> => {
     res.setHeader('Cache-Control', 'no-store');
     if (!deps.multiUser) {
       sendApiError(res, 404, 'NOT_AVAILABLE_IN_LOCAL_MODE', 'the workspace default design system needs a multi-user daemon');
@@ -76,7 +79,7 @@ export function registerWorkspaceDesignSystemDefaultRoutes(app: Express, deps: W
     const settings = body((result as { body?: unknown }).body) ?? {};
     const personal = settings.source === 'personal';
     const canEdit = personal || settings.canEdit === true;
-    return { workspaceId, hubUserId: principal.hubUserId, canEdit, workspaceType: personal ? 'personal' : 'team' };
+    return { workspaceId, principal, canEdit, workspaceType: personal ? 'personal' : 'team' };
   };
 
   const respond = (res: Response, workspaceId: string, canEdit: boolean) => {
@@ -109,9 +112,21 @@ export function registerWorkspaceDesignSystemDefaultRoutes(app: Express, deps: W
       return sendApiError(res, 403, 'WORKSPACE_MANAGE_REQUIRED', 'only a workspace owner or admin can change the default design system');
     }
     if (typeof value === 'string') {
+      const directory = await deps.workspaceDirectory(who.principal);
+      if (!directory.ok && directory.reason !== 'unauthorized') {
+        return sendApiError(res, 503, 'HUB_UNAVAILABLE', 'workspace membership could not be verified', { details: { retryable: true } });
+      }
+      const membership = directory.ok ? directory.items.find((item) => item.workspaceId === who.workspaceId
+        && item.memberStatus === 'active' && item.lifecycleState !== 'deleted') : undefined;
+      if (!membership) {
+        return sendApiError(res, 403, 'WORKSPACE_ACCESS_DENIED', 'not a member of this workspace');
+      }
       // A group's default must be one every member can use: a preset or a team
       // design system of this workspace — never an admin's own draft library.
-      const system = (await deps.catalog(who.workspaceId)).find((candidate) => candidate.id === value);
+      const system = (await deps.catalog({
+        workspaceId: who.workspaceId,
+        workspaceMemberId: membership.workspaceMemberId,
+      })).find((candidate) => candidate.id === value);
       if (!system) {
         return sendApiError(res, 404, 'DESIGN_SYSTEM_NOT_FOUND', 'no such design system in this workspace');
       }
@@ -119,7 +134,7 @@ export function registerWorkspaceDesignSystemDefaultRoutes(app: Express, deps: W
         return sendApiError(res, 422, 'DESIGN_SYSTEM_NOT_SHARED', 'a team workspace default must be a preset or one of the team’s design systems');
       }
     }
-    deps.write({ workspaceId: who.workspaceId, designSystemId: value as string | null, updatedBy: who.hubUserId, now: now() });
+    deps.write({ workspaceId: who.workspaceId, designSystemId: value as string | null, updatedBy: who.principal.hubUserId, now: now() });
     respond(res, who.workspaceId, true);
   });
 }

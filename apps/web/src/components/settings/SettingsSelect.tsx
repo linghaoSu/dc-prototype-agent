@@ -1,4 +1,4 @@
-import { createContext, useContext, type ComponentType } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import { Select } from '@open-design/components';
 
 interface Option {
@@ -19,9 +19,9 @@ interface SelectProps {
   onChange: (value: string) => void;
 }
 
-export const SettingsSelectPresentation = createContext<ComponentType<SelectProps & {
-  options: readonly Option[];
-}> | null>(null);
+type PickerProps = SelectProps & { options: readonly Option[] };
+
+export const SettingsSelectPresentation = createContext<((props: PickerProps) => ReactNode) | null>(null);
 
 export function SettingsSelect({ options, ...props }: SelectProps & {
   options: readonly (Option | OptionGroup)[];

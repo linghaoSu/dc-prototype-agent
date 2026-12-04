@@ -6432,7 +6432,8 @@ export async function startServer({
     secure: (principalAuth?.publicOrigin ?? '').startsWith('https:'),
     read: (workspaceId) => getWorkspaceDesignSystemDefault(db, workspaceId),
     write: (input) => { setWorkspaceDesignSystemDefault(db, input); },
-    catalog: (workspaceId) => listAllDesignSystems({ workspaceId }),
+    workspaceDirectory: (principal) => authorityFor(principal).directory.fresh(),
+    catalog: (scope) => listAllDesignSystems(scope),
   });
 
   // F13c §6 — `/api/daemon/isolation/*` (self or OD_ADMIN_USERS; multi-user
