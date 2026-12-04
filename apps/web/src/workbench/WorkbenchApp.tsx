@@ -553,10 +553,12 @@ function WorkbenchSurface({
   const [feishuWarning, setFeishuWarning] = useState<(FeishuWarningInfo & { projectId: string; reqId: string }) | null>(null);
   const [notices, setNotices] = useState<WorkbenchNotice[]>([]);
   const [contextPanelOpen, setContextPanelOpen] = useState(true);
-  const [backendMode, setBackendMode] = useState<'connecting' | 'live' | 'offline'>(
+  const [connectionMode, setConnectionMode] = useState<'connecting' | 'live' | 'offline'>(
     skipRemoteHydration ? 'offline' : 'connecting',
   );
   const [requiresWorkspace, setRequiresWorkspace] = useState(false);
+  const backendMode = requiresWorkspace && !workspaceContext && waitingForWorkspace
+    ? 'connecting' : connectionMode;
   const [daemonProjectIds, setDaemonProjectIds] = useState<string[]>([]);
   const [isSending, setIsSending] = useState(false);
   const [requirementDetail, setRequirementDetail] = useState<{
@@ -683,7 +685,7 @@ function WorkbenchSurface({
   // Real daemon hydration (projects, agent runtimes, Feishu auth & link gates).
   useEffect(() => {
     if (skipRemoteHydration || typeof fetch !== 'function') {
-      setBackendMode('offline');
+      setConnectionMode('offline');
       return;
     }
     let cancelled = false;
@@ -715,7 +717,7 @@ function WorkbenchSurface({
         const multiUser = authMe?.mode === 'multi-user';
         const isLive = authMe !== null || remoteProjects !== null || remoteAgents !== null;
         setRequiresWorkspace(multiUser);
-        setBackendMode(multiUser && !workspaceContext && waitingForWorkspace ? 'connecting' : isLive ? 'live' : 'offline');
+        setConnectionMode(isLive ? 'live' : 'offline');
 
         if (linkVal) {
           setFeishuGate(linkStatusToGateSummary(linkVal));
@@ -743,20 +745,18 @@ function WorkbenchSurface({
 
         if (Array.isArray(remoteProjects)) {
           setDaemonProjectIds(remoteProjects.map((p) => p.id));
-          const mappedProjects = mapDaemonProjectsToWorkbench(remoteProjects, projects);
-          setProjects(mappedProjects);
-
+          setProjects((previous) => mapDaemonProjectsToWorkbench(remoteProjects, previous));
         }
       } catch {
         if (!cancelled) {
-          setBackendMode('offline');
+          setConnectionMode('offline');
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [skipRemoteHydration, waitingForWorkspace, workspaceContext]);
+  }, [skipRemoteHydration, workspaceContext]);
 
   useEffect(() => {
     return () => {
@@ -1157,7 +1157,7 @@ function WorkbenchSurface({
   async function saveProjectFeishuLocation(projectId: string, selection: NonNullable<ProjectSummary['feishuTarget']>) {
     const { target } = await updateProjectFeishuTarget(projectId, {
       spaceId: selection.spaceId, parentNodeToken: selection.parentNodeToken,
-    });
+    }, workspaceContext);
     if (!target) throw new Error(isZh ? '服务端未返回保存后的飞书目录。' : 'The server did not return the saved Feishu folder.');
     setProjects((previous) => previous.map((project) => project.id !== projectId ? project : {
       ...project,
@@ -1171,17 +1171,18 @@ function WorkbenchSurface({
     pushNotice('success', isZh ? '已保存飞书目录' : 'Feishu folder saved');
   }
 
-  // Soft per-project Feishu target & per-requirement comment hydration (non-blocking).
+  // Directory metadata arrives independently of the project catalogue.
   useEffect(() => {
-    if (skipRemoteHydration || typeof fetch !== 'function') return;
-    let cancelled = false;
+    if (!liveWorkbenchProjectId) return;
+    const controller = new AbortController();
     void (async () => {
-      const targetRes = await fetchProjectFeishuTarget(activeProject.id).catch(() => null);
-      if (cancelled || !targetRes?.target) return;
+      const targetRes = await fetchProjectFeishuTarget(liveWorkbenchProjectId, workspaceContext, controller.signal)
+        .catch(() => null);
+      if (controller.signal.aborted || !targetRes?.target) return;
       const remoteTarget = targetRes.target;
       setProjects((prev) =>
         prev.map((p) => {
-          if (p.id !== activeProject.id) return p;
+          if (p.id !== liveWorkbenchProjectId) return p;
           if (
             p.feishuTarget?.spaceId === remoteTarget.spaceId &&
             p.feishuTarget?.parentNodeToken === remoteTarget.parentNodeToken
@@ -1192,18 +1193,17 @@ function WorkbenchSurface({
             ...p,
             feishuTarget: {
               spaceId: remoteTarget.spaceId,
-              spaceName: p.feishuTarget?.spaceName ?? remoteTarget.spaceId,
+              spaceName: p.feishuTarget?.spaceId === remoteTarget.spaceId
+                ? p.feishuTarget.spaceName : remoteTarget.spaceId,
               parentNodeToken: remoteTarget.parentNodeToken,
-              folderLabel: p.feishuTarget?.folderLabel ?? remoteTarget.parentNodeToken,
+              folderLabel: remoteTarget.parentNodeToken,
             },
           };
         }),
       );
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [skipRemoteHydration, activeProject.id]);
+    return () => controller.abort();
+  }, [liveWorkbenchProjectId, workspaceContext]);
 
   useEffect(() => {
     if (!commentScope || !liveProjectId || !liveReqId) return;
