@@ -191,15 +191,19 @@ clusterTest('persists Workbench settings and previews an imported project throug
           expect(anonymous.status(), await anonymous.text()).toBe(401);
           const visitorPage = await visitor.newPage();
           await visitorPage.goto(sharePath);
-          await expect(visitorPage.getByRole('link', { name: /^(登录|Sign in)$/u })).toBeVisible();
+          const signIn = visitorPage.getByRole('link', { name: /^(登录|Sign in)$/u });
+          await expect(signIn).toBeVisible({ timeout: T.long });
+          await expect(signIn).toHaveAttribute('href', `${AUTH_LOGIN_PATH}?next=${encodeURIComponent(sharePath)}`);
+          await expect(visitorPage.locator('iframe')).toHaveCount(0);
 
           browserUserId = outsiderId;
-          await visitorPage.goto(`${AUTH_LOGIN_PATH}?next=${encodeURIComponent(sharePath)}`, { waitUntil: 'commit', timeout: T.xlong });
-          const outsider = await visitor.request.get('/api/auth/me');
-          expect(await outsider.json()).toMatchObject({ principal: { kind: 'user', hubUserId: String(outsiderId) } });
+          await signIn.click();
+          await expect.poll(async () => (await visitor.request.get('/api/auth/me')).json(), {
+            timeout: T.long,
+          }).toMatchObject({ principal: { kind: 'user', hubUserId: String(outsiderId) } });
           const denied = await visitor.request.get(`/api${sharePath}`);
           expect(denied.status(), await denied.text()).toBe(403);
-          await expect(visitorPage.getByText(/你没有这个项目的访问权限|You do not have access to this project/)).toBeVisible();
+          await expect(visitorPage.getByText(/你没有这个项目的访问权限|You do not have access to this project/)).toBeVisible({ timeout: T.long });
           await expect(visitorPage.locator('iframe')).toHaveCount(0);
         } finally {
           await visitor.close();
