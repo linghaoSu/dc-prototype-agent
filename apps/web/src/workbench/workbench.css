@@ -4018,6 +4018,34 @@
   gap: 8px;
 }
 
+.wb-shared-page {
+  box-sizing: border-box;
+  display: block;
+  overflow: auto;
+  padding: clamp(20px, 5vw, 64px);
+}
+
+.wb-shared-page > * {
+  max-width: 1120px;
+  margin-inline: auto;
+}
+
+.wb-shared-brand {
+  color: var(--text-muted);
+}
+
+.wb-shared-section p {
+  white-space: pre-wrap;
+}
+
+.wb-shared-page iframe {
+  width: 100%;
+  min-height: 60vh;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: white;
+}
+
 .wb-sketch-toolbar {
   display: flex;
   align-items: center;

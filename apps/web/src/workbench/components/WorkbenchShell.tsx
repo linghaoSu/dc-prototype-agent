@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { DESIGN_LOOM_PRODUCT } from '@open-design/contracts';
 import { WorkbenchDropdown } from './WorkbenchDropdown';
 import type {
   DepartmentInfo,
@@ -155,8 +156,8 @@ export function WorkbenchShell({
     <div className="wb-shell" data-theme={theme}>
       <aside className="wb-rail" aria-label={isZh ? '工作台导航' : 'Workbench navigation'}>
         <div className="wb-rail-group">
-          <div className="wb-rail-brand" title="OpenDesign">
-            OD
+          <div className="wb-rail-brand" title={DESIGN_LOOM_PRODUCT.name}>
+            {DESIGN_LOOM_PRODUCT.name.split(' ').map((word) => word[0]).join('')}
           </div>
 
           <button

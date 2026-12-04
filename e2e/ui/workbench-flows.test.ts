@@ -4,7 +4,7 @@ import { T } from '@/timeouts';
 
 test.use({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', colorScheme: 'light' });
 
-test('reads a saved PRD and prototype, persists a pin, and schedules a disabled automation', async ({ page }, testInfo) => {
+test('reads a saved PRD and prototype, saves workbench changes, and manages a share link', async ({ page }, testInfo) => {
   test.setTimeout(T.xlong);
   const projectId = randomUUID();
   const projectPath = `/api/projects/${projectId}`;
@@ -71,4 +71,37 @@ test('reads a saved PRD and prototype, persists a pin, and schedules a disabled 
     })]),
   });
   await screenshot('automation');
+
+  await page.goto(`/memory?projectId=${projectId}`);
+  const memoryTitle = '订单搜索参数';
+  await page.getByPlaceholder(/记忆标题|Memory title/).fill(memoryTitle);
+  await page.getByPlaceholder(/详细约束或领域约定描述|Constraint or domain convention/).fill('订单编号采用完整匹配。');
+  const saveMemory = page.getByRole('button', { name: /写入记忆库|Save Memory/ });
+  await expect(saveMemory).toBeEnabled({ timeout: T.long });
+  await saveMemory.click();
+  await expect(page.getByText(memoryTitle, { exact: true })).toBeVisible({ timeout: T.long });
+  await page.reload();
+  await expect(page.getByText(memoryTitle, { exact: true })).toBeVisible({ timeout: T.long });
+
+  await page.goto(path);
+  const openShare = page.getByRole('button', { name: /^(分享链接|Share)$/u });
+  await openShare.click();
+  const createShare = page.getByRole('button', { name: /创建链接|Create link/ });
+  await expect(createShare).toBeEnabled({ timeout: T.long });
+  await createShare.click();
+  const shareInput = page.getByRole('textbox', { name: /分享链接地址|Share URL/ });
+  await expect(shareInput).toHaveValue(/\/share\/[A-Za-z0-9_-]{8,128}$/u, { timeout: T.long });
+  const shareUrl = await shareInput.inputValue();
+  await page.goto(shareUrl);
+  await expect(page.getByText(draftText, { exact: true })).toBeVisible({ timeout: T.long });
+  await expect(page.frameLocator('iframe[title="分享的原型"]').getByRole('heading', { name: previewText })).toBeVisible({ timeout: T.long });
+  await screenshot('share');
+
+  await page.goto(path);
+  await openShare.click();
+  await expect(shareInput).toHaveValue(shareUrl, { timeout: T.long });
+  await page.getByRole('button', { name: /撤销链接|Revoke link/ }).click();
+  await expect(shareInput).toHaveCount(0);
+  await page.goto(shareUrl);
+  await expect(page.getByText(/链接已失效或已撤销|This link has expired or was revoked/)).toBeVisible({ timeout: T.long });
 });

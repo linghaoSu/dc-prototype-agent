@@ -1,4 +1,5 @@
 import {
+  DESIGN_LOOM_PRODUCT,
   renderWorkbenchSectionsToMarkdown,
   type DevTicketDto,
   type DraftCheckpointDto,
@@ -73,6 +74,7 @@ import {
 import { ContextPanel, type PendingPinDraft } from './components/ContextPanel';
 import { WorkbenchDropdown } from './components/WorkbenchDropdown';
 import { HandoffExportModal, ShareLinkModal, SketchEditorModal, type SketchSavePayload } from './components/WorkbenchTools';
+import { LiveShareLinkModal } from './components/LiveShareLinkModal';
 import { WorkbenchHomeView, type WorkbenchComposerAttachment } from './views/WorkbenchHomeView';
 import { ProjectOverviewView } from './views/ProjectOverviewView';
 import {
@@ -1393,7 +1395,7 @@ export function WorkbenchApp({
           {
             id: assistantMsgId,
             role: 'assistant',
-            author: `OpenDesign AI (${targetAgent})`,
+            author: `${DESIGN_LOOM_PRODUCT.name} AI (${targetAgent})`,
             text: isZh ? '正在连接后台代理执行…' : 'Connecting to daemon agent...',
             createdAt: new Date().toISOString().slice(0, 10),
           },
@@ -2182,6 +2184,7 @@ export function WorkbenchApp({
   }, [route.page, activeProject.id, activeProject.name, activeReq.title, locale, isZh]);
 
   const activeShareLink = useMemo(() => {
+    if (!skipRemoteHydration) return null;
     const existing = shareLinks[activeProject.id];
     if (existing) return existing;
     return {
@@ -2195,7 +2198,7 @@ export function WorkbenchApp({
           ? `${window.location.origin}/share/${activeProject.id}?screen=${activeScreen?.id ?? ''}`
           : `/share/${activeProject.id}`,
     };
-  }, [shareLinks, activeProject.id, activeScreen?.id]);
+  }, [skipRemoteHydration, shareLinks, activeProject.id, activeScreen?.id]);
 
   const livePrototypeStage = !skipRemoteHydration && route.page === 'requirement' ? (
     <LivePrototypeStage
@@ -3105,7 +3108,7 @@ export function WorkbenchApp({
         onExportComplete={() => pushNotice('success', isZh ? '交付包 ZIP 已导出' : 'Handoff ZIP exported')}
       />
 
-      <ShareLinkModal
+      {activeShareLink && <ShareLinkModal
         open={shareModalOpen}
         locale={locale}
         shareLink={activeShareLink}
@@ -3121,7 +3124,18 @@ export function WorkbenchApp({
             },
           }));
         }}
-      />
+      />}
+      {!skipRemoteHydration && shareModalOpen && currentDetail && (
+        <LiveShareLinkModal
+          key={`${currentDetail.item.projectId}/${currentDetail.item.id}`}
+          projectId={currentDetail.item.projectId}
+          reqId={currentDetail.item.id}
+          screenId={activeScreen?.projectId === currentDetail.item.projectId ? activeScreen.id : undefined}
+          title={currentDetail.item.title[locale]}
+          locale={locale}
+          onClose={() => setShareModalOpen(false)}
+        />
+      )}
     </WorkbenchShell>
   );
 }
