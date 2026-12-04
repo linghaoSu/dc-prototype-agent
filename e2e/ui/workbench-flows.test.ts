@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
-import type { Page, TestInfo } from '@playwright/test';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { APIResponse, Page, TestInfo } from '@playwright/test';
 import {
   AUTH_LOGIN_PATH, projectFeishuTargetPath, projectRequirementFeishuCommentsPath, USER_FEISHU_PATH, USER_FEISHU_SPACES_PATH, userFeishuSpaceNodesPath,
   WORKSPACE_DESIGN_SYSTEM_DEFAULT_PATH,
@@ -204,6 +205,20 @@ clusterTest('persists Workbench settings and previews an imported project throug
   }
 });
 
+async function withGitLabLeaseRetry(send: () => Promise<APIResponse>): Promise<APIResponse> {
+  let response = await send();
+  for (let retry = 0; response.status() === 429 && retry < 3; retry += 1) {
+    const { error } = await response.json() as { error?: { code?: string; details?: { retryAfterSec?: number; retryable?: boolean } } };
+    const seconds = error?.details?.retryAfterSec;
+    if (error?.code !== 'GITLAB_LEASE_RATE_LIMITED' || !error.details?.retryable
+      || typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds < 1 || seconds > 60) break;
+    // The write was refused by the repository authority before the handler ran.
+    await delay(seconds * 1000);
+    response = await send();
+  }
+  return response;
+}
+
 async function verifyTeamShare(page: Page, testInfo: TestInfo, teamId: number,
   ownerHeaders: Record<string, string>, teamHeaders: Record<string, string>) {
   const projectId = randomUUID();
@@ -223,17 +238,17 @@ async function verifyTeamShare(page: Page, testInfo: TestInfo, teamId: number,
   }, { timeout: T.xlong }).toBe('ready');
 
   const draftText = '按团队归属筛选模型。';
-  const requirement = await page.request.post(`${projectPath}/requirements`, {
+  const requirement = await withGitLabLeaseRetry(() => page.request.post(`${projectPath}/requirements`, {
     headers: teamHeaders,
     data: { id: 'models', title: '模型管理', content: `# 模型管理\n\n## 验收标准\n${draftText}\n` },
-  });
+  }));
   expect(requirement.status(), await requirement.text()).toBe(201);
   const pages = [['index.html', '模型列表'], ['details.html', '模型详情']] as const;
   for (const [name, heading] of pages) {
-    const saved = await page.request.post(`${projectPath}/files`, {
+    const saved = await withGitLabLeaseRetry(() => page.request.post(`${projectPath}/files`, {
       headers: teamHeaders,
       data: { name, content: `<!doctype html><meta charset="utf-8"><h1>${heading}</h1>` },
-    });
+    }));
     expect(saved.ok(), await saved.text()).toBeTruthy();
   }
   const pinText = '确认团队筛选入口。';
@@ -246,9 +261,9 @@ async function verifyTeamShare(page: Page, testInfo: TestInfo, teamId: number,
   const { pin } = await pinResponse.json() as WorkbenchPinResponse;
   const reply = await page.request.post(`${projectPath}/pins/${pin.id}/replies`, { headers: teamHeaders, data: { body: replyText } });
   expect(reply.status(), await reply.text()).toBe(201);
-  const link = await page.request.post(`${projectPath}/share-links`, {
+  const link = await withGitLabLeaseRetry(() => page.request.post(`${projectPath}/share-links`, {
     headers: teamHeaders, data: { reqId: 'models', access: 'team' },
-  });
+  }));
   expect(link.status(), await link.text()).toBe(201);
   const { shareLink } = await link.json() as ShareLinkResponse;
   await page.goto(shareLink.url);
@@ -301,6 +316,9 @@ test('renders all Workbench routes in both languages and themes at 1440×900', a
   const requirementApi = `${projectApi}/requirements/${reqId}`;
   const runtimeErrors: string[] = [];
   page.on('pageerror', (error) => runtimeErrors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error' && !message.text().startsWith('Failed to load resource:')) runtimeErrors.push(message.text());
+  });
   page.on('response', (response) => {
     if (response.status() >= 500) runtimeErrors.push(`${response.status()} ${new URL(response.url()).pathname}`);
   });
@@ -377,6 +395,16 @@ test('renders all Workbench routes in both languages and themes at 1440×900', a
             animations: 'disabled',
             style: 'nextjs-portal { visibility: hidden; }',
           });
+          if (view.name === 'document' && locale === 'zh' && theme === 'light') {
+            const stage = page.locator('.wb-3col > .wb-stage-col');
+            const openWidth = await stage.evaluate((element) => element.clientWidth);
+            await page.getByRole('button', { name: '收起面板' }).click();
+            const expand = page.getByRole('button', { name: '展开 AI/批注' });
+            await expect(expand).toHaveAttribute('aria-expanded', 'false');
+            await expect.poll(() => stage.evaluate((element) => element.clientWidth)).toBeGreaterThan(openWidth + 300);
+            await page.screenshot({ path: testInfo.outputPath('workbench-visual-document-panel-closed-1440x900.png'), animations: 'disabled' });
+            await expand.click();
+          }
         }
       }
     });

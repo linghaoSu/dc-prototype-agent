@@ -488,6 +488,10 @@
   height: 100%;
 }
 
+.wb-3col--no-context {
+  grid-template-columns: 228px minmax(0, 1fr);
+}
+
 .wb-tree-col {
   border-right: 1px solid var(--border-soft);
   background: var(--bg-panel);

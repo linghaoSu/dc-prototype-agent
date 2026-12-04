@@ -2988,7 +2988,7 @@ function WorkbenchSurface({
       ) : null}
 
       {route.page === 'requirement' && (skipRemoteHydration || (currentDetail && !detailError)) ? (
-        <div className="wb-3col" style={{ flex: 1, minHeight: 0 }}>
+        <div className={`wb-3col${contextPanelOpen ? '' : ' wb-3col--no-context'}`} style={{ flex: 1, minHeight: 0 }}>
           <aside className="wb-tree-col">
             <ProductFeatureTree
               locale={locale}
@@ -3119,6 +3119,7 @@ function WorkbenchSurface({
                 <button
                   type="button"
                   className="wb-btn wb-btn-sm"
+                  aria-expanded={contextPanelOpen}
                   onClick={() => setContextPanelOpen((prev) => !prev)}
                 >
                   {contextPanelOpen
