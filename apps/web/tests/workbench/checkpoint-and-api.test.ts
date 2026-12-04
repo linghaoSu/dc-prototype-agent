@@ -439,6 +439,8 @@ describe('workbench-router: parseWorkbenchRoute & buildWorkbenchPath', () => {
     const cases: WorkbenchRoute[] = [
       { page: 'workbench' },
       { page: 'project', projectId: 'proj-alpha' },
+      { page: 'project', projectId: 'proj-alpha', view: 'prototype' },
+      { page: 'project', projectId: 'proj-alpha', view: 'prototype', screenId: 'flow pages/index.html' },
       { page: 'intake', projectId: 'proj-alpha' },
       { page: 'intake', projectId: 'proj-alpha', initialPrompt: '新增审批流' },
       {

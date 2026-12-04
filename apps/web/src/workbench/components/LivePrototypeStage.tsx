@@ -1,10 +1,8 @@
-import { useEffect, useState, type FormEvent, type MouseEvent } from 'react';
+import { useEffect, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { fetchProjectPreviewBaseHref } from '../../providers/registry';
 import type { LayerPinAnnotation, PrototypeScreen, WorkbenchLocale } from '../types';
 
-interface LivePrototypeStageProps {
-  screen: PrototypeScreen | null;
-  locale: WorkbenchLocale;
+interface PrototypeAnnotations {
   pins: LayerPinAnnotation[];
   placing: boolean;
   activePinId: string | null;
@@ -16,12 +14,19 @@ interface LivePrototypeStageProps {
   onToggleResolvePin: (pinId: string) => void | Promise<boolean>;
 }
 
+interface LivePrototypeStageProps {
+  screen: PrototypeScreen | null;
+  locale: WorkbenchLocale;
+  pagePicker?: ReactNode;
+  annotations?: PrototypeAnnotations;
+}
+
 interface LivePinThreadProps {
   pin: LayerPinAnnotation;
   locale: WorkbenchLocale;
-  onClose: LivePrototypeStageProps['onClosePin'];
-  onReply: LivePrototypeStageProps['onReplyPin'];
-  onToggleResolve: LivePrototypeStageProps['onToggleResolvePin'];
+  onClose: PrototypeAnnotations['onClosePin'];
+  onReply: PrototypeAnnotations['onReplyPin'];
+  onToggleResolve: PrototypeAnnotations['onToggleResolvePin'];
 }
 
 function LivePinThread({ pin, locale, onClose, onReply, onToggleResolve }: LivePinThreadProps) {
@@ -94,18 +99,16 @@ function LivePinThread({ pin, locale, onClose, onReply, onToggleResolve }: LiveP
   );
 }
 
-export function LivePrototypeStage({
-  screen, locale, pins, placing, activePinId, onTogglePinPlacement, onPlacePin, onSelectPin,
-  onClosePin, onReplyPin, onToggleResolvePin,
-}: LivePrototypeStageProps) {
+export function LivePrototypeStage({ screen, locale, pagePicker, annotations }: LivePrototypeStageProps) {
   const [result, setResult] = useState<{ projectId: string; file: string; mtime: number | undefined; url: string | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const file = screen?.id;
   const projectId = screen?.projectId;
   const mtime = screen?.previewMtime;
   const current = result?.projectId === projectId && result?.file === file && result?.mtime === mtime ? result : null;
-  const screenPins = pins.filter((pin) => pin.screenId === file);
-  const activePin = placing ? null : screenPins.find((pin) => pin.id === activePinId);
+  const placing = annotations?.placing ?? false;
+  const screenPins = annotations?.pins.filter((pin) => pin.screenId === file) ?? [];
+  const activePin = placing ? null : screenPins.find((pin) => pin.id === annotations?.activePinId);
   const isZh = locale === 'zh';
 
   useEffect(() => {
@@ -122,12 +125,13 @@ export function LivePrototypeStage({
   }, [attempt, file, mtime, projectId]);
 
   function place(event: MouseEvent<HTMLButtonElement>) {
+    if (!annotations) return;
     if (event.detail === 0) {
-      onPlacePin(50, 50);
+      annotations.onPlacePin(50, 50);
       return;
     }
     const rect = event.currentTarget.getBoundingClientRect();
-    onPlacePin(((event.clientX - rect.left) / rect.width) * 100, ((event.clientY - rect.top) / rect.height) * 100);
+    annotations.onPlacePin(((event.clientX - rect.left) / rect.width) * 100, ((event.clientY - rect.top) / rect.height) * 100);
   }
 
   if (!screen) {
@@ -137,11 +141,13 @@ export function LivePrototypeStage({
   return (
     <section className="wb-live-prototype">
       <div className="wb-live-prototype-toolbar">
-        <strong>{screen.name[locale]}</strong>
-        <button type="button" className="wb-btn wb-btn-sm" disabled={!current?.url} aria-pressed={placing}
-          onClick={onTogglePinPlacement}>
-          {placing ? (isZh ? '取消放置' : 'Cancel placement') : (isZh ? '放置图钉' : 'Place a pin')}
-        </button>
+        {pagePicker ?? <strong>{screen.name[locale]}</strong>}
+        {annotations ? (
+          <button type="button" className="wb-btn wb-btn-sm" disabled={!current?.url} aria-pressed={placing}
+            onClick={annotations.onTogglePinPlacement}>
+            {placing ? (isZh ? '取消放置' : 'Cancel placement') : (isZh ? '放置图钉' : 'Place a pin')}
+          </button>
+        ) : null}
       </div>
       {!current?.url ? (
         <div className="wb-live-prototype-status" aria-live="polite">
@@ -161,14 +167,14 @@ export function LivePrototypeStage({
               aria-label={`${isZh ? '图钉' : 'Pin'} #${pin.pinNumber}`}
               aria-expanded={activePin?.id === pin.id}
               title={pin.body}
-              onClick={() => onSelectPin(pin)}
+              onClick={() => annotations?.onSelectPin(pin)}
               style={{ left: `${pin.xPct}%`, top: `${pin.yPct}%` }}>
               {pin.pinNumber}
             </button>
           ))}
-          {activePin ? (
-            <LivePinThread key={activePin.id} pin={activePin} locale={locale} onClose={onClosePin}
-              onReply={onReplyPin} onToggleResolve={onToggleResolvePin} />
+          {activePin && annotations ? (
+            <LivePinThread key={activePin.id} pin={activePin} locale={locale} onClose={annotations.onClosePin}
+              onReply={annotations.onReplyPin} onToggleResolve={annotations.onToggleResolvePin} />
           ) : null}
         </div>
       )}

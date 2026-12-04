@@ -97,6 +97,10 @@ export function parseWorkbenchRoute(pathname: string, search: string = ''): Work
     }
 
     if (segments.length === 2) {
+      if (params.get('view') === 'prototype') {
+        const screenId = params.get('screen');
+        return { page: 'project', projectId, view: 'prototype', ...(screenId ? { screenId } : {}) };
+      }
       return { page: 'project', projectId };
     }
 
@@ -143,8 +147,13 @@ export function buildWorkbenchPath(route: WorkbenchRoute): string {
     case 'workbench':
       return '/';
 
-    case 'project':
-      return `/projects/${encodeURIComponent(route.projectId)}`;
+    case 'project': {
+      const base = `/projects/${encodeURIComponent(route.projectId)}`;
+      if (route.view !== 'prototype') return base;
+      const params = new URLSearchParams({ view: 'prototype' });
+      if (route.screenId) params.set('screen', route.screenId);
+      return `${base}?${params.toString()}`;
+    }
 
     case 'intake': {
       const base = `/projects/${encodeURIComponent(route.projectId)}/new`;

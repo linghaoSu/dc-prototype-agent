@@ -18,7 +18,7 @@ export type AgentConnectionStatus = 'unconnected' | 'connected' | 'expired';
 
 export type WorkbenchRoute =
   | { page: 'workbench' }
-  | { page: 'project'; projectId: string }
+  | { page: 'project'; projectId: string; view?: 'prototype'; screenId?: string }
   | { page: 'intake'; projectId: string; initialPrompt?: string }
   | {
       page: 'requirement';

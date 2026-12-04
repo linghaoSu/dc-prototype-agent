@@ -144,6 +144,57 @@ clusterTest('persists Workbench design system and agent credentials through the 
   }
 });
 
+test('opens an imported HTML prototype from its project before a requirement exists', async ({ page }, testInfo) => {
+  test.setTimeout(T.xlong);
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const projectId = randomUUID();
+  const projectPage = `/projects/${projectId}`;
+  const projectApi = `/api${projectPage}`;
+  const project = await page.request.post('/api/projects', {
+    data: { id: projectId, name: '导入的原型项目', skillId: null, designSystemId: null },
+  });
+  expect(project.ok(), await project.text()).toBeTruthy();
+  const files = [
+    ['details.html', '服务详情 · 导入验收'],
+    ['index.html', '模型服务 · 导入验收'],
+  ] as const;
+  for (const [name, heading] of files) {
+    const saved = await page.request.post(`${projectApi}/files`, {
+      data: { name, content: `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><main><h1>${heading}</h1></main></html>` },
+    });
+    expect(saved.ok(), await saved.text()).toBeTruthy();
+  }
+
+  await page.goto(projectPage);
+  await expect(page.getByRole('heading', { name: '导入的原型项目' })).toBeVisible({ timeout: T.long });
+  await expect(page.getByText(/共 0 项需求 · 2 个原型画布|0 requirements · 2 screens/)).toBeVisible({ timeout: T.long });
+  await page.getByRole('button', { name: /原型工作区|Prototype Workspace/ }).click();
+  await expect(page).toHaveURL(new URL(`${projectPage}?view=prototype&screen=index.html`, page.url()).href);
+  const indexFrame = page.locator('iframe[title="index.html"]');
+  await expect(indexFrame).toHaveAttribute('sandbox', 'allow-scripts');
+  await expect(page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: files[1][1] })).toBeVisible({ timeout: T.long });
+  await expect(page.getByRole('button', { name: /放置图钉|Place a pin/ })).toHaveCount(0);
+
+  await page.getByRole('button', { name: /切换原型页面|Select prototype page/ }).click();
+  await page.getByRole('option', { name: 'details.html' }).click();
+  await expect(page).toHaveURL(new URL(`${projectPage}?view=prototype&screen=details.html`, page.url()).href);
+  await page.reload();
+  const detail = page.frameLocator('iframe[title="details.html"]');
+  await expect(detail.getByRole('heading', { name: files[0][1] })).toBeVisible({ timeout: T.long });
+  const updated = await page.request.post(`${projectApi}/files`, {
+    data: { name: 'details.html', content: '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><h1>服务详情已更新</h1></html>' },
+  });
+  expect(updated.ok(), await updated.text()).toBeTruthy();
+  await expect(detail.getByRole('heading', { name: '服务详情已更新' })).toBeVisible({ timeout: T.long });
+  await page.screenshot({
+    path: testInfo.outputPath('workbench-imported-prototype-1440x900.png'),
+    animations: 'disabled',
+    style: 'nextjs-portal { visibility: hidden; }',
+  });
+  expect(errors).toEqual([]);
+});
+
 test('reads a saved PRD and prototype, saves workbench changes, and manages a share link', async ({ page }, testInfo) => {
   test.setTimeout(T.xlong);
   const browserErrors: string[] = [];

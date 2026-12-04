@@ -4258,6 +4258,11 @@
   }
 }
 
+.wb-project-preview {
+  flex: 1;
+  min-height: 0;
+}
+
 .wb-live-prototype {
   display: flex;
   flex-direction: column;

@@ -441,6 +441,7 @@ export function WorkbenchApp({
   const feishuDraftWritePending = useRef(false);
   const [feishuDraftWriting, setFeishuDraftWriting] = useState(false);
   const [prototypeRefresh, setPrototypeRefresh] = useState(0);
+  const [prototypeListResult, setPrototypeListResult] = useState<{ projectId: string; status: 'ready' | 'error' } | null>(null);
   const [projectPlanRefresh, setProjectPlanRefresh] = useState(0);
   const [checkpointRefresh, setCheckpointRefresh] = useState(0);
   const [pinRefresh, setPinRefresh] = useState(0);
@@ -985,10 +986,14 @@ export function WorkbenchApp({
     const { signal } = controller;
     void listLivePrototypeScreens(prototypeProjectId, signal).then(
       (rows) => {
-        if (!signal.aborted) setScreens((prev) => [...prev.filter((screen) => screen.projectId !== prototypeProjectId), ...rows]);
+        if (signal.aborted) return;
+        setScreens((prev) => [...prev.filter((screen) => screen.projectId !== prototypeProjectId), ...rows]);
+        setPrototypeListResult({ projectId: prototypeProjectId, status: 'ready' });
       },
       (error: Error) => {
-        if (!signal.aborted) pushNotice('warning', isZh ? '无法读取项目原型：' + error.message : 'Could not load prototypes: ' + error.message);
+        if (signal.aborted) return;
+        setPrototypeListResult({ projectId: prototypeProjectId, status: 'error' });
+        pushNotice('warning', isZh ? '无法读取项目原型：' + error.message : 'Could not load prototypes: ' + error.message);
       },
     );
     return () => controller.abort();
@@ -1278,12 +1283,19 @@ export function WorkbenchApp({
   );
 
   const activeScreen = useMemo(() => {
+    if (route.page === 'project' && route.view === 'prototype') {
+      return projectScreens.find((screen) => screen.id === route.screenId)
+        ?? projectScreens.find((screen) => screen.id === 'index.html')
+        ?? projectScreens[0] ?? null;
+    }
     if (route.page === 'requirement' && route.screenId) {
       const found = projectScreens.find((s) => s.id === route.screenId);
       if (found) return found;
     }
     return activeLinkedScreens[0] ?? projectScreens[0] ?? null;
   }, [route, projectScreens, activeLinkedScreens]);
+  const projectPreviewStatus = skipRemoteHydration || activeScreen ? 'ready'
+    : prototypeListResult?.projectId === activeProjectId ? prototypeListResult.status : 'loading';
 
   const boundPrototypeDataForVersion = useMemo(() => {
     if (activeVersion === 'draft') {
@@ -2360,13 +2372,16 @@ export function WorkbenchApp({
     const crumbs: WorkbenchBreadcrumb[] = [
       { label: isZh ? '工作台' : 'Workbench', route: { page: 'workbench' } },
     ];
-    if (route.page === 'project' || route.page === 'intake' || route.page === 'requirement') {
+    if ((route.page === 'project' || route.page === 'intake' || route.page === 'requirement')
+      && (skipRemoteHydration || activeProject.id === route.projectId)) {
       crumbs.push({
         label: tr(activeProject.name, locale),
         route: { page: 'project', projectId: activeProject.id },
       });
     }
-    if (route.page === 'intake') {
+    if (route.page === 'project' && route.view === 'prototype') {
+      crumbs.push({ label: isZh ? '原型工作区' : 'Prototype Workspace' });
+    } else if (route.page === 'intake') {
       crumbs.push({ label: isZh ? '对话式新建需求' : 'New Requirement' });
     } else if (route.page === 'requirement') {
       crumbs.push({ label: tr(activeReq.title, locale) });
@@ -2378,7 +2393,7 @@ export function WorkbenchApp({
       crumbs.push({ label: isZh ? '设置' : 'Settings' });
     }
     return crumbs;
-  }, [route.page, activeProject.id, activeProject.name, activeReq.title, locale, isZh]);
+  }, [route, skipRemoteHydration, activeProject.id, activeProject.name, activeReq.title, locale, isZh]);
 
   const activeShareLink = useMemo(() => {
     if (!skipRemoteHydration) return null;
@@ -2401,38 +2416,41 @@ export function WorkbenchApp({
     <LivePrototypeStage
       screen={activeScreen}
       locale={locale}
-      pins={projectPins}
-      placing={pinPlacementMode}
-      activePinId={activePinId}
-      onClosePin={() => setActivePinId(null)}
-      onReplyPin={handleReplyPin}
-      onToggleResolvePin={handleToggleResolvePin}
-      onTogglePinPlacement={() => {
-        setPinPlacementMode((previous) => !previous);
-        setPendingPin(null);
-      }}
-      onPlacePin={(xPct, yPct) => {
-        if (!currentDetail || !activeScreen) return;
-        handlePlacePin({
-          screenId: activeScreen.id,
-          reqId: currentDetail.item.id,
-          layerLabel: activeScreen.name,
-          uiState: prototypeUiState,
-          xPct: Math.min(100, Math.max(0, xPct)),
-          yPct: Math.min(100, Math.max(0, yPct)),
-        });
-        setPinPlacementMode(false);
-        setContextPanelOpen(true);
-        navigate({ ...route, contextTab: 'annotations' });
-      }}
-      onSelectPin={(pin) => {
-        setPendingPin(null);
-        setActivePinId(pin.id);
-        setContextPanelOpen(true);
-        navigate({ ...route, contextTab: 'annotations' });
+      annotations={{
+        pins: projectPins,
+        placing: pinPlacementMode,
+        activePinId,
+        onClosePin: () => setActivePinId(null),
+        onReplyPin: handleReplyPin,
+        onToggleResolvePin: handleToggleResolvePin,
+        onTogglePinPlacement: () => {
+          setPinPlacementMode((previous) => !previous);
+          setPendingPin(null);
+        },
+        onPlacePin: (xPct, yPct) => {
+          if (!currentDetail || !activeScreen) return;
+          handlePlacePin({
+            screenId: activeScreen.id,
+            reqId: currentDetail.item.id,
+            layerLabel: activeScreen.name,
+            uiState: prototypeUiState,
+            xPct: Math.min(100, Math.max(0, xPct)),
+            yPct: Math.min(100, Math.max(0, yPct)),
+          });
+          setPinPlacementMode(false);
+          setContextPanelOpen(true);
+          navigate({ ...route, contextTab: 'annotations' });
+        },
+        onSelectPin: (pin) => {
+          setPendingPin(null);
+          setActivePinId(pin.id);
+          setContextPanelOpen(true);
+          navigate({ ...route, contextTab: 'annotations' });
+        },
       }}
     />
   ) : null;
+  const canOpenProject = skipRemoteHydration || liveWorkbenchProjectId !== null;
 
   return (
     <WorkbenchShell
@@ -2507,7 +2525,43 @@ export function WorkbenchApp({
         />
       ) : null}
 
-      {route.page === 'project' ? (
+      {route.page === 'project' && !canOpenProject ? (
+        <section className="wb-stage-col" role="status">
+          {backendMode === 'connecting'
+            ? (isZh ? '正在读取项目…' : 'Loading project…')
+            : (isZh ? '无法访问此项目。' : 'This project is unavailable.')}
+        </section>
+      ) : null}
+
+      {route.page === 'project' && route.view === 'prototype' && canOpenProject ? (
+        <section className="wb-stage-col wb-project-preview" aria-label={isZh ? '原型工作区' : 'Prototype Workspace'}>
+          {projectPreviewStatus === 'loading' ? (
+            <p role="status">{isZh ? '正在读取项目原型…' : 'Loading project prototypes…'}</p>
+          ) : null}
+          {projectPreviewStatus === 'error' ? (
+            <button className="wb-btn" type="button" onClick={() => {
+              setPrototypeListResult(null);
+              refreshLivePrototypes(prototypeProjectId);
+            }}>{isZh ? '重试读取原型' : 'Retry loading prototypes'}</button>
+          ) : null}
+          {projectPreviewStatus === 'ready' ? (
+            <LivePrototypeStage
+              screen={activeScreen}
+              locale={locale}
+              pagePicker={projectScreens.length > 1 ? (
+                <WorkbenchDropdown
+                  value={activeScreen?.id ?? ''}
+                  options={projectScreens.map((screen) => ({ value: screen.id, label: screen.name[locale] }))}
+                  onChange={(screenId) => navigate({ ...route, screenId })}
+                  ariaLabel={isZh ? '切换原型页面' : 'Select prototype page'}
+                />
+              ) : null}
+            />
+          ) : null}
+        </section>
+      ) : null}
+
+      {route.page === 'project' && route.view !== 'prototype' && canOpenProject ? (
         <ProjectOverviewView
           locale={locale}
           project={activeProject}
@@ -2528,17 +2582,24 @@ export function WorkbenchApp({
               contextTab: 'ai',
             })
           }
-          onOpenPrototypeWorkspace={(reqId, screenId) =>
-            navigate({
-              page: 'requirement',
-              projectId: activeProject.id,
-              reqId: reqId ?? projectRequirements[0]?.id ?? (skipRemoteHydration ? 'scale-policy' : 'main'),
-              mode: 'prototype',
-              version: 'draft',
-              ...(screenId ? { screenId } : {}),
-              contextTab: 'annotations',
-            })
-          }
+          onOpenPrototypeWorkspace={(reqId, screenId) => {
+            const screenSelection = screenId ? { screenId } : {};
+            const hasRequirement = reqId && (projectRequirements.some((requirement) => requirement.id === reqId)
+              || projectScreens.find((screen) => screen.id === screenId)?.dependencies.some((link) => link.reqId === reqId));
+            if (skipRemoteHydration || hasRequirement) {
+              navigate({
+                page: 'requirement',
+                projectId: activeProject.id,
+                reqId: reqId ?? projectRequirements[0]?.id ?? 'scale-policy',
+                mode: 'prototype',
+                version: 'draft',
+                ...screenSelection,
+                contextTab: 'annotations',
+              });
+            } else {
+              navigate({ page: 'project', projectId: activeProject.id, view: 'prototype', ...screenSelection });
+            }
+          }}
           onUpdateFeishuTarget={(nextTarget) => {
             setProjects((prev) =>
               prev.map((p) => (p.id === activeProject.id ? { ...p, feishuTarget: nextTarget } : p)),

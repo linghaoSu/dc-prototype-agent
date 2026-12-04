@@ -115,7 +115,7 @@ export function ProjectOverviewView({
     return sections;
   }, [isZh, locale, requirements, sortedGroups]);
 
-  const firstScreen = screens[0];
+  const firstScreen = screens.find(({ id }) => id === 'index.html') ?? screens[0];
   const firstReq = requirements[0];
 
   const handleSaveFeishuTarget = () => {
