@@ -2,6 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import { DESIGN_LOOM_PRODUCT } from '@open-design/contracts';
+import { useEffect, useState } from 'react';
 
 import { installErrorHandlers } from '../../src/analytics/error-tracking';
 import { LoginGate } from '../../src/components/auth/LoginGate';
@@ -80,9 +81,7 @@ const SharedWorkbenchView = dynamic(
   { ssr: false, loading: AppLoading },
 );
 
-function shouldUseLegacyShell(): boolean {
-  if (typeof window === 'undefined') return false;
-  const { pathname, search } = window.location;
+function shouldUseLegacyShell(pathname: string, search: string): boolean {
   if (new URLSearchParams(search).get('legacy') === '1') return true;
 
   // Conversation, file, review, and design-system links also open directly
@@ -105,10 +104,19 @@ function shouldUseLegacyShell(): boolean {
 // reports a principal (hot session expiry, `principal: null` at boot, hub 503).
 // Local mode passes straight through.
 export function ClientApp() {
-  const shareToken = typeof window === 'undefined' ? undefined
-    : /^\/share\/([A-Za-z0-9_-]{8,128})\/?$/u.exec(window.location.pathname)?.[1];
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
+
+  // The exported HTML is shared by all URLs. Hydrate the same loading shell
+  // before routing by the browser's actual location.
+  if (!hydrated) return <AppLoading />;
+
+  const { pathname, search } = window.location;
+  const shareToken = /^\/share\/([A-Za-z0-9_-]{8,128})\/?$/u.exec(pathname)?.[1];
   if (shareToken) return <SharedWorkbenchView key={shareToken} token={shareToken} />;
-  const useLegacy = shouldUseLegacyShell();
+  const useLegacy = shouldUseLegacyShell(pathname, search);
   return (
     <LoginGate>
       {useLegacy ? <App /> : <WorkbenchApp />}
