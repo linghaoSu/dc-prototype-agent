@@ -411,6 +411,9 @@ export function WorkbenchApp({
   const [comments, setComments] = useState<FeishuCommentItem[]>(
     () => persisted?.comments ?? (skipRemoteHydration ? INITIAL_COMMENTS : []),
   );
+  const [remoteComments, setRemoteComments] = useState<{ scope: string; items: FeishuCommentItem[] } | null>(null);
+  const [commentRefresh, setCommentRefresh] = useState(0);
+  const commentMutationPending = useRef(false);
   const [memories, setMemories] = useState<MemoryEntry[]>(
     () => persisted?.memories ?? (skipRemoteHydration ? INITIAL_MEMORIES : []),
   );
@@ -504,7 +507,7 @@ export function WorkbenchApp({
 
   const [reviewNote, setReviewNote] = useState('');
   const [mrReviewEnabled, setMrReviewEnabled] = useState(false);
-  const [feishuWarning, setFeishuWarning] = useState<FeishuWarningInfo | null>(null);
+  const [feishuWarning, setFeishuWarning] = useState<(FeishuWarningInfo & { projectId: string; reqId: string }) | null>(null);
   const [notices, setNotices] = useState<WorkbenchNotice[]>([]);
   const [contextPanelOpen, setContextPanelOpen] = useState(true);
   const [backendMode, setBackendMode] = useState<'connecting' | 'live' | 'offline'>(
@@ -1041,6 +1044,9 @@ export function WorkbenchApp({
     ?? projectRequirements[0]
     ?? INITIAL_REQUIREMENTS[0]!;
   const activeChatKey = skipRemoteHydration ? activeReq.id : `${activeReq.projectId}/${activeReq.id}`;
+  const feishuDocToken = currentDetail?.status.feishu?.docToken ?? currentDetail?.status.feishuDoc?.token;
+  const commentScope = liveProjectId && liveReqId && currentDetail
+    ? JSON.stringify([liveProjectId, liveReqId, feishuDocToken ?? null]) : null;
   const detailError = requirementLoadError?.projectId === liveProjectId && requirementLoadError.reqId === liveReqId
     ? requirementLoadError.message : null;
 
@@ -1079,20 +1085,38 @@ export function WorkbenchApp({
   }, [skipRemoteHydration, activeProject.id]);
 
   useEffect(() => {
-    if (skipRemoteHydration || typeof fetch !== 'function') return;
-    if (route.page !== 'requirement') return;
-    let cancelled = false;
-    void (async () => {
-      const commentsRes = await fetchRequirementComments(activeProject.id, activeReq.id, 'all').catch(
-        () => null,
-      );
-      if (cancelled || !commentsRes?.items?.length) return;
-      setComments((prev) => mergeRemoteFeishuComments(prev, activeReq.id, commentsRes.items));
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [skipRemoteHydration, route.page, activeProject.id, activeReq.id]);
+    if (!commentScope || !liveProjectId || !liveReqId) return;
+    const controller = new AbortController();
+    void fetchRequirementComments(liveProjectId, liveReqId, 'all', null, controller.signal).then(
+      ({ items }) => {
+        if (!controller.signal.aborted) {
+          setRemoteComments({ scope: commentScope, items: mergeRemoteFeishuComments([], liveReqId, items) });
+        }
+      },
+      () => {
+        if (!controller.signal.aborted && feishuDocToken) {
+          pushNotice('warning', isZh ? '无法读取飞书评论' : 'Could not load Feishu comments');
+        }
+      },
+    );
+    return () => controller.abort();
+  }, [commentRefresh, commentScope, feishuDocToken, isZh, liveProjectId, liveReqId, pushNotice]);
+
+  async function mutateLiveComment(operation: () => Promise<unknown>): Promise<boolean> {
+    if (!commentScope || commentMutationPending.current) return false;
+    commentMutationPending.current = true;
+    try {
+      await operation();
+      setCommentRefresh((value) => value + 1);
+      return true;
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message : String(failure);
+      pushNotice('warning', isZh ? '无法更新飞书评论：' + message : 'Could not update Feishu comment: ' + message);
+      return false;
+    } finally {
+      commentMutationPending.current = false;
+    }
+  }
 
   const handleResetLocalDraft = useCallback(() => {
     skipNextSaveRef.current = true;
@@ -1164,8 +1188,9 @@ export function WorkbenchApp({
   );
 
   const activeComments = useMemo(
-    () => comments.filter((c) => c.reqId === activeReq.id),
-    [comments, activeReq.id],
+    () => skipRemoteHydration ? comments.filter((c) => c.reqId === activeReq.id)
+      : remoteComments && remoteComments.scope === commentScope ? remoteComments.items : [],
+    [activeReq.id, comments, commentScope, remoteComments, skipRemoteHydration],
   );
 
   const projectPins = useMemo(
@@ -1481,11 +1506,9 @@ export function WorkbenchApp({
                 const item = mapLivePin(pin);
                 setPins((prev) => [...prev.filter((row) => row.id !== item.id || row.projectId !== item.projectId), item]);
               }),
-              ...resolveItemsOnSuccess.commentIds.map(async (commentId) => {
-                await resolveRequirementComment(targetProjectId, targetReq.id, commentId, true);
-                setComments((prev) => prev.map((comment) => comment.id === commentId ? { ...comment, resolved: true } : comment));
-              }),
+              ...resolveItemsOnSuccess.commentIds.map((commentId) => resolveRequirementComment(targetProjectId, targetReq.id, commentId, true)),
             ]);
+            if (resolveItemsOnSuccess.commentIds.length > 0) setCommentRefresh((value) => value + 1);
             if (outcomes.some((outcome) => outcome.status === 'rejected')) {
               pushNotice('warning', isZh ? '部分批注状态同步失败' : 'Some annotation statuses could not be synced');
             }
@@ -1657,8 +1680,8 @@ export function WorkbenchApp({
 
   const handleBatchSendToAi = useCallback(
     ({ pinIds, commentIds }: { pinIds: string[]; commentIds: string[] }) => {
-      const selectedPins = pins.filter((p) => pinIds.includes(p.id));
-      const selectedComments = comments.filter((c) => commentIds.includes(c.id));
+      const selectedPins = (skipRemoteHydration ? pins : projectPins).filter((p) => pinIds.includes(p.id));
+      const selectedComments = (skipRemoteHydration ? comments : activeComments).filter((c) => commentIds.includes(c.id));
       const totalCount = selectedPins.length + selectedComments.length;
       if (totalCount === 0) {
         pushNotice('info', isZh ? '请至少选择一条疑问或标点' : 'Select at least one pin or comment');
@@ -1703,7 +1726,8 @@ export function WorkbenchApp({
         dispatchLiveAiRun(
           combinedPrompt,
           isZh ? `批量处理 ${totalCount} 条疑问` : `Batch resolve ${totalCount} items`,
-          { pinIds, commentIds },
+          { pinIds: selectedPins.filter((pin) => !pin.resolved).map((pin) => pin.id),
+            commentIds: selectedComments.filter((comment) => !comment.resolved).map((comment) => comment.id) },
         );
         return;
       }
@@ -1735,13 +1759,6 @@ export function WorkbenchApp({
         setComments((prev) =>
           prev.map((c) => (commentIdSet.has(c.id) ? { ...c, resolved: true } : c)),
         );
-        if (!skipRemoteHydration && typeof fetch === 'function') {
-          for (const cid of commentIds) {
-            void resolveRequirementComment(activeReq.projectId, activeReq.id, cid, true).catch(
-              () => {},
-            );
-          }
-        }
       }
 
       pushNotice(
@@ -1754,6 +1771,8 @@ export function WorkbenchApp({
     [
       pins,
       comments,
+      projectPins,
+      activeComments,
       locale,
       activeReq,
       activeChatKey,
@@ -1785,11 +1804,10 @@ export function WorkbenchApp({
               note: payload.note,
             }, null, reqId);
             const pinnedVersion = result.version;
-            if (result.feishuWarning) {
-              setFeishuWarning({
-                message: isZh ? '已保存需求版本，飞书同步需要处理' : 'Version saved. Feishu sync needs attention.',
-              });
-            }
+            setFeishuWarning(result.feishuWarning ? {
+              projectId, reqId,
+              message: isZh ? '已保存需求版本，飞书同步需要处理' : 'Version saved. Feishu sync needs attention.',
+            } : null);
             if (result.outcome === 'pending') {
               pushNotice('warning', result.publishError?.message
                 ?? (isZh ? '已保存版本，等待发布' : 'Version saved and waiting to publish'));
@@ -2966,7 +2984,7 @@ export function WorkbenchApp({
                   linkedScreens={activeLinkedScreens}
                   comments={activeComments}
                   feishuGate={skipRemoteHydration || currentDetail?.status.feishu ? feishuGate : null}
-                  feishuWarning={feishuWarning}
+                  feishuWarning={feishuWarning?.projectId === activeReq.projectId && feishuWarning.reqId === activeReq.id ? feishuWarning : null}
                   note={reviewNote}
                   live={!skipRemoteHydration}
                   isLocking={isConfirming}
@@ -2984,10 +3002,6 @@ export function WorkbenchApp({
                     setContextPanelOpen(true);
                   }}
                   onOpenCompare={() => navigate({ ...route, mode: 'compare' })}
-                  onRetryFeishu={() => {
-                    setFeishuWarning(null);
-                    pushNotice('success', isZh ? '已重试同步飞书快照' : 'Retried Feishu snapshot sync');
-                  }}
                   onConfirmLock={handleConfirmLock}
                   verificationReport={activeVerificationReport}
                   onJumpToVerificationItem={(chk: VerificationCheckItem) => {
@@ -3011,6 +3025,7 @@ export function WorkbenchApp({
           {contextPanelOpen ? (
             <aside className="wb-context-col">
               <ContextPanel
+                key={activeChatKey}
                 locale={locale}
                 activeTab={activeContextTab}
                 onTabChange={(tab) => navigate({ ...route, contextTab: tab })}
@@ -3057,16 +3072,18 @@ export function WorkbenchApp({
                 onJumpToComment={handleJumpToComment}
                 onJumpToPin={handleJumpToPin}
                 onToggleResolveComment={(cid) => {
-                  const target = comments.find((c) => c.id === cid);
-                  const nextSolved = target ? !target.resolved : true;
-                  setComments((prev) => prev.map((c) => (c.id === cid ? { ...c, resolved: !c.resolved } : c)));
-                  if (!skipRemoteHydration && typeof fetch === 'function') {
-                    void resolveRequirementComment(activeReq.projectId, activeReq.id, cid, nextSolved).catch(
-                      () => {},
-                    );
+                  const target = activeComments.find((comment) => comment.id === cid);
+                  if (!target) return;
+                  if (!skipRemoteHydration) {
+                    void mutateLiveComment(() => resolveRequirementComment(activeReq.projectId, activeReq.id, cid, !target.resolved));
+                    return;
                   }
+                  setComments((prev) => prev.map((c) => (c.id === cid ? { ...c, resolved: !c.resolved } : c)));
                 }}
                 onReplyComment={(cid, body) => {
+                  if (!skipRemoteHydration) {
+                    return mutateLiveComment(() => postRequirementComment(activeReq.projectId, activeReq.id, { text: body, replyTo: cid }));
+                  }
                   setComments((prev) =>
                     prev.map((c) =>
                       c.id === cid
@@ -3080,12 +3097,6 @@ export function WorkbenchApp({
                         : c,
                     ),
                   );
-                  if (!skipRemoteHydration && typeof fetch === 'function') {
-                    void postRequirementComment(activeReq.projectId, activeReq.id, {
-                      text: body,
-                      replyTo: cid,
-                    }).catch(() => {});
-                  }
                 }}
                 onToggleResolvePin={handleToggleResolvePin}
                 onReplyPin={skipRemoteHydration ? undefined : handleReplyPin}
