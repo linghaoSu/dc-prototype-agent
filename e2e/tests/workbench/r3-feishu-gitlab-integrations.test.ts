@@ -1,8 +1,20 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import type {
-  FeishuBotConfigDto, FeishuNotificationListResponse, SendFeishuBotNotificationResponse, UpdateFeishuBotConfigRequest,
+import {
+  USER_FEISHU_AUTHORIZE_PATH,
+  USER_FEISHU_ONBOARD_PATH,
+  USER_FEISHU_SPACES_PATH,
+  type FeishuAuthorizeSession,
+  type FeishuBotConfigDto,
+  type FeishuNotificationListResponse,
+  type FeishuOnboardSession,
+  type FeishuSpaceNodesResponse,
+  type FeishuSpacesResponse,
+  type SendFeishuBotNotificationResponse,
+  type UpdateFeishuBotConfigRequest,
 } from '@open-design/contracts';
+import { T } from '@/timeouts';
+import { withNativeFeishuWorkbench } from '@/vitest/native-feishu-workbench';
 import {
   apiRequest,
   createDaemonProject,
@@ -370,33 +382,41 @@ describe('[F9] GitLab & Feishu dev ticket creation & sync', () => {
 });
 
 describe('[F13] R3 Feishu OAuth, doc picker/sync/drift & comments', () => {
-  it('[Tier 1][P0] starts and polls Feishu QR onboard session in multi-user mode', async () => {
-    await withToolsDevWorkbench(
-      { name: 'f13-t1-onboard', multiUser: true, withFeishu: true },
-      async ({ baseUrl, authHeaders }) => {
-        const started = await apiRequest<{ id: string; status: string; qrUrl: string | null }>(
-          baseUrl,
-          '/api/user/feishu/onboard',
-          { method: 'POST', headers: authHeaders, body: {} },
-        );
-        expect(started.status).toBe(200);
-        expect(started.json?.id).toMatch(/^[0-9a-f]{32}$/);
-      },
-    );
-  });
+  it('[Tier 1][P0] completes both QR authorization steps and lists the authorized wiki spaces and nodes', async () => {
+    await withNativeFeishuWorkbench('f13-qr-and-wiki', async ({ baseUrl, authHeaders, feishu }) => {
+      const started = await apiRequest<FeishuOnboardSession>(baseUrl, USER_FEISHU_ONBOARD_PATH, {
+        method: 'POST', headers: authHeaders, body: {},
+      });
+      expect(started.status, started.text).toBe(200);
+      expect(started.json).toMatchObject({ id: expect.stringMatching(/^[0-9a-f]{32}$/), status: 'pending' });
+      expect(new URL(started.json!.qrUrl!).hostname).toBe('open.feishu.cn');
+      await expect.poll(async () => {
+        const session = await apiRequest<FeishuOnboardSession>(baseUrl, `${USER_FEISHU_ONBOARD_PATH}/${started.json!.id}`, { headers: authHeaders });
+        return session.json?.status;
+      }, { timeout: T.long }).toBe('completed');
 
-  it('[Tier 1][P0] lists wiki spaces and nodes via /api/user/feishu/docs/spaces and nodes', async () => {
-    await withToolsDevWorkbench(
-      { name: 'f13-t1-spaces', multiUser: true, withFeishu: true },
-      async ({ baseUrl, authHeaders }) => {
-        const spaces = await apiRequest<{ items: Array<{ spaceId: string }> }>(
-          baseUrl,
-          '/api/user/feishu/docs/spaces',
-          { method: 'POST', headers: authHeaders, body: {} },
-        );
-        expect([200, 409]).toContain(spaces.status);
-      },
-    );
+      const authorized = await apiRequest<FeishuAuthorizeSession>(baseUrl, USER_FEISHU_AUTHORIZE_PATH, {
+        method: 'POST', headers: authHeaders, body: {},
+      });
+      expect(authorized.status, authorized.text).toBe(200);
+      expect(authorized.json).toMatchObject({ id: expect.stringMatching(/^[0-9a-f]{32}$/), status: 'pending' });
+      expect(new URL(authorized.json!.qrUrl!).hostname).toBe('accounts.feishu.cn');
+      await expect.poll(async () => {
+        const session = await apiRequest<FeishuAuthorizeSession>(baseUrl, `${USER_FEISHU_AUTHORIZE_PATH}/${authorized.json!.id}`, { headers: authHeaders });
+        return session.json?.status;
+      }, { timeout: T.long }).toBe('completed');
+
+      const spaces = await apiRequest<FeishuSpacesResponse>(baseUrl, USER_FEISHU_SPACES_PATH, { headers: authHeaders });
+      expect(spaces.status, spaces.text).toBe(200);
+      expect(spaces.json).toMatchObject({ items: [{ spaceId: 'spc_e2e_main', name: 'Design Loom Specs' }], pageToken: null });
+      const nodes = await apiRequest<FeishuSpaceNodesResponse>(baseUrl, `${USER_FEISHU_SPACES_PATH}/spc_e2e_main/nodes`, { headers: authHeaders });
+      expect(nodes.status, nodes.text).toBe(200);
+      expect(nodes.json).toMatchObject({ items: [{ nodeToken: 'nod_e2e_root', title: 'Requirements Root' }], pageToken: null });
+      expect(feishu.requestLog).toEqual(expect.arrayContaining([
+        expect.objectContaining({ method: 'GET', path: '/open-apis/wiki/v2/spaces', status: 200 }),
+        expect.objectContaining({ method: 'GET', path: '/open-apis/wiki/v2/spaces/spc_e2e_main/nodes', status: 200 }),
+      ]));
+    });
   });
 
   it('[Tier 1][P0] reads and updates project Feishu target folder via GET/PUT /feishu/target', async () => {
