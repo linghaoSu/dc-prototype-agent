@@ -350,8 +350,8 @@ export async function startFakeFeishuServer(
       }
       if (method === 'POST') {
         const body = parseJson(rawBody);
-        const nodeToken = `nod_${randomBytes(6).toString('hex')}`;
-        const docToken = `doc_${randomBytes(6).toString('hex')}`;
+        const nodeToken = `nod${randomBytes(6).toString('hex')}`;
+        const docToken = `doc${randomBytes(6).toString('hex')}`;
         const parentNodeToken = typeof body.parent_node_token === 'string' ? body.parent_node_token : null;
         const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim() : 'Untitled Doc';
         const node: FakeFeishuNode = {
