@@ -2,6 +2,7 @@ import type { FeishuBotConfigDto, FeishuLinkStatus, UpdateFeishuBotConfigRequest
 import { FeishuLinkBlock } from '../../components/settings/account/FeishuLinkBlock';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AgentIcon } from '../../components/AgentIcon';
+import { SettingsSelectPresentation } from '../../components/settings/SettingsSelect';
 import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
 import type {
   AgentConnectionStatus,
@@ -680,7 +681,7 @@ export function SettingsView({
     });
   };
 
-  return (
+  const content = (
     <div className="wb-page">
       <header className="wb-page-header">
         <div>
@@ -1255,4 +1256,6 @@ export function SettingsView({
       ) : null}
     </div>
   );
+
+  return <SettingsSelectPresentation.Provider value={WorkbenchDropdown}>{content}</SettingsSelectPresentation.Provider>;
 }

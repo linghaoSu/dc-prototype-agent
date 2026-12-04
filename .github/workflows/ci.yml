@@ -84,8 +84,8 @@ jobs:
         run: |
           export npm_config_nodedir="$(node deploy/ci/validate-node-headers.ts)"
           pnpm install --frozen-lockfile
-      - name: Build the Native Hub for isolated integration tests
-        if: env.RUN_WORKBENCH_E2E == 'true'
+      - name: Build the Native Hub for Workbench acceptance
+        if: env.RUN_WORKBENCH_E2E == 'true' || env.RUN_WORKBENCH_BROWSER == 'true'
         run: pnpm --filter @open-design/tools-od-hub build
       - name: Run Workbench integration suites
         if: env.RUN_WORKBENCH_E2E == 'true'

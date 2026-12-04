@@ -8,7 +8,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Select,
 } from '@open-design/components';
 import { HUB_CREDENTIAL_FILE_TABLE, type HubCredentialFileMeta } from '@open-design/contracts';
 
@@ -16,6 +15,7 @@ import { useI18n } from '../../../i18n';
 import { UserAccountError } from '../../../providers/user-account';
 import { defaultLoginPair, evaluateLoginFileSheet, utf8ByteLength } from '../../../runtime/account/login-file-sheet-state';
 import { Icon } from '../../Icon';
+import { SettingsSelect } from '../SettingsSelect';
 import { LOGIN_AGENT_LABELS, formatLoginBytes, loginAgentLabel } from './LoginsTable';
 import styles from './LoginFileSheet.module.css';
 
@@ -140,29 +140,25 @@ export function LoginFileSheet({ files, host, onSave, onClose, initialPair }: Lo
       <DialogBody className={styles.form}>
         <div className={styles.field}>
           <span className={styles.label}>{t('settings.loginAgent')}</span>
-          <Select
+          <SettingsSelect
+            ariaLabel={t('settings.loginAgent')}
             value={agent}
-            onChange={(e) => onAgentChange(e.target.value)}
+            onChange={onAgentChange}
             disabled={saving}
-            data-testid="login-file-sheet-agent"
-          >
-            {agents.map((id) => (
-              <option key={id} value={id}>{LOGIN_AGENT_LABELS[id] ?? id}</option>
-            ))}
-          </Select>
+            testId="login-file-sheet-agent"
+            options={agents.map((id) => ({ value: id, label: LOGIN_AGENT_LABELS[id] ?? id }))}
+          />
         </div>
         <div className={styles.field}>
           <span className={styles.label}>{t('settings.loginFile')}</span>
-          <Select
+          <SettingsSelect
+            ariaLabel={t('settings.loginFile')}
             value={fileKey}
-            onChange={(e) => setFileKey(e.target.value)}
+            onChange={setFileKey}
             disabled={saving}
-            data-testid="login-file-sheet-file"
-          >
-            {fileKeys.map((key) => (
-              <option key={key} value={key}>{key}</option>
-            ))}
-          </Select>
+            testId="login-file-sheet-file"
+            options={fileKeys.map((key) => ({ value: key, label: key }))}
+          />
         </div>
         {view.mode === 'replace' && view.existingTail ? (
           <p className={styles.hint} data-testid="login-file-sheet-replace-hint">

@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { mkdir } from 'node:fs/promises';
 import {
   projectFeishuTargetPath, projectRequirementFeishuCommentsPath, USER_FEISHU_PATH, USER_FEISHU_SPACES_PATH, userFeishuSpaceNodesPath,
+  WORKSPACE_DESIGN_SYSTEM_DEFAULT_PATH,
 } from '@open-design/contracts';
 import type {
   AutomationEvolutionProposalResponse,
@@ -11,12 +13,124 @@ import type {
   FeishuProjectTargetResponse,
   RequirementsStatusResponse,
   ShareLinkResponse,
+  WorkspaceDirectoryResponse,
 } from '@open-design/contracts';
+import { startFakeGitLab } from '@/collab-hub-core/fake-gitlab';
 import { activeArtifactPreviewFrame } from '@/playwright/artifact-preview';
-import { expect, test } from '@/playwright/suite';
+import { suppressWhatsNew } from '@/playwright/mock-factory';
+import { signInThroughNativeGitLab, startNativeGitLabRuntime } from '@/playwright/native-gitlab-runtime';
+import { clusterTest, expect, test } from '@/playwright/suite';
 import { T } from '@/timeouts';
 
 test.use({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', colorScheme: 'light' });
+
+clusterTest('persists Workbench design system and agent credentials through the native Hub', async ({ browser }, testInfo) => {
+  clusterTest.setTimeout(T.xlong * 3);
+  const providerRoot = testInfo.outputPath('settings-gitlab');
+  await mkdir(providerRoot, { recursive: true });
+  const gitlabUserId = 4501;
+  const gitlab = await startFakeGitLab({
+    root: providerRoot,
+    validTokens: () => null,
+    oauth: {
+      browserUser: () => gitlabUserId,
+      users: [{
+        memberId: 'mem-workbench-settings',
+        userId: gitlabUserId,
+        username: 'workbench-settings',
+        name: 'Workbench Settings',
+        email: 'workbench-settings@example.test',
+        scope: 'api read_user write_repository openid profile email',
+      }],
+    },
+  });
+
+  try {
+    const runtime = await startNativeGitLabRuntime(browser, testInfo, gitlab.url, { locale: 'zh-CN' });
+    try {
+      const { page } = runtime;
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await suppressWhatsNew(page);
+      const browserErrors: string[] = [];
+      page.on('pageerror', (error) => browserErrors.push(error.message));
+      await signInThroughNativeGitLab(page, testInfo, gitlabUserId);
+
+      const directoryResponse = await page.request.get('/api/workspace/directory');
+      expect(directoryResponse.ok(), await directoryResponse.text()).toBeTruthy();
+      const { items } = await directoryResponse.json() as WorkspaceDirectoryResponse;
+      const workspace = items.find(({ workspaceType }) => workspaceType === 'personal');
+      if (!workspace) throw new Error('The signed-in test user has no personal workspace');
+      const title = '工作台验收设计体系';
+      const system = await page.request.post('/api/design-systems', {
+        headers: {
+          origin: runtime.webUrl,
+          'x-od-workspace-id': workspace.workspaceId,
+          'x-od-workspace-member-id': workspace.workspaceMemberId,
+        },
+        data: { title, status: 'published' },
+      });
+      expect(system.status(), await system.text()).toBe(201);
+      const { designSystem: { id: systemId } } = await system.json() as { designSystem: { id: string } };
+
+      await page.goto('/settings?section=design-system');
+      const settings = page.getByTestId('settings-workspace-default-ds');
+      const picker = settings.getByRole('button', { name: '默认设计体系' });
+      await expect(picker).toHaveText('不设置', { timeout: T.long });
+      await expect(settings.locator('select')).toHaveCount(0);
+      await picker.press('ArrowDown');
+      const options = settings.getByRole('listbox').getByRole('option');
+      await expect(settings.getByRole('option', { name: title })).toBeVisible();
+      const optionIndex = (await options.allTextContents()).map((label) => label.trim()).indexOf(title);
+      expect(optionIndex).toBeGreaterThan(0);
+      for (let index = 0; index < optionIndex; index += 1) await picker.press('ArrowDown');
+      const savedDefault = page.waitForResponse((response) => response.request().method() === 'PUT'
+        && new URL(response.url()).pathname === WORKSPACE_DESIGN_SYSTEM_DEFAULT_PATH(workspace.workspaceId), { timeout: T.long });
+      await picker.press('Enter');
+      const defaultResponse = await savedDefault;
+      expect(defaultResponse.ok(), await defaultResponse.text()).toBeTruthy();
+      expect(await defaultResponse.json()).toMatchObject({ designSystemId: systemId });
+      await page.reload();
+      await expect(picker).toHaveText(title, { timeout: T.long });
+      await page.screenshot({ path: testInfo.outputPath('workbench-default-design-system-1440x900.png'), animations: 'disabled' });
+
+      await page.getByRole('tab', { name: 'AI 代理' }).click();
+      const credentials = page.getByTestId('my-credentials-block');
+      await credentials.getByTestId('my-credentials-new').click({ timeout: T.long });
+      const dialog = page.getByTestId('new-credential-dialog');
+      await dialog.getByTestId('new-credential-source-api-key').click();
+      const runner = dialog.getByTestId('new-credential-runner');
+      await expect(dialog.locator('select')).toHaveCount(0);
+      await runner.press('ArrowDown');
+      await expect(dialog.getByRole('listbox')).toBeVisible();
+      await runner.press('Escape');
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole('listbox')).toHaveCount(0);
+      await runner.press('ArrowDown');
+      await dialog.getByRole('option', { name: 'Claude Code' }).click();
+      await expect(dialog.getByTestId('new-credential-env')).toHaveText('ANTHROPIC_API_KEY');
+      const credentialName = 'Workbench 验收凭证';
+      await dialog.getByTestId('new-credential-name').fill(credentialName);
+      await dialog.getByTestId('new-credential-secret').evaluate((element) => {
+        const data = new DataTransfer();
+        data.setData('text/plain', 'fixture-only-workbench');
+        element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      });
+      const savedCredential = page.waitForResponse((response) => response.request().method() === 'POST'
+        && new URL(response.url()).pathname === '/api/credentials', { timeout: T.long });
+      await dialog.getByTestId('new-credential-save').click();
+      const credentialResponse = await savedCredential;
+      expect(credentialResponse.ok(), `Credential creation returned HTTP ${credentialResponse.status()}`).toBeTruthy();
+      await expect(credentials.getByText(credentialName, { exact: true })).toBeVisible({ timeout: T.long });
+      await page.goto('/settings?section=agents');
+      await expect(credentials.getByText(credentialName, { exact: true })).toBeVisible({ timeout: T.long });
+      expect(browserErrors).toEqual([]);
+    } finally {
+      await runtime.close();
+    }
+  } finally {
+    await gitlab.close();
+  }
+});
 
 test('reads a saved PRD and prototype, saves workbench changes, and manages a share link', async ({ page }, testInfo) => {
   test.setTimeout(T.xlong);

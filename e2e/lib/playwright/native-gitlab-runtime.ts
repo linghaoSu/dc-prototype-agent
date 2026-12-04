@@ -91,7 +91,7 @@ export async function startNativeGitLabRuntime(browser: Browser, testInfo: TestI
 
 /** The native browser login traverses daemon → Hub → GitLab → Hub → daemon. */
 export async function signInThroughNativeGitLab(page: Page, testInfo: TestInfo, expectedHubUserId: number) {
-  await page.goto('/');
+  await page.goto('/?legacy=1');
   const started = Date.now();
   const deadline = started + T.long;
   const remaining = () => Math.max(1, deadline - Date.now());

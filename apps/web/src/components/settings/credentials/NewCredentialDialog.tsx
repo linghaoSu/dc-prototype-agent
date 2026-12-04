@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { Button, Dialog, DialogBody, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Select, Textarea } from '@open-design/components';
+import { Button, Dialog, DialogBody, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Textarea } from '@open-design/components';
 import {
   CUSTOM_PROVIDER_METHODS,
   CUSTOM_PROVIDER_RUNNERS,
@@ -35,6 +35,7 @@ import {
 } from '../../../runtime/credentials/credential-view';
 import { utf8ByteLength } from '../../../runtime/account/login-file-sheet-state';
 import { Icon } from '../../Icon';
+import { SettingsSelect } from '../SettingsSelect';
 import styles from './Credentials.module.css';
 
 export type CredentialSource = 'api-key' | 'login-json' | 'copilot' | 'custom';
@@ -215,24 +216,29 @@ function ApiKeyForm({ onBack, onDone, setLocked }: FormProps) {
         </label>
         <label className={styles.field}>
           <span className={styles.label}>{t('credentials.field.runner')}</span>
-          <Select
+          <SettingsSelect
+            ariaLabel={t('credentials.field.runner')}
             value={runner}
-            onChange={(e) => {
-              const next = e.target.value as CredentialRunner;
+            onChange={(value) => {
+              const next = value as CredentialRunner;
               setRunner(next);
               setEnvName(API_KEY_ENV_NAMES[next]?.[0] ?? '');
             }}
             disabled={busy}
-            data-testid="new-credential-runner"
-          >
-            {API_KEY_RUNNERS.map((r) => <option key={r} value={r}>{runnerLabel(r)}</option>)}
-          </Select>
+            testId="new-credential-runner"
+            options={API_KEY_RUNNERS.map((value) => ({ value, label: runnerLabel(value) }))}
+          />
         </label>
         <label className={styles.field}>
           <span className={styles.label}>{t('credentials.field.envName')}</span>
-          <Select value={envName} onChange={(e) => setEnvName(e.target.value)} disabled={busy} data-testid="new-credential-env">
-            {envNames.map((n) => <option key={n} value={n}>{n}</option>)}
-          </Select>
+          <SettingsSelect
+            ariaLabel={t('credentials.field.envName')}
+            value={envName}
+            onChange={setEnvName}
+            disabled={busy}
+            testId="new-credential-env"
+            options={envNames.map((value) => ({ value, label: value }))}
+          />
         </label>
         <label className={styles.field}>
           <span className={styles.label}>{t('credentials.field.apiKey')}</span>
@@ -305,9 +311,14 @@ function LoginJsonForm({ onBack, onDone, setLocked }: FormProps) {
         </label>
         <label className={styles.field}>
           <span className={styles.label}>{t('credentials.field.runner')}</span>
-          <Select value={runner} onChange={(e) => setRunner(e.target.value as CredentialRunner)} disabled={busy} data-testid="new-credential-runner">
-            {LOGIN_JSON_RUNNERS.map((r) => <option key={r.runner} value={r.runner}>{runnerLabel(r.runner)} · {r.fileKey}</option>)}
-          </Select>
+          <SettingsSelect
+            ariaLabel={t('credentials.field.runner')}
+            value={runner}
+            onChange={(value) => setRunner(value as CredentialRunner)}
+            disabled={busy}
+            testId="new-credential-runner"
+            options={LOGIN_JSON_RUNNERS.map(({ runner, fileKey }) => ({ value: runner, label: `${runnerLabel(runner)} · ${fileKey}` }))}
+          />
         </label>
         <div className={styles.field}>
           <span className={styles.label}>{t('credentials.field.loginFile', { fileKey })}</span>
@@ -504,13 +515,17 @@ function CustomProviderForm({ onBack, onDone, setLocked }: FormProps) {
         </label>
         <label className={styles.field}>
           <span className={styles.label}>{t('credentials.custom.method')}</span>
-          <Select value={method} onChange={(e) => setMethod(e.target.value as CustomProviderMethod)} disabled={busy !== null} data-testid="new-credential-method">
-            {CUSTOM_PROVIDER_METHODS.map((m) => (
-              <option key={m} value={m}>
-                {t(METHOD_KEYS[m])} — {CUSTOM_PROVIDER_RUNNERS[m].length > 0 ? CUSTOM_PROVIDER_RUNNERS[m].map(runnerLabel).join(' / ') : t('credentials.custom.noRunner')}
-              </option>
-            ))}
-          </Select>
+          <SettingsSelect
+            ariaLabel={t('credentials.custom.method')}
+            value={method}
+            onChange={(value) => setMethod(value as CustomProviderMethod)}
+            disabled={busy !== null}
+            testId="new-credential-method"
+            options={CUSTOM_PROVIDER_METHODS.map((value) => ({
+              value,
+              label: `${t(METHOD_KEYS[value])} — ${CUSTOM_PROVIDER_RUNNERS[value].length > 0 ? CUSTOM_PROVIDER_RUNNERS[value].map(runnerLabel).join(' / ') : t('credentials.custom.noRunner')}`,
+            }))}
+          />
           {runners.length === 0 ? <span className={styles.hint}>{t('credentials.custom.chatUnsupported')}</span> : null}
         </label>
         <label className={styles.field}>
