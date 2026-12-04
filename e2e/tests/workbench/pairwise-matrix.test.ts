@@ -3,7 +3,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type { FeishuNotificationListResponse, RequirementsPagesResponse, WorkbenchPinResponse } from '@open-design/contracts';
+import type {
+  DevTicketImportResponse, DevTicketListResponse, DevTicketResponse, FeishuNotificationListResponse,
+  RequirementsPagesResponse, WorkbenchPinResponse,
+} from '@open-design/contracts';
 import {
   apiRequest,
   confirmDaemonRequirement,
@@ -264,29 +267,58 @@ describe('[Tier 3] Pairwise Cross-Feature Matrix (F1–F18)', () => {
   it('[Tier 3][Pair 11][F9×F14] Importing GitLab Issue feeds DevTicket creation & remote pull sync', async () => {
     await withToolsDevWorkbench(
       { name: 'p11-f9-f14', multiUser: true, withGitLab: true },
-      async ({ baseUrl, gitlab, authHeaders }) => {
-        await gitlab!.createProject({ pathWithNamespace: 'team/open-design', defaultBranch: 'main' });
-        const project = await createDaemonProject(baseUrl, 'Pair F9xF14', authHeaders);
-        await apiRequest(baseUrl, `/api/projects/${project.id}/dev-tickets/import`, {
-          method: 'POST',
-          headers: authHeaders,
-          body: { provider: 'gitlab', ref: '#1042', repoSlug: 'team/open-design' },
+      async ({ baseUrl, hub, gitlab, authHeaders }) => {
+        if (!hub || !gitlab) throw new Error('The GitLab test requires both provider fixtures');
+        const repository = await gitlab.createProject({ pathWithNamespace: 'team/workbench', defaultBranch: 'main' });
+        const providerHeaders = { authorization: `Bearer ${hub.core.gitlabTokenFor('mem-wb-a')}` };
+        const providerIssues = `/api/v4/projects/${repository.id}/issues`;
+        const sourceIssue = await apiRequest<{ iid: number; web_url: string }>(gitlab.url, providerIssues, {
+          headers: providerHeaders,
+          body: { title: 'Add an order search filter', description: 'Filter results by order number.', labels: 'customer' },
         });
-        const ticket = await apiRequest<{ id: string }>(
-          baseUrl,
-          `/api/projects/${project.id}/dev-tickets`,
-          {
-            method: 'POST',
-            headers: authHeaders,
-            body: { reqId: 'imported-1042', provider: 'gitlab', title: 'Follow up #1042' },
+        expect(sourceIssue.status, sourceIssue.text).toBe(201);
+        const project = await createDaemonProject(baseUrl, 'Pair F9xF14', authHeaders);
+        const tickets = `/api/projects/${project.id}/dev-tickets`;
+        const imported = await apiRequest<DevTicketImportResponse>(baseUrl, `${tickets}/import`, {
+          headers: authHeaders,
+          body: { sourceKind: 'gitlab_issue', issueRefOrUrl: `#${sourceIssue.json!.iid}`, gitlabProjectId: repository.id },
+        });
+        expect(imported.status, imported.text).toBe(200);
+        expect(imported.json).toMatchObject({
+          fetchedFromRemote: true, sourceUrl: sourceIssue.json?.web_url, title: 'Add an order search filter', labels: ['customer'],
+        });
+        const requirement = await createDaemonRequirement(baseUrl, project.id, {
+          id: 'imported-issue', title: imported.json!.title, content: `# ${imported.json!.title}\n\n${imported.json!.summary}`,
+        }, authHeaders);
+        const locked = await confirmDaemonRequirement(baseUrl, project.id, requirement.id, authHeaders);
+        const created = await apiRequest<DevTicketResponse>(baseUrl, tickets, {
+          headers: authHeaders,
+          body: {
+            reqId: requirement.id, version: locked.version, provider: 'gitlab_issue', gitlabProjectId: repository.id,
+            title: 'Implement order search', labels: ['customer'],
           },
-        );
-        const synced = await apiRequest(
-          baseUrl,
-          `/api/projects/${project.id}/dev-tickets/${ticket.json!.id}/sync`,
-          { method: 'POST', headers: authHeaders, body: { direction: 'pull' } },
-        );
-        expect(synced.status).toBe(200);
+        });
+        expect(created.status, created.text).toBe(201);
+        const ticket = created.json!.ticket;
+        expect(ticket).toMatchObject({ reqId: requirement.id, version: locked.version, status: 'todo' });
+        const remoteTicket = `${providerIssues}/${ticket.gitlabIssueIid}`;
+        const sync = `${tickets}/${ticket.id}/sync`;
+        const pushed = await apiRequest<DevTicketResponse>(baseUrl, sync, {
+          headers: authHeaders, body: { direction: 'push', status: 'in_progress' },
+        });
+        expect(pushed.status, pushed.text).toBe(200);
+        const upstream = await apiRequest(gitlab.url, remoteTicket, { headers: providerHeaders });
+        expect(upstream.json).toMatchObject({ state: 'opened', labels: ['customer', 'backend', 'status::in-progress'] });
+
+        const closed = await apiRequest(gitlab.url, remoteTicket, {
+          method: 'PUT', headers: providerHeaders, body: { state_event: 'close' },
+        });
+        expect(closed.status, closed.text).toBe(200);
+        const pulled = await apiRequest<DevTicketResponse>(baseUrl, sync, { headers: authHeaders, body: { direction: 'pull' } });
+        expect(pulled.status, pulled.text).toBe(200);
+        expect(pulled.json?.ticket).toMatchObject({ id: ticket.id, status: 'done', syncDirection: 'pulled' });
+        const list = await apiRequest<DevTicketListResponse>(baseUrl, `${tickets}?reqId=${requirement.id}`, { headers: authHeaders });
+        expect(list.json?.tickets).toEqual([pulled.json?.ticket]);
       },
     );
   });

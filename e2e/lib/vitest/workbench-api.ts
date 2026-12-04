@@ -209,6 +209,7 @@ export async function withToolsDevWorkbench(
         role: 'owner' as const,
         userId: 'user-wb-a',
         email: 'alice@example.test',
+        ...(options.withGitLab ? { gitlab: { id: 101, username: 'alice', scope: 'api read_user write_repository' } } : {}),
       };
       const memberB = {
         controlKey: 'odc_' + 'b'.repeat(40),
@@ -219,29 +220,24 @@ export async function withToolsDevWorkbench(
         email: 'bob@example.test',
       };
 
+      if (options.withGitLab) {
+        gitlab = await startFakeGitLab({
+          root: join(suite.scratchDir, 'fake-gitlab'),
+          validTokens: (token) => token.startsWith(`glpat-fake-${memberA.memberId}-`)
+            ? { memberId: memberA.memberId, userId: 101, username: 'alice' }
+            : null,
+        });
+      }
       hubCore = await createCollabHubCore({
         root: join(suite.scratchDir, 'fake-hub'),
         workspaceId: 'ws-wb-e2e',
         workspaceName: 'Workbench E2E Workspace',
         clients: [memberA, memberB],
         includePersonalWorkspace: true,
-        auth: { allowedRedirectOrigins: [] },
+        auth: { allowedRedirectOrigins: [], ...(gitlab ? { gitlabUrl: gitlab.url } : {}) },
         ...(options.feishuBotNotify ? { feishuBotNotify: options.feishuBotNotify } : {}),
       });
       hubServer = await listenCollabHub(hubCore);
-
-      if (options.withGitLab) {
-        gitlab = await startFakeGitLab({
-          root: join(suite.scratchDir, 'fake-gitlab'),
-          validTokens: (token) => {
-            if (token.includes(memberA.memberId) || token.startsWith('glpat-')) {
-              return { memberId: memberA.memberId, userId: 101, username: 'alice' };
-            }
-            return null;
-          },
-        });
-      }
-
     } else if (options.withGitLab) {
       gitlab = await startFakeGitLab({
         root: join(suite.scratchDir, 'fake-gitlab'),
