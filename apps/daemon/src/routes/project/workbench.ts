@@ -6,6 +6,7 @@ import {
   isWorkbenchRequirementSectionDto,
   type ApiErrorCode,
   type DraftCheckpointCreateRequest,
+  type DraftCheckpointRollbackRequest,
   type DraftCheckpointTrigger,
   type FeatureGroupCreateRequest,
   type FeatureGroupsBulkPutRequest,
@@ -46,6 +47,7 @@ import {
 
 export interface RegisterProjectWorkbenchRoutesDeps extends ProjectCaptureRouteAuthorityDeps {
   requirementsDoc: RequirementsDocService;
+  multiUser: boolean;
   emitProjectEvent?: (projectId: string, payload: Record<string, unknown>) => unknown;
   callerDisplayName?: (req: Request) => string | null;
   callerUserId?: (req: Request) => string | null;
@@ -199,18 +201,27 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     return res.json({ ok: true });
   }));
 
-  // ---- Draft Checkpoints ----
+  // Draft checkpoints contain a private working draft on multi-user daemons.
+  const checkpointOwner = (context: RequirementsDocContext, res: Response) => {
+    const ownerId = ctx.multiUser ? context.actor?.hubUserId ?? null : '';
+    if (ownerId === null) sendApiError(res, 401, 'UNAUTHORIZED', 'Sign in to access draft checkpoints.');
+    return ownerId;
+  };
 
   app.get('/api/projects/:id/requirements/:reqId/checkpoints', handle('read', async (_req, res, context) => {
     const reqId = context.reqId!;
+    const ownerId = checkpointOwner(context, res);
+    if (ownerId === null) return;
     if (!(await ctx.requirementsDoc.exists(context, reqId))) {
       return sendApiError(res, 404, 'REQ_NOT_FOUND', `requirement ${reqId} does not exist`);
     }
-    return res.json({ checkpoints: listRequirementCheckpoints(ctx.db, context.projectId, reqId) });
+    return res.json({ checkpoints: listRequirementCheckpoints(ctx.db, context.projectId, reqId, ownerId) });
   }, { reqScoped: true }));
 
   app.post('/api/projects/:id/requirements/:reqId/checkpoints', handle('writeFiles', async (req, res, context) => {
     const reqId = context.reqId!;
+    const ownerId = checkpointOwner(context, res);
+    if (ownerId === null) return;
     if (!(await ctx.requirementsDoc.exists(context, reqId))) {
       return sendApiError(res, 404, 'REQ_NOT_FOUND', `requirement ${reqId} does not exist`);
     }
@@ -233,7 +244,7 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     if (body.draftMarkdown !== undefined && body.draftMarkdown !== null && typeof body.draftMarkdown !== 'string') {
       return sendApiError(res, 400, 'BAD_REQUEST', 'draftMarkdown must be a string or null');
     }
-    const checkpoint = createRequirementCheckpoint(ctx.db, context.projectId, reqId, {
+    const checkpoint = createRequirementCheckpoint(ctx.db, context.projectId, reqId, ownerId, {
       label: body.label.trim(),
       ...(typeof body.summary === 'string' ? { summary: body.summary } : {}),
       ...(body.trigger !== undefined ? { trigger: body.trigger } : {}),
@@ -243,7 +254,7 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
       ...(body.draftMarkdown !== undefined ? { draftMarkdown: body.draftMarkdown } : {}),
       ...(typeof body.feishuSynced === 'boolean' ? { feishuSynced: body.feishuSynced } : {}),
     });
-    ctx.emitProjectEvent?.(context.projectId, {
+    if (!ctx.multiUser) ctx.emitProjectEvent?.(context.projectId, {
       type: 'checkpoint-changed',
       projectId: context.projectId,
       reqId,
@@ -256,32 +267,36 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
 
   app.post('/api/projects/:id/requirements/:reqId/checkpoints/:checkpointId/rollback', handle('writeFiles', async (req, res, context) => {
     const reqId = context.reqId!;
+    const ownerId = checkpointOwner(context, res);
+    if (ownerId === null) return;
     const checkpointId = String(req.params.checkpointId ?? '').trim();
     if (!checkpointId) return sendApiError(res, 400, 'BAD_REQUEST', 'invalid checkpointId');
     if (!(await ctx.requirementsDoc.exists(context, reqId))) {
       return sendApiError(res, 404, 'REQ_NOT_FOUND', `requirement ${reqId} does not exist`);
     }
-    const checkpoint = getRequirementCheckpoint(ctx.db, context.projectId, reqId, checkpointId);
+    const checkpoint = getRequirementCheckpoint(ctx.db, context.projectId, reqId, ownerId, checkpointId);
     if (!checkpoint) {
       return sendApiError(res, 404, 'WORKBENCH_CHECKPOINT_NOT_FOUND', 'checkpoint not found');
     }
+    const input = (req.body ?? {}) as DraftCheckpointRollbackRequest;
     const status = await ctx.requirementsDoc.saveDraft(context, {
-      ...(checkpoint.draftMarkdown !== undefined && checkpoint.draftMarkdown !== null ? { content: checkpoint.draftMarkdown } : {}),
+      ...(checkpoint.draftMarkdown !== undefined ? { content: checkpoint.draftMarkdown ?? '' } : {}),
+      ...(input.expectedContentSha256 !== undefined ? { expectedContentSha256: input.expectedContentSha256 } : {}),
       sections: checkpoint.sectionsSnapshot,
       draftPrototypeData: checkpoint.prototypeDataSnapshot,
     });
-    const rollbackCheckpoint = createRequirementCheckpoint(ctx.db, context.projectId, reqId, {
+    const rollbackCheckpoint = createRequirementCheckpoint(ctx.db, context.projectId, reqId, ownerId, {
       label: `Rollback: ${checkpoint.label}`,
       summary: `Rolled back to ${checkpoint.label}`,
       trigger: 'rollback',
       sectionsSnapshot: checkpoint.sectionsSnapshot,
       prototypeDataSnapshot: checkpoint.prototypeDataSnapshot,
       pinsSnapshot: checkpoint.pinsSnapshot,
-      draftMarkdown: checkpoint.draftMarkdown ?? null,
+      ...(checkpoint.draftMarkdown !== undefined ? { draftMarkdown: checkpoint.draftMarkdown } : {}),
       feishuSynced: checkpoint.feishuSynced,
       rolledBack: true,
     });
-    ctx.emitProjectEvent?.(context.projectId, {
+    if (!ctx.multiUser) ctx.emitProjectEvent?.(context.projectId, {
       type: 'checkpoint-changed',
       projectId: context.projectId,
       reqId,

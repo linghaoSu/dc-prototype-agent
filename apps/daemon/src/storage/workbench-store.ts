@@ -62,6 +62,7 @@ export function migrateWorkbenchTables(db: SqliteDb): void {
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
       req_id TEXT NOT NULL,
+      owner_id TEXT NOT NULL DEFAULT '',
       label TEXT NOT NULL,
       summary TEXT NOT NULL DEFAULT '',
       trigger TEXT NOT NULL CHECK (trigger IN ('ai_chat', 'manual_edit', 'rollback', 'lock')),
@@ -74,8 +75,6 @@ export function migrateWorkbenchTables(db: SqliteDb): void {
       created_at INTEGER NOT NULL,
       FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
     );
-    CREATE INDEX IF NOT EXISTS idx_req_checkpoints_project_req
-      ON requirement_checkpoints(project_id, req_id, created_at DESC);
 
     CREATE TABLE IF NOT EXISTS workbench_pins (
       id TEXT NOT NULL,
@@ -135,6 +134,15 @@ export function migrateWorkbenchTables(db: SqliteDb): void {
       ON share_links(project_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_share_links_token
       ON share_links(token);
+  `);
+  const checkpointColumns = db.prepare('PRAGMA table_info(requirement_checkpoints)').all() as { name: string }[];
+  if (!checkpointColumns.some((column) => column.name === 'owner_id')) {
+    db.exec("ALTER TABLE requirement_checkpoints ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''");
+  }
+  db.exec(`
+    DROP INDEX IF EXISTS idx_req_checkpoints_project_req;
+    CREATE INDEX IF NOT EXISTS idx_req_checkpoints_owner_scope
+      ON requirement_checkpoints(project_id, req_id, owner_id, created_at DESC);
   `);
 }
 
@@ -264,13 +272,13 @@ function mapCheckpointRow(row: DbRow): DraftCheckpointDto {
   };
 }
 
-export function listRequirementCheckpoints(db: SqliteDb, projectId: string, reqId: string): DraftCheckpointDto[] {
+export function listRequirementCheckpoints(db: SqliteDb, projectId: string, reqId: string, ownerId: string): DraftCheckpointDto[] {
   const rows = db.prepare(`
     SELECT *
     FROM requirement_checkpoints
-    WHERE project_id = ? AND req_id = ?
+    WHERE project_id = ? AND req_id = ? AND owner_id = ?
     ORDER BY created_at DESC, rowid DESC
-  `).all(projectId, reqId) as DbRow[];
+  `).all(projectId, reqId, ownerId) as DbRow[];
   return rows.map(mapCheckpointRow);
 }
 
@@ -278,13 +286,14 @@ export function getRequirementCheckpoint(
   db: SqliteDb,
   projectId: string,
   reqId: string,
+  ownerId: string,
   checkpointId: string,
 ): DraftCheckpointDto | null {
   const row = db.prepare(`
     SELECT *
     FROM requirement_checkpoints
-    WHERE id = ? AND project_id = ? AND req_id = ?
-  `).get(checkpointId, projectId, reqId) as DbRow | undefined;
+    WHERE id = ? AND project_id = ? AND req_id = ? AND owner_id = ?
+  `).get(checkpointId, projectId, reqId, ownerId) as DbRow | undefined;
   return row ? mapCheckpointRow(row) : null;
 }
 
@@ -292,6 +301,7 @@ export function createRequirementCheckpoint(
   db: SqliteDb,
   projectId: string,
   reqId: string,
+  ownerId: string,
   input: DraftCheckpointCreateRequest & { rolledBack?: boolean },
   now = Date.now(),
 ): DraftCheckpointDto {
@@ -300,36 +310,36 @@ export function createRequirementCheckpoint(
     const trigger: DraftCheckpointTrigger = input.trigger ?? 'manual_edit';
     db.prepare(`
       INSERT INTO requirement_checkpoints (
-        id, project_id, req_id, label, summary, trigger,
+        id, project_id, req_id, owner_id, label, summary, trigger,
         sections_snapshot_json, prototype_data_snapshot_json, pins_snapshot_json,
         draft_markdown, feishu_synced, rolled_back, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       projectId,
       reqId,
+      ownerId,
       input.label,
       input.summary ?? '',
       trigger,
       JSON.stringify(input.sectionsSnapshot ?? []),
       JSON.stringify(input.prototypeDataSnapshot ?? {}),
       JSON.stringify(input.pinsSnapshot ?? []),
-      input.draftMarkdown ?? null,
+      input.draftMarkdown === null ? '' : input.draftMarkdown ?? null,
       input.feishuSynced ? 1 : 0,
       input.rolledBack ? 1 : 0,
       now,
     );
-    // Cap retention at MAX_CHECKPOINTS_PER_REQ per (project_id, req_id)
     db.prepare(`
       DELETE FROM requirement_checkpoints
-      WHERE project_id = ? AND req_id = ?
+      WHERE project_id = ? AND req_id = ? AND owner_id = ?
         AND id NOT IN (
           SELECT id FROM requirement_checkpoints
-          WHERE project_id = ? AND req_id = ?
+          WHERE project_id = ? AND req_id = ? AND owner_id = ?
           ORDER BY created_at DESC, rowid DESC
           LIMIT ?
         )
-    `).run(projectId, reqId, projectId, reqId, MAX_CHECKPOINTS_PER_REQ);
+    `).run(projectId, reqId, ownerId, projectId, reqId, ownerId, MAX_CHECKPOINTS_PER_REQ);
     const created = db.prepare(`SELECT * FROM requirement_checkpoints WHERE id = ?`).get(id) as DbRow;
     return mapCheckpointRow(created);
   })();

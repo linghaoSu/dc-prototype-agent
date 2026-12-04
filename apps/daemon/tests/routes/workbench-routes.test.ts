@@ -124,6 +124,7 @@ async function setupHarness(opts: {
 
   registerProjectWorkbenchRoutes(app, {
     ...commonDeps,
+    multiUser: opts.multiUser ?? false,
     emitProjectEvent: (pid, payload) => {
       events.push({ projectId: pid, payload });
     },
@@ -407,6 +408,26 @@ describe('workbench routes & persistence', () => {
     const remaining = await reqJson<{ pins: WorkbenchPinDto[] }>('GET', `/api/projects/${otherProjectId}/pins`);
     expect(remaining.body.pins.map((item) => item.id)).toEqual([pin.id]);
     expect(remaining.body.pins[0]?.replies.map((reply) => reply.body)).toEqual([otherProjectId]);
+  });
+
+  it('keeps draft checkpoints private to their creator on multi-user projects', async () => {
+    const { projectId, events, reqJson } = await setupHarness({ multiUser: true });
+    const path = `/api/projects/${projectId}/requirements/main/checkpoints`;
+    const owner = { 'x-test-user': 'author-a' };
+    const other = { 'x-test-user': 'author-b' };
+    const input = { label: 'Private checkpoint', draftMarkdown: '# Private work', sectionsSnapshot: [] };
+
+    expect((await reqJson('POST', path, input)).status).toBe(401);
+    const created = await reqJson<{ checkpoint: DraftCheckpointDto }>('POST', path, input, owner);
+    expect(created.status).toBe(201);
+    expect((await reqJson<{ checkpoints: DraftCheckpointDto[] }>('GET', path, undefined, owner)).body.checkpoints)
+      .toEqual([created.body.checkpoint]);
+    expect((await reqJson<{ checkpoints: DraftCheckpointDto[] }>('GET', path, undefined, other)).body.checkpoints)
+      .toEqual([]);
+    const rollbackPath = `${path}/${created.body.checkpoint.id}/rollback`;
+    expect((await reqJson('POST', rollbackPath, {}, other)).status).toBe(404);
+    expect((await reqJson('POST', rollbackPath, { expectedContentSha256: 'a'.repeat(64) }, owner)).status).toBe(409);
+    expect(events.filter((event) => event.payload.type === 'checkpoint-changed')).toEqual([]);
   });
 
   it('creates/deletes share links and enforces public vs team access and expiry on GET /api/share/:token', async () => {

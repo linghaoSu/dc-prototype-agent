@@ -115,6 +115,10 @@ export interface DraftCheckpointResponse {
   checkpoint: DraftCheckpointDto;
 }
 
+export interface DraftCheckpointRollbackRequest {
+  expectedContentSha256?: string | null;
+}
+
 export interface DraftCheckpointRollbackResponse {
   checkpoint: DraftCheckpointDto;
   rollbackCheckpoint?: DraftCheckpointDto;

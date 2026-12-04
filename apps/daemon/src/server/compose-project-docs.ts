@@ -318,6 +318,7 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
   registerProjectWorkbenchRoutes(host.app, {
     ...projectCaptureRouteDeps,
     requirementsDoc: requirementsDocService,
+    multiUser: host.multiUser,
     emitProjectEvent: (projectId, payload) => { host.emitProjectEvent(projectId, payload); },
     callerDisplayName: (req) => {
       const actor = host.projectActorForRequest(req);
