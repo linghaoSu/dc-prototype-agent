@@ -2,15 +2,27 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type {
+  CreateRoutineRequest,
+  EffectiveRunPreferencesResponse,
+  RoutineResponse,
+  RoutineRunResponse,
+  RoutinesResponse,
+  RunPreferencesResponse,
   ShareLinkCreateRequest,
   ShareLinkDto,
   ShareLinkResolveResponse,
   ShareLinkResponse,
   ShareLinksListResponse,
+  WorkbenchMemoryCreateRequest,
+  WorkbenchMemoryListResponse,
+  WorkbenchMemoryResponse,
 } from '@open-design/contracts';
+import { waitForRunStatus } from '@/vitest/runs';
 import {
   apiRequest,
+  confirmDaemonRequirement,
   createDaemonProject,
+  createDaemonRequirement,
   withToolsDevWorkbench,
 } from '@/vitest/workbench-api';
 
@@ -193,34 +205,47 @@ describe('[F15] R4 /settings real backend integration (Agents, Credentials, Feis
     );
   });
 
-  it('[Tier 1][P0] stores and masks provider credentials via /api/credentials or /api/user/secrets', async () => {
+  it('[Tier 1][P0] stores and masks a provider credential via /api/user/secrets/:name', async () => {
     await withToolsDevWorkbench(
       { name: 'f15-t1-creds', multiUser: true },
       async ({ baseUrl, authHeaders }) => {
-        const put = await apiRequest(baseUrl, '/api/user/secrets', {
+        const name = 'OPENAI_API_KEY';
+        const value = 'workbench-secret-fixture-9999';
+        const put = await apiRequest(baseUrl, `/api/user/secrets/${name}`, {
           method: 'PUT',
           headers: authHeaders,
-          body: { provider: 'openai', value: 'sk-e2e-test-key-9999' },
+          body: { value },
         });
-        expect([200, 201, 204]).toContain(put.status);
-        const list = await apiRequest<Record<string, unknown>>(baseUrl, '/api/user/secrets', {
+        expect(put.status).toBe(200);
+        expect(put.json).toMatchObject({ name, tail: '9999' });
+        const list = await apiRequest(baseUrl, '/api/user/secrets', {
           headers: authHeaders,
         });
         expect(list.status).toBe(200);
-        expect(JSON.stringify(list.json)).not.toContain('sk-e2e-test-key-9999');
+        expect(list.json).toMatchObject({ secrets: expect.arrayContaining([expect.objectContaining({ name, tail: '9999' })]) });
+        expect(`${put.text}\n${list.text}`).not.toContain(value);
       },
     );
   });
 
   it('[Tier 1][P1] updates run preferences (/api/run-preferences) and preserves across GET', async () => {
     await withToolsDevWorkbench({ name: 'f15-t1-prefs' }, async ({ baseUrl }) => {
+      const project = await createDaemonProject(baseUrl, 'F15 Run Preferences');
+      const scope = `project:${project.id}`;
+      const preferences = { runner: 'claude', agents: { claude: { model: 'default' } } };
       const put = await apiRequest(baseUrl, '/api/run-preferences', {
         method: 'PUT',
-        body: { agentId: 'claude', model: 'default' },
+        headers: { origin: new URL(baseUrl).origin },
+        body: { scope, preferences },
       });
-      expect([200, 204]).toContain(put.status);
-      const get = await apiRequest<Record<string, unknown>>(baseUrl, '/api/run-preferences');
-      expect(get.status).toBe(200);
+      expect(put.status, put.text).toBe(200);
+      const query = new URLSearchParams({ scope });
+      const get = await apiRequest<RunPreferencesResponse>(baseUrl, `/api/run-preferences?${query}`);
+      expect(get.status, get.text).toBe(200);
+      expect(get.json).toMatchObject({ scope, preferences });
+      const effective = await apiRequest<EffectiveRunPreferencesResponse>(baseUrl, `/api/run-preferences/effective?projectId=${project.id}`);
+      expect(effective.status, effective.text).toBe(200);
+      expect(effective.json).toMatchObject({ agent: 'claude', runner: { value: 'claude', source: 'project' } });
     });
   });
 
@@ -255,12 +280,13 @@ describe('[F15] R4 /settings real backend integration (Agents, Credentials, Feis
     await withToolsDevWorkbench(
       { name: 'f15-t2-empty-secret', multiUser: true },
       async ({ baseUrl, authHeaders }) => {
-        const res = await apiRequest(baseUrl, '/api/user/secrets', {
+        const res = await apiRequest(baseUrl, '/api/user/secrets/OPENAI_API_KEY', {
           method: 'PUT',
           headers: authHeaders,
-          body: { provider: 'openai', value: '' },
+          body: { value: '' },
         });
         expect(res.status).toBe(400);
+        expect(res.json).toMatchObject({ error: { code: 'VALIDATION_FAILED' } });
       },
     );
   });
@@ -272,13 +298,13 @@ describe('[F15] R4 /settings real backend integration (Agents, Credentials, Feis
     });
   });
 
-  it('[Tier 2][P1] rejects unsupported agentId in /api/run-preferences (e.g. opencode/clawos)', async () => {
+  it('[Tier 2][P1] rejects a malformed runner ID in /api/run-preferences', async () => {
     await withToolsDevWorkbench({ name: 'f15-t2-bad-agent' }, async ({ baseUrl }) => {
       const res = await apiRequest(baseUrl, '/api/run-preferences', {
         method: 'PUT',
-        body: { agentId: 'clawos' },
+        body: { scope: 'system', preferences: { runner: 'invalid runner' } },
       });
-      expect([400, 422]).toContain(res.status);
+      expect(res.status, res.text).toBe(400);
     });
   });
 
@@ -293,52 +319,60 @@ describe('[F15] R4 /settings real backend integration (Agents, Credentials, Feis
   });
 });
 
+const memoryInput: WorkbenchMemoryCreateRequest = {
+  title: { zh: 'GPU 阈值约定', en: 'GPU threshold convention' },
+  description: { zh: '默认告警阈值为 75%。', en: 'Keep the default warning threshold at 75%.' },
+};
+
+function dailyRoutine(projectId: string, name: string): CreateRoutineRequest {
+  return {
+    name, prompt: 'Create an HTML summary for the routine check.',
+    target: { mode: 'reuse', projectId }, schedule: { kind: 'daily', time: '09:00', timezone: 'UTC' },
+    agentId: 'codex', enabled: false,
+  };
+}
+
 describe('[F16] R4 Intake, /memory, /automation, Review/Lock & /share/:token backend APIs', () => {
-  it('[Tier 1][P0] creates, lists, and deletes project memory entries via /api/memory', async () => {
+  it('[Tier 1][P0] creates, lists, and deletes project Workbench memory entries', async () => {
     await withToolsDevWorkbench({ name: 'f16-t1-memory' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F16 Memory');
-      const created = await apiRequest<{ id?: string; entry?: { id: string } }>(baseUrl, '/api/memory', {
-        method: 'POST',
-        body: {
-          projectId: project.id,
-          title: 'GPU Threshold Convention',
-          content: 'Always keep 75% default warning threshold',
-          source: 'manual',
-        },
-      });
-      expect([200, 201]).toContain(created.status);
-      const id = created.json?.id ?? created.json?.entry?.id;
-      expect(id).toBeTruthy();
-
-      const list = await apiRequest<{ items?: Array<{ id: string }>; entries?: Array<{ id: string }> }>(
-        baseUrl,
-        `/api/memory?projectId=${project.id}`,
-      );
-      expect(list.status).toBe(200);
+      const path = `/api/projects/${project.id}/workbench-memories`;
+      const created = await apiRequest<WorkbenchMemoryResponse>(baseUrl, path, { body: memoryInput });
+      expect(created.status, created.text).toBe(201);
+      const item = created.json!.memory;
+      const list = await apiRequest<WorkbenchMemoryListResponse>(baseUrl, path);
+      expect(list.status, list.text).toBe(200);
+      expect(list.json?.memories).toEqual([item]);
+      const removed = await apiRequest(baseUrl, `${path}/${item.id}`, { method: 'DELETE' });
+      expect(removed.status, removed.text).toBe(200);
+      expect((await apiRequest<WorkbenchMemoryListResponse>(baseUrl, path)).json?.memories).toEqual([]);
     });
   });
 
   it('[Tier 1][P0] creates, toggles, runs, and deletes automation routines via /api/routines', async () => {
     await withToolsDevWorkbench(
       { name: 'f16-t1-routines', withAgents: ['codex'] },
-      async ({ baseUrl }) => {
+      async ({ baseUrl, agents }) => {
         const project = await createDaemonProject(baseUrl, 'F16 Routines');
-        const created = await apiRequest<{ id?: string; routine?: { id: string } }>(
-          baseUrl,
-          '/api/routines',
-          {
-            method: 'POST',
-            body: {
-              projectId: project.id,
-              name: 'Nightly Drift Check',
-              prompt: 'Check Feishu requirement drift',
-              enabled: true,
-            },
-          },
-        );
-        expect([200, 201]).toContain(created.status);
-        const list = await apiRequest<Record<string, unknown>>(baseUrl, '/api/routines');
-        expect(list.status).toBe(200);
+        const config = await apiRequest(baseUrl, '/api/app-config', {
+          method: 'PUT', body: { agentId: 'codex', agentCliEnv: { codex: agents!.codex.env } },
+        });
+        expect(config.status, config.text).toBe(200);
+        const input = dailyRoutine(project.id, 'Nightly drift check');
+        const created = await apiRequest<RoutineResponse>(baseUrl, '/api/routines', { body: input });
+        expect(created.status, created.text).toBe(201);
+        expect(created.json?.routine).toMatchObject(input);
+        const path = `/api/routines/${created.json!.routine.id}`;
+        const enabled = await apiRequest<RoutineResponse>(baseUrl, path, { method: 'PATCH', body: { enabled: true } });
+        expect(enabled.status, enabled.text).toBe(200);
+        expect(enabled.json?.routine.enabled).toBe(true);
+        const started = await apiRequest<RoutineRunResponse & { agentRunId: string }>(baseUrl, `${path}/run`, { method: 'POST' });
+        expect(started.status, started.text).toBe(202);
+        const finished = await waitForRunStatus(baseUrl, started.json!.agentRunId, 'succeeded');
+        expect(finished.projectId).toBe(project.id);
+        const removed = await apiRequest(baseUrl, path, { method: 'DELETE' });
+        expect(removed.status, removed.text).toBe(204);
+        expect((await apiRequest<RoutineResponse>(baseUrl, path)).status).toBe(404);
       },
     );
   });
@@ -353,37 +387,33 @@ describe('[F16] R4 Intake, /memory, /automation, Review/Lock & /share/:token bac
   it('[Tier 1][P1] creates requirement from Intake and locks it via Review confirm', async () => {
     await withToolsDevWorkbench({ name: 'f16-t1-intake-lock' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F16 Intake Lock');
-      const created = await apiRequest(baseUrl, `/api/projects/${project.id}/requirements`, {
-        method: 'POST',
-        body: { reqId: 'intake-req', titleI18n: { zh: '梳理需求', en: 'Intake Req' }, sections: [] },
+      const created = await createDaemonRequirement(baseUrl, project.id, {
+        id: 'intake-req', title: 'Intake', titleI18n: { zh: '梳理需求', en: 'Intake' },
+        content: '# Intake\n\nA saved requirement for review.',
       });
-      expect([200, 201]).toContain(created.status);
-      const locked = await apiRequest(
-        baseUrl,
-        `/api/projects/${project.id}/requirements/intake-req/confirm`,
-        { method: 'POST', body: { note: 'Approved in ReviewStage' } },
-      );
-      expect(locked.status).toBe(200);
+      const locked = await confirmDaemonRequirement(baseUrl, project.id, created.id);
+      expect(locked.status).toMatchObject({ reqId: created.id, current: 1, status: 'confirmed' });
     });
   });
 
   it('[Tier 1][P1] resolves public ShareLink payload cleanly for standalone /share/:token view', async () => {
     await withToolsDevWorkbench({ name: 'f16-t1-share-view' }, async ({ baseUrl }) => {
       const project = await createDaemonProject(baseUrl, 'F16 Share View');
-      const link = await apiRequest<ShareLinkDto>(baseUrl, `/api/projects/${project.id}/share-links`, {
-        method: 'POST',
-        body: { reqId: 'r1', access: 'public', ttlDays: 7 },
-      });
-      const pageRes = await fetch(`${baseUrl}/share/${link.json!.token}`);
+      await createShareRequirement(baseUrl, project.id);
+      const link = await createShareLink(baseUrl, project.id, { access: 'public', ttlHours: 7 * 24 });
+      const pageRes = await fetch(`${baseUrl}/share/${link.token}`);
       expect(pageRes.status).toBe(200);
+      const resolved = await apiRequest<ShareLinkResolveResponse>(baseUrl, `/api/share/${link.token}`);
+      expect(resolved.status, resolved.text).toBe(200);
+      expect(resolved.json?.requirement).toMatchObject({ id: 'r1', title: 'Shared requirement' });
     });
   });
 
   it('[Tier 2][P0] rejects empty memory title or content with 400', async () => {
     await withToolsDevWorkbench({ name: 'f16-t2-bad-memory' }, async ({ baseUrl }) => {
-      const res = await apiRequest(baseUrl, '/api/memory', {
-        method: 'POST',
-        body: { title: '   ', content: '' },
+      const project = await createDaemonProject(baseUrl, 'F16 Invalid Memory');
+      const res = await apiRequest(baseUrl, `/api/projects/${project.id}/workbench-memories`, {
+        body: { title: { zh: ' ', en: ' ' }, description: memoryInput.description },
       });
       expect(res.status).toBe(400);
     });
@@ -410,7 +440,8 @@ describe('[F16] R4 Intake, /memory, /automation, Review/Lock & /share/:token bac
 
   it('[Tier 2][P1] returns 404 when deleting a non-existent memory entry', async () => {
     await withToolsDevWorkbench({ name: 'f16-t2-missing-memory' }, async ({ baseUrl }) => {
-      const res = await apiRequest(baseUrl, '/api/memory/non-existent-mem', {
+      const project = await createDaemonProject(baseUrl, 'F16 Missing Memory');
+      const res = await apiRequest(baseUrl, `/api/projects/${project.id}/workbench-memories/non-existent-mem`, {
         method: 'DELETE',
       });
       expect(res.status).toBe(404);
@@ -419,23 +450,34 @@ describe('[F16] R4 Intake, /memory, /automation, Review/Lock & /share/:token bac
 
   it('[Tier 2][P2] persists memory and routines across daemon restart', async () => {
     let dataDir = '';
-    let routineName = 'Persist Routine F16';
+    let projectId = '';
+    let routineId = '';
+    let memoryId = '';
+    const routineName = 'Persist Routine F16';
 
     await withToolsDevWorkbench({ name: 'f16-t2-restart-wrap' }, async ({ suite }) => {
       dataDir = join(suite.root, 'shared-f16');
       await withToolsDevWorkbench({ name: 'f16-t2-restart-a', dataDir }, async ({ baseUrl }) => {
         const project = await createDaemonProject(baseUrl, 'F16 Restart');
-        await apiRequest(baseUrl, '/api/routines', {
-          method: 'POST',
-          body: { projectId: project.id, name: routineName, prompt: 'Keep running', enabled: true },
+        projectId = project.id;
+        const routine = await apiRequest<RoutineResponse>(baseUrl, '/api/routines', {
+          body: dailyRoutine(projectId, routineName),
         });
+        expect(routine.status, routine.text).toBe(201);
+        routineId = routine.json!.routine.id;
+        const memory = await apiRequest<WorkbenchMemoryResponse>(baseUrl, `/api/projects/${projectId}/workbench-memories`, { body: memoryInput });
+        expect(memory.status, memory.text).toBe(201);
+        memoryId = memory.json!.memory.id;
       });
     });
 
     await withToolsDevWorkbench({ name: 'f16-t2-restart-b', dataDir }, async ({ baseUrl }) => {
-      const list = await apiRequest<Record<string, unknown>>(baseUrl, '/api/routines');
-      expect(list.status).toBe(200);
-      expect(JSON.stringify(list.json)).toContain(routineName);
+      const list = await apiRequest<RoutinesResponse>(baseUrl, '/api/routines');
+      expect(list.status, list.text).toBe(200);
+      expect(list.json?.routines).toContainEqual(expect.objectContaining({ id: routineId, name: routineName, enabled: false }));
+      const memories = await apiRequest<WorkbenchMemoryListResponse>(baseUrl, `/api/projects/${projectId}/workbench-memories`);
+      expect(memories.status, memories.text).toBe(200);
+      expect(memories.json?.memories).toContainEqual(expect.objectContaining({ id: memoryId, ...memoryInput }));
     });
   });
 });
