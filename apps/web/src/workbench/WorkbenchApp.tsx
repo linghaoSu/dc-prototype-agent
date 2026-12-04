@@ -102,6 +102,7 @@ import {
   writeRequirementFeishuDoc,
 } from '../providers/feishu-workbench';
 import { fetchFeishuLinkStatus } from '../providers/feishu';
+import { useProjectFileEvents } from '../providers/project-events';
 import {
   alignPageWithRequirements,
   confirmRequirements,
@@ -436,6 +437,10 @@ export function WorkbenchApp({
   const feishuDraftWritePending = useRef(false);
   const [feishuDraftWriting, setFeishuDraftWriting] = useState(false);
   const [prototypeRefresh, setPrototypeRefresh] = useState(0);
+  const [projectPlanRefresh, setProjectPlanRefresh] = useState(0);
+  const [checkpointRefresh, setCheckpointRefresh] = useState(0);
+  const [pinRefresh, setPinRefresh] = useState(0);
+  const [shareRefresh, setShareRefresh] = useState(0);
   const projectPlanEpoch = useRef(0);
   const [routinePending, setRoutinePending] = useState(false);
   const [remoteMemories, setRemoteMemories] = useState<MemoryEntry[]>([]);
@@ -929,15 +934,18 @@ export function WorkbenchApp({
     setRequirements((previous) => [...previous.filter((item) => item.projectId !== projectId), ...items]);
   }, []);
 
+  const liveWorkbenchProjectId = !skipRemoteHydration
+    && (route.page === 'project' || route.page === 'requirement' || route.page === 'intake')
+    && daemonProjectIds.includes(route.projectId) ? route.projectId : null;
+
   useEffect(() => {
-    if (skipRemoteHydration || !daemonProjectIds.includes(activeProject.id)
-      || (route.page !== 'project' && route.page !== 'requirement' && route.page !== 'intake')) return;
+    if (!liveWorkbenchProjectId) return;
     const controller = new AbortController();
     const epoch = projectPlanEpoch.current;
-    void fetchWorkbenchProjectPlan(activeProject.id, controller.signal).then(
+    void fetchWorkbenchProjectPlan(liveWorkbenchProjectId, controller.signal).then(
       (plan) => {
         if (!controller.signal.aborted && epoch === projectPlanEpoch.current) {
-          replaceProjectPlan(activeProject.id, plan.groups, plan.requirements);
+          replaceProjectPlan(liveWorkbenchProjectId, plan.groups, plan.requirements);
         }
       },
       (error: unknown) => {
@@ -947,7 +955,7 @@ export function WorkbenchApp({
       },
     );
     return () => controller.abort();
-  }, [activeProject.id, daemonProjectIds, isZh, pushNotice, replaceProjectPlan, route.page, skipRemoteHydration]);
+  }, [isZh, liveWorkbenchProjectId, projectPlanRefresh, pushNotice, replaceProjectPlan, route.page]);
 
   const projectGroups = useMemo(
     () => featureGroups.filter((g) => g.projectId === activeProject.id),
@@ -964,8 +972,7 @@ export function WorkbenchApp({
     [screens, activeProject.id],
   );
 
-  const prototypeProjectId = !skipRemoteHydration && (route.page === 'project' || route.page === 'requirement')
-    && daemonProjectIds.includes(route.projectId) ? route.projectId : null;
+  const prototypeProjectId = route.page === 'intake' ? null : liveWorkbenchProjectId;
   const showProjectPins = route.page === 'requirement';
 
   useEffect(() => {
@@ -998,11 +1005,10 @@ export function WorkbenchApp({
       },
     );
     return () => controller.abort();
-  }, [isZh, prototypeProjectId, pushNotice, showProjectPins]);
+  }, [isZh, pinRefresh, prototypeProjectId, pushNotice, showProjectPins]);
 
   const requirementRoute = route.page === 'requirement' ? route : null;
-  const liveProjectId = !skipRemoteHydration && requirementRoute && daemonProjectIds.includes(requirementRoute.projectId)
-    ? requirementRoute.projectId : null;
+  const liveProjectId = requirementRoute ? liveWorkbenchProjectId : null;
   const liveReqId = requirementRoute?.reqId;
   const liveVersion = requirementRoute?.version ?? 'draft';
   const isLiveReview = requirementRoute?.mode === 'review';
@@ -1055,7 +1061,42 @@ export function WorkbenchApp({
       },
     );
     return () => controller.abort();
-  }, [isZh, liveProjectId, liveReqId, pushNotice, requirementRefresh]);
+  }, [checkpointRefresh, isZh, liveProjectId, liveReqId, pushNotice, requirementRefresh]);
+
+  useProjectFileEvents(liveWorkbenchProjectId, Boolean(liveWorkbenchProjectId), (event) => {
+    switch (event.type) {
+      case 'feature-groups-changed':
+        setProjectPlanRefresh((value) => value + 1);
+        break;
+      case 'requirements-changed':
+        setProjectPlanRefresh((value) => value + 1);
+        setPrototypeRefresh((value) => value + 1);
+        if (!event.reqId || event.reqId === liveReqId || event.previousReqId === liveReqId) {
+          setRequirementRefresh((value) => value + 1);
+        }
+        break;
+      case 'checkpoint-changed':
+        if (event.reqId === liveReqId) setCheckpointRefresh((value) => value + 1);
+        break;
+      case 'pin-changed':
+        setPinRefresh((value) => value + 1);
+        break;
+      case 'share-link-changed':
+        setShareRefresh((value) => value + 1);
+        break;
+      case 'file-changed':
+        if (/\.html?$/iu.test(event.path)) setPrototypeRefresh((value) => value + 1);
+        break;
+    }
+  }, {
+    onReady: () => {
+      setProjectPlanRefresh((value) => value + 1);
+      setRequirementRefresh((value) => value + 1);
+      setPinRefresh((value) => value + 1);
+      setShareRefresh((value) => value + 1);
+      setPrototypeRefresh((value) => value + 1);
+    },
+  });
 
   const activeReq = currentDetail?.item
     ?? projectRequirements.find((item) => item.id === liveReqId)
@@ -1978,8 +2019,7 @@ export function WorkbenchApp({
     [activeReq, currentDetail, feishuGate.accountName, skipRemoteHydration, route, navigate, pushNotice, isZh, botSettings],
   );
 
-  const liveIntakeProjectId = !skipRemoteHydration && route.page === 'intake'
-    && route.projectId === activeProject.id && daemonProjectIds.includes(route.projectId) ? route.projectId : null;
+  const liveIntakeProjectId = route.page === 'intake' ? liveWorkbenchProjectId : null;
   const canWriteNewFeishuDoc = Boolean(liveIntakeProjectId && activeProject.feishuTarget && feishuGate.allowedWrite);
   const canGenerateIntakePrototype = Boolean(liveIntakeProjectId && agents.some((agent) => agent.id === activeAgent && agent.status === 'connected'));
 
@@ -3327,6 +3367,7 @@ export function WorkbenchApp({
           screenId={activeScreen?.projectId === currentDetail.item.projectId ? activeScreen.id : undefined}
           title={currentDetail.item.title[locale]}
           locale={locale}
+          refreshKey={shareRefresh}
           onClose={() => setShareModalOpen(false)}
         />
       )}

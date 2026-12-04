@@ -11,10 +11,11 @@ interface LiveShareLinkModalProps {
   screenId: string | undefined;
   title: string;
   locale: WorkbenchLocale;
+  refreshKey: number;
   onClose: () => void;
 }
 
-export function LiveShareLinkModal({ projectId, reqId, screenId, title, locale, onClose }: LiveShareLinkModalProps) {
+export function LiveShareLinkModal({ projectId, reqId, screenId, title, locale, refreshKey, onClose }: LiveShareLinkModalProps) {
   const isZh = locale === 'zh';
   const [links, setLinks] = useState<ShareLinkDto[] | null>(null);
   const [access, setAccess] = useState<ShareLinkAccess>('team');
@@ -39,7 +40,7 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, title, locale, 
       if (!signal.aborted) setError(failure.message);
     });
     return () => controller.abort();
-  }, [projectId, reqId]);
+  }, [projectId, refreshKey, reqId]);
 
   async function mutate(action: () => Promise<void>) {
     if (mutation.current) return;
@@ -62,7 +63,7 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, title, locale, 
       const { shareLink } = await createWorkbenchShareLink(projectId, {
         reqId, ...(screenId ? { screenId } : {}), access, ttlHours: days * 24,
       });
-      setLinks((existing) => [shareLink, ...(existing ?? [])]);
+      setLinks((existing) => [shareLink, ...(existing ?? []).filter((item) => item.id !== shareLink.id)]);
       setActiveId(shareLink.id);
     });
   }

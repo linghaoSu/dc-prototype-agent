@@ -46,8 +46,18 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   });
   expect(file.ok(), await file.text()).toBeTruthy();
 
+  const events = page.waitForResponse((response) => new URL(response.url()).pathname === `${projectPath}/events`
+    && response.request().resourceType() === 'eventsource' && response.ok());
   await page.goto(path);
+  await events;
   await expect(page.getByText(draftText, { exact: true })).toBeVisible({ timeout: T.long });
+
+  const otherClientText = '结果里显示订单状态。';
+  const otherClientDraft = await page.request.put(`${projectPath}/requirements/orders/draft`, {
+    data: { content: `# 订单查询\n\n## 验收标准\n${draftText}\n\n## 订单详情\n${otherClientText}\n` },
+  });
+  expect(otherClientDraft.ok(), await otherClientDraft.text()).toBeTruthy();
+  await expect(page.getByText(otherClientText, { exact: true })).toBeVisible({ timeout: T.long });
   await screenshot('requirement');
 
   await page.goto(`${path}?mode=prototype&screen=index.html&tab=annotations`);
