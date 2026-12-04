@@ -12,6 +12,17 @@ import type { ApiErrorCode } from '../errors.js';
 
 /** `POST` starts the second scan; `GET|DELETE …/:id` reads or cancels it. */
 export const USER_FEISHU_AUTHORIZE_PATH = '/api/user/feishu/authorize';
+export const FEISHU_WORKBENCH_EXTENSION_SCOPES = {
+  tickets: ['task:task:read', 'task:task:write'],
+  intake: ['im:chat:readonly', 'im:message:readonly'],
+} as const;
+
+export type FeishuAuthorizationExtension = keyof typeof FEISHU_WORKBENCH_EXTENSION_SCOPES;
+
+export function isFeishuAuthorizationExtension(value: unknown): value is FeishuAuthorizationExtension {
+  return value === 'tickets' || value === 'intake';
+}
+
 /** `POST /api/user/feishu/docs/:op` — one of `FEISHU_DOC_OPS` (the `od feishu doc` debug surface). */
 export const USER_FEISHU_DOCS_PATH = '/api/user/feishu/docs';
 /** Hub admins: `GET` lists, `POST` adds, `DELETE` removes a `{ spaceId, parentNodeToken? }` entry. */

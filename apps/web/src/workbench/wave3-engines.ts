@@ -1,3 +1,4 @@
+import type { ProjectFlowResponse } from '@open-design/contracts';
 import type {
   FeatureGroup,
   FeishuCommentItem,
@@ -22,13 +23,14 @@ export const DEFAULT_SKETCH_OVERRIDE: SketchStyleOverride = {
 };
 
 /**
- * Builds a cross-screen User Flow graph for a project using parent hierarchy,
- * shared requirement dependencies, and primary navigation order.
+ * Project overview shows page-to-page relations. The demo data supplies its
+ * own sample flow when a Daemon graph is unavailable in fixture mode.
  */
 export function buildProjectUserFlowGraph(
   groups: readonly FeatureGroup[],
   requirements: readonly RequirementItem[],
   screens: readonly PrototypeScreen[],
+  flow?: ProjectFlowResponse,
 ): UserFlowGraph {
   const groupById = new Map(groups.map((g) => [g.id, g]));
   const reqById = new Map(requirements.map((r) => [r.id, r]));
@@ -48,6 +50,19 @@ export function buildProjectUserFlowGraph(
   });
 
   const screenIds = new Set(screens.map((s) => s.id));
+  if (flow) {
+    const fileByNodeId = new Map(flow.nodes.filter((node) => !node.retired).map((node) => [node.id, node.file]));
+    const edges = flow.edges.flatMap((edge): UserFlowEdge[] => {
+      if (!edge.to || edge.hidden || edge.mergedInto) return [];
+      const fromScreenId = fileByNodeId.get(edge.from);
+      const toScreenId = fileByNodeId.get(edge.to);
+      if (!fromScreenId || !toScreenId || fromScreenId === toScreenId
+        || !screenIds.has(fromScreenId) || !screenIds.has(toScreenId)) return [];
+      return [{ id: edge.id, fromScreenId, toScreenId, label: { zh: edge.label, en: edge.label } }];
+    });
+    return { nodes, edges };
+  }
+
   const edges: UserFlowEdge[] = [];
   const edgeKeys = new Set<string>();
 
@@ -103,6 +118,7 @@ export function runRequirementVerification(
   boundPrototypeData: Record<string, unknown>,
   comments: readonly FeishuCommentItem[],
   pins: readonly LayerPinAnnotation[],
+  commentsChecked = true,
 ): VerificationReport {
   const items: VerificationCheckItem[] = [];
 
@@ -166,19 +182,22 @@ export function runRequirementVerification(
 
   const openComments = comments.filter((c) => c.reqId === requirement.id && !c.resolved);
   const openPins = pins.filter((p) => p.reqId === requirement.id && !p.resolved);
-  const annotationsPassed = openComments.length === 0 && openPins.length === 0;
+  const annotationsPassed = commentsChecked && openComments.length === 0 && openPins.length === 0;
+  const annotationCounts: LocalizedText = annotationsPassed ? {
+    zh: '当前无未解决批注与原位图钉。',
+    en: 'Zero open doc comments or layer pins.',
+  } : {
+    zh: `仍有 ${openComments.length} 条未决文档评论、${openPins.length} 个未解决画布图钉。`,
+    en: `${openComments.length} open comments and ${openPins.length} open pins remain.`,
+  };
   items.push({
     id: 'chk-annotations',
     category: 'annotations',
     passed: annotationsPassed,
     title: { zh: '评审批注与原位图钉收敛', en: 'Review Comments & Pins Resolved' },
-    detail: {
-      zh: annotationsPassed
-        ? '当前无未解决批注与原位图钉。'
-        : `仍有 ${openComments.length} 条未决文档评论、${openPins.length} 个未解决画布图钉。`,
-      en: annotationsPassed
-        ? 'Zero open doc comments or layer pins.'
-        : `${openComments.length} open comments and ${openPins.length} open pins remain.`,
+    detail: commentsChecked ? annotationCounts : {
+      zh: `飞书评论核验尚未完成，当前有 ${openPins.length} 个未解决画布图钉。`,
+      en: `Feishu comments are still unchecked. ${openPins.length} open pins remain.`,
     },
     screenId: openPins[0]?.screenId,
     sectionId: openComments[0]?.sectionId,

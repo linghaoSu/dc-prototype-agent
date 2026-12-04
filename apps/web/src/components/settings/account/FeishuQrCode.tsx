@@ -19,8 +19,8 @@ export function FeishuQrCode({ text, size = 176, label, className }: { text: str
   }, [text]);
   return (
     <svg className={className} role="img" aria-label={label} width={size} height={size} viewBox={`0 0 ${count} ${count}`} shapeRendering="crispEdges" data-testid="feishu-qr-code">
-      <rect width={count} height={count} fill="#fff" />
-      <path d={path} fill="#000" />
+      <rect width={count} height={count} fill="var(--qr-ground)" />
+      <path d={path} fill="var(--qr-ink)" />
     </svg>
   );
 }

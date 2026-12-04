@@ -13,6 +13,7 @@ import type { HubClient, HubHttpResult } from '../../src/auth/hub-client.js';
 import { createUserPrincipal, type Principal } from '../../src/auth/principal.js';
 import type { PrincipalResolver } from '../../src/auth/resolve-principal.js';
 import type { SessionStore } from '../../src/auth/session-store.js';
+import type { WorkspaceDirectoryFetchResult } from '../../src/collab/native-hub-workspace-context.js';
 import type { WorkspaceDesignSystemDefaultRow } from '../../src/db.js';
 import { registerWorkspaceDesignSystemDefaultRoutes } from '../../src/routes/workspace-design-system-default.js';
 
@@ -29,9 +30,10 @@ const user = createUserPrincipal({
   hubUrl: 'https://hub.example.test', controlKey: CONTROL, runtimeKey: null,
 });
 
-async function harness(options: { settings: HubHttpResult; principal?: Principal | null; multiUser?: boolean }) {
+async function harness(options: { settings: HubHttpResult; principal?: Principal | null; multiUser?: boolean; directory?: WorkspaceDirectoryFetchResult }) {
   const rows = new Map<string, WorkspaceDesignSystemDefaultRow>();
   const hubCalls: string[] = [];
+  const catalogCalls: Array<{ workspaceId: string; workspaceMemberId: string }> = [];
   const hub = {
     hubUrl: 'https://hub.example.test',
     me: async () => ({ status: 200, body: { user: { id: 'user-a' }, gitlab: GITLAB } }),
@@ -56,12 +58,22 @@ async function harness(options: { settings: HubHttpResult; principal?: Principal
     }),
     secure: false,
     now: () => 1_700_000_000_000,
-    catalog: async (workspaceId) => [
-      { id: 'dao-style', title: 'Dao', source: 'built-in', status: 'published' },
-      { id: 'user:dce-design-system', title: 'dce', source: 'user', status: 'published', gitlab: { workspaceId: 'g1000' } },
-      { id: 'user:admins-own', title: 'Mine', source: 'user', status: 'published' },
-      { id: 'user:draft', title: 'Draft', source: 'user', status: 'draft' },
-    ].filter(() => workspaceId.length > 0),
+    workspaceDirectory: async () => options.directory ?? {
+      ok: true,
+      items: [
+        { workspaceId: 'g1000', workspaceName: 'Team', workspaceType: 'team', workspaceMemberId: 'team-member', role: 'owner', gitlabAccessLevel: 50, memberStatus: 'active', lifecycleState: 'active' },
+        { workspaceId: 'u7', workspaceName: 'Personal', workspaceType: 'personal', workspaceMemberId: 'personal-member', role: 'owner', gitlabAccessLevel: 50, memberStatus: 'active', lifecycleState: 'active' },
+      ],
+    },
+    catalog: async (scope) => {
+      catalogCalls.push(scope);
+      return [
+        { id: 'dao-style', title: 'Dao', source: 'built-in', status: 'published' },
+        { id: 'user:dce-design-system', title: 'dce', source: 'user', status: 'published', gitlab: { workspaceId: 'g1000' } },
+        { id: 'user:admins-own', title: 'Mine', source: 'user', status: 'published' },
+        { id: 'user:draft', title: 'Draft', source: 'user', status: 'draft' },
+      ];
+    },
     read: (workspaceId) => rows.get(workspaceId) ?? null,
     write: ({ workspaceId, designSystemId, updatedBy, now }) => {
       if (designSystemId === null) rows.delete(workspaceId);
@@ -76,7 +88,7 @@ async function harness(options: { settings: HubHttpResult; principal?: Principal
   const put = (body: unknown, ws = 'g1000') => fetch(`${url}${WORKSPACE_DESIGN_SYSTEM_DEFAULT_PATH(ws)}`, {
     method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
-  return { get, put, rows, hubCalls };
+  return { get, put, rows, hubCalls, catalogCalls };
 }
 
 const TEAM_ADMIN = { status: 200, body: { mergePolicy: 'requires_approval', requiredApprovals: 1, revision: 1, source: 'stored', canEdit: true } } as HubHttpResult;
@@ -142,7 +154,20 @@ describe('workspace default design system', () => {
   it('lets a personal workspace use its owner’s own published design system', async () => {
     const h = await harness({ settings: PERSONAL });
     expect((await h.put({ designSystemId: 'user:admins-own' }, 'u7')).status).toBe(200);
+    expect(h.catalogCalls).toEqual([{ workspaceId: 'u7', workspaceMemberId: 'personal-member' }]);
     expect((await h.put({ designSystemId: 'user:draft' }, 'u7')).status).toBe(422);
+  });
+
+  it('leaves the default unchanged when the directory cannot verify membership', async () => {
+    const missing = await harness({ settings: PERSONAL, directory: { ok: true, items: [] } });
+    expect((await missing.put({ designSystemId: 'user:admins-own' }, 'u7')).status).toBe(403);
+    expect(missing.catalogCalls).toEqual([]);
+    expect(missing.rows.size).toBe(0);
+
+    const offline = await harness({ settings: PERSONAL, directory: { ok: false, items: [], reason: 'network' } });
+    expect((await offline.put({ designSystemId: 'user:admins-own' }, 'u7')).status).toBe(503);
+    expect(offline.catalogCalls).toEqual([]);
+    expect(offline.rows.size).toBe(0);
   });
 
   it('validates the body before asking the hub', async () => {

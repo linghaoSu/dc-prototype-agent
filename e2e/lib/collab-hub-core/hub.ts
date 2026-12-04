@@ -578,6 +578,12 @@ export async function createCollabHubCore(
       const credentialResponse = await credentials.handle(request, { control: identity, runtime: runtimeIdentity, bearer: bearerKey });
       if (credentialResponse) return credentialResponse;
 
+      if (request.method === 'POST' && request.path === '/api/v1/me/feishu/bot/notify' && options.feishuBotNotify) {
+        if (!identity) return json(runtimeIdentity ? 403 : 401, { error: 'control_key_required' });
+        const result = options.feishuBotNotify(await readJson(request));
+        return json(result.status, result.body);
+      }
+
       // --- browser login / daemon auth (F10b wire contract) --------------------
       if (request.path === '/healthz' && request.method === 'GET') {
         return json(200, { ok: true });

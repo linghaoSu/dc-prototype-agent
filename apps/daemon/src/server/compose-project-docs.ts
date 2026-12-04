@@ -29,8 +29,10 @@ import {
 } from '../projects.js';
 import { registerProjectFlowRoutes } from '../routes/project-flow.js';
 import { registerDevHandoffRoutes } from '../routes/project/dev-handoff.js';
+import { notifyWorkbenchRequirementOutcome } from '../routes/project/feishu-bot.js';
 import { registerProjectSpecRoutes } from '../routes/project/spec.js';
 import { registerRequirementsDocRoutes } from '../routes/project/requirements.js';
+import { registerProjectWorkbenchRoutes } from '../routes/project/workbench.js';
 import { createRequirementsFeishuDeps, type FeishuTargetAuthDeps } from '../routes/project/feishu-requirements.js';
 import { registerProjectOutlineRoutes } from '../routes/project/outline.js';
 import { registerSpecSnapshotRoutes } from '../routes/spec-snapshots.js';
@@ -38,6 +40,7 @@ import { loadDesignComponentCatalog } from '../services/design-components/index.
 import { createDevHandoffService } from '../services/dev-handoff/index.js';
 import { loadProjectFlowProvenanceKey } from '../services/project-flow-provenance-key.js';
 import { createProjectFlowService } from '../services/project-flow.js';
+import { capturePublicWorkbenchSnapshot } from '../services/workbench-public-share.js';
 import { createProjectSpecService } from '../services/project-spec/index.js';
 import { createRequirementsDocService } from '../services/requirements-doc/index.js';
 import { createProjectOutlineService } from '../services/project-outline/index.js';
@@ -101,7 +104,7 @@ export interface ProjectDocsComposeContext {
     controlKeyForRequest: (req: unknown) => string | null;
   } | null;
   /** Document-first + Feishu: lazy per-request Hub adapter for confirming Feishu-backed requirements. */
-  requirementsFeishu?: FeishuTargetAuthDeps | null;
+  requirementsFeishu?: (FeishuTargetAuthDeps & { publicOrigin?: string | null }) | null;
 }
 
 export type ProjectDocsServices = Awaited<ReturnType<typeof composeProjectDocs>>;
@@ -266,6 +269,7 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
     },
   });
   const requirementsGitLab = host.requirementsGitLab;
+  const requirementsFeishu = host.requirementsFeishu;
   // One GitLab level lookup per requester and project per minute (the status read asks on every open).
   const memberLevels = new Map<string, { level: number; at: number }>();
   const memberLevelCached = async (actor: RunActor, project: GitLabProjectRecord): Promise<number | null> => {
@@ -310,9 +314,33 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
       if (!actor?.gitlab) return 'no-identity';
       return memberLevelCached(actor, project as unknown as GitLabProjectRecord);
     },
-    ...(host.requirementsFeishu
-      ? { feishuForRequest: (req, res) => createRequirementsFeishuDeps(req, res, host.requirementsFeishu!) }
+    ...(requirementsFeishu
+      ? {
+          feishuForRequest: (req, res) => createRequirementsFeishuDeps(req, res, requirementsFeishu),
+          notifyRequirementOutcome: (req, context, result) => notifyWorkbenchRequirementOutcome({
+            ...requirementsFeishu,
+            db: host.db,
+            emitProjectEvent: host.emitProjectEvent,
+          }, req, context.projectId, result, () => requirementsDocService.pages(context)),
+        }
       : {}),
+  });
+  registerProjectWorkbenchRoutes(host.app, {
+    ...projectCaptureRouteDeps,
+    requirementsDoc: requirementsDocService,
+    multiUser: host.multiUser,
+    emitProjectEvent: (projectId, payload) => { host.emitProjectEvent(projectId, payload); },
+    callerDisplayName: (req) => {
+      const actor = host.projectActorForRequest(req);
+      return actor ? actor.displayName || actor.username || null : null;
+    },
+    callerUserId: (req) => host.projectActorForRequest(req)?.hubUserId ?? null,
+    awaitGitLabCloneReady: (req, project) => host.gitlabWarm.ready(req, project),
+    captureShareSnapshot: async (context, project, page) => {
+      const status = await requirementsDocService.status(context);
+      if (!status.team) await host.projectHistory.flushEdits(project.id, context.actor);
+      return capturePublicWorkbenchSnapshot({ history: host.projectHistory, context, project, status, ...(page ? { page } : {}) });
+    },
   });
   // Project outline: files grouped by purpose; curation is the append-only log
   // `.od-outline/log/` (versioned with the project, written only here, one

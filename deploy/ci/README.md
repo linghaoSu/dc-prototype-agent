@@ -19,6 +19,11 @@ before publishing the Release. New GHCR packages start private. The package
 owner sets visibility once for each role and reruns publication if the
 first run stops at that check.
 
+The release also carries an OCI archive for each digest. Archives over 512 MiB
+include 32 MiB parts so site runners can transfer them in parallel. The receiver
+checks each part, the assembled archive checksum, and the image manifest digest
+before importing the image into a site registry.
+
 GitLab's deployment pipeline reads the published asset and applies its digests
 to the configured Kubernetes namespace. Its deployment configuration owns
 cluster access, rollout verification and the selected environment. The source

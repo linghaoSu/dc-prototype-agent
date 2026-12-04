@@ -23,6 +23,7 @@ import {
   ADMIN_FEISHU_WRITE_ALLOWLIST_PATH,
   FEISHU_DOC_ERROR_CODES,
   FEISHU_LINK_ERROR_CODES,
+  isFeishuAuthorizationExtension,
   isFeishuDocOp,
   pickFeishuAuthorizeSession,
   USER_FEISHU_AUTHORIZE_PATH,
@@ -195,11 +196,18 @@ export function registerFeishuLinkRoutes(app: Express, deps: RegisterFeishuLinkR
     res.json(session);
   };
 
-  app.post(USER_FEISHU_AUTHORIZE_PATH, async (req, res) => {
-    req.resume();
+  app.post(USER_FEISHU_AUTHORIZE_PATH, express.json({ limit: '1kb' }), async (req, res) => {
     const ctx = target(req, res);
     if (!ctx) return;
-    const result = await ctx.target.hub.feishu!(ctx.target.controlKey, { method: 'POST', path: '/authorize', body: {} });
+    const extension = (req.body as { extension?: unknown } | undefined)?.extension;
+    if (extension !== undefined && !isFeishuAuthorizationExtension(extension)) {
+      return sendApiError(res, 400, 'FEISHU_INVALID_REQUEST', 'extension must be tickets or intake');
+    }
+    const result = await ctx.target.hub.feishu!(ctx.target.controlKey, {
+      method: 'POST',
+      path: '/authorize',
+      body: extension ? { extension } : {},
+    });
     if (!is2xx(result)) return failDoc(res, ctx, result);
     sendAuthorize(res, result);
   });

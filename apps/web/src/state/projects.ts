@@ -689,7 +689,7 @@ export async function createProject(
     projectLocationId?: string;
     skillId: string | null;
     skillCatalogScope?: LocalCatalogScope | null;
-    designSystemId: string | null;
+    designSystemId?: string | null;
     designSystemCatalogScope?: LocalCatalogScope | null;
     pendingPrompt?: string;
     metadata?: ProjectMetadata;

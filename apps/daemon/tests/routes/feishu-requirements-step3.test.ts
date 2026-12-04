@@ -386,6 +386,11 @@ describe('Feishu Step 3: preview-before-write, write, confirm freeze + snapshot,
       { spaceId: 'sp_1', nodeToken: 'wikcn_orders', docToken: 'doxcn_orders', url: 'https://feishu.cn/wiki/wikcn_orders', title: '订单审批', versions: [] },
     );
 
+    const unconfirmedDoc = await h.call('GET', '/api/projects/p1/requirements/orders/feishu/doc');
+    expect(unconfirmedDoc.status).toBe(200);
+    expect(unconfirmedDoc.body.drift).toEqual({ checked: false, drifted: false, confirmedVersion: null, changedSections: [] });
+    expect(unconfirmedDoc.body.snapshotDrift).toBeNull();
+
     const sha = requirementsContentSha(DRAFT_MD);
     const confirmRes = await h.call('POST', '/api/projects/p1/requirements/orders/confirm', {
       mode: 'direct',
@@ -422,7 +427,7 @@ describe('Feishu Step 3: preview-before-write, write, confirm freeze + snapshot,
     // Check /feishu/doc before any edits -> no drift, snapshot intact.
     const cleanDoc = await h.call('GET', '/api/projects/p1/requirements/orders/feishu/doc');
     expect(cleanDoc.status).toBe(200);
-    expect(cleanDoc.body.drift).toEqual({ drifted: false, confirmedVersion: 1, changedSections: [] });
+    expect(cleanDoc.body.drift).toEqual({ checked: true, drifted: false, confirmedVersion: 1, changedSections: [] });
     expect(cleanDoc.body.snapshotDrift).toEqual({ version: 1, checked: true, missing: false, drifted: false, changedSections: [] });
 
     // Simulate human edits in parent doc AND in child snapshot copy.
@@ -445,6 +450,7 @@ describe('Feishu Step 3: preview-before-write, write, confirm freeze + snapshot,
     const driftedDoc = await h.call('GET', '/api/projects/p1/requirements/orders/feishu/doc');
     expect(driftedDoc.status).toBe(200);
     expect(driftedDoc.body.drift).toEqual({
+      checked: true,
       drifted: true,
       confirmedVersion: 1,
       changedSections: [

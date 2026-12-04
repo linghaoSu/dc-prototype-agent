@@ -46,6 +46,7 @@ import { designSystemLogicalResourceId } from '../design-systems/workspace-team-
 import { sendApiError } from '../http/api-errors.js';
 import { readNativeHubControlApiContext } from '../integrations/native-hub-context.js';
 import { recordWorkspaceAuthorityDecision, recordWorkspaceAuthorityInvalidation, recordWorkspaceAuthoritySuppressedRequest } from '../metrics/workspace-authority.js';
+import { teamShareProjectId } from '../routes/share.js';
 import type { WorkspaceCollabContext } from '@open-design/contracts';
 import path from 'node:path';
 
@@ -334,6 +335,7 @@ export async function composeWorkspaceAuthority(host: WorkspaceAuthorityComposeC
         })),
       debug: process.env.OD_AUTHORITY_DEBUG === '1',
       projectWorkspaceId: (projectId) => getWorkspaceProjectByProjectId(host.db, projectId)?.workspaceId ?? null,
+      shareProjectId: (pathname) => teamShareProjectId(host.db, pathname),
     });
   }
   const verifyExplicitWorkspaceRequestContext = async (input: {

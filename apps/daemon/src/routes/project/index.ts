@@ -109,7 +109,7 @@ import {
 } from '../../plugins/index.js';
 import type { RouteDeps } from '../../server-context.js';
 import { listSkills } from '../../skills.js';
-import { isGitLabBacked, isReservedProjectFilePath, isSafeId, mimeFor, patchArtifactManifestMetadata, reconcileHtmlArtifactManifest, validateProjectPath } from '../../projects.js';
+import { InvalidProjectPathError, isGitLabBacked, isReservedProjectFilePath, isSafeId, mimeFor, patchArtifactManifestMetadata, reconcileHtmlArtifactManifest, validateProjectPath } from '../../projects.js';
 import { registerProjectConformanceRoutes } from './conformance.js';
 import type { DesignConformanceService } from '../../services/design-conformance/index.js';
 import {
@@ -8479,6 +8479,7 @@ export function registerProjectFileRoutes(app: Express, ctx: RegisterProjectFile
         await ensureProject(PROJECTS_DIR, req.params.id, uploadProject?.metadata, { actor: actorOf(req) });
         if (req.file) {
           try {
+            if (rejectInternalVersionPath(res, req.body?.name)) return;
             const buf = await fs.promises.readFile(req.file.path);
             // A caller-supplied `name` may carry an intentional subdirectory
             // (e.g. "imagery/hero.png" from the design-kit uploader). Preserve it
@@ -8686,6 +8687,9 @@ export function registerProjectFileRoutes(app: Express, ctx: RegisterProjectFile
         res.json(body);
       } catch (err: any) {
         const message = String(err?.message || err);
+        if (err instanceof InvalidProjectPathError) {
+          return sendApiError(res, 400, 'BAD_REQUEST', message);
+        }
         if (/^invalid (source|versionSource);/u.test(message)) {
           return sendApiError(res, 400, 'BAD_REQUEST', message);
         }

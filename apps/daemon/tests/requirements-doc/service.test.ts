@@ -16,6 +16,8 @@ import {
   isRequirementsVersionPath,
   pageDesignedFromRecord,
   requirementsContentSha,
+  requirementsDraftPath,
+  requirementsMetaPath,
   requirementsVersionPath,
   type PublishResult,
 } from '@open-design/contracts';
@@ -44,12 +46,13 @@ const historyTitles: string[] = [];
 // The fake team version: which version files it holds (set by "merging").
 let teamFiles = new Map<string, string>();
 
-function service(opts: { team: boolean }) {
+function service(opts: { team: boolean; beforeWrite?: (name: string) => void }) {
   return createRequirementsDocService({
     projectsRoot: root,
     multiUser: opts.team,
     readProjectFile: async (_root, _id, name) => ({ buffer: await readFile(path.join(dir, name)) }),
     writeProjectFile: async (_root, _id, name, body) => {
+      opts.beforeWrite?.(name);
       await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
       await writeFile(path.join(dir, name), body);
     },
@@ -118,6 +121,41 @@ beforeEach(async () => {
   teamFiles = new Map();
 });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+
+describe('Feishu group intake drafts', () => {
+  const message = { id: 'a'.repeat(64), text: '增加订单导出\n需要支持按状态筛选。' };
+  const reqId = 'feishu-' + message.id.slice(0, 32);
+
+  it('resumes an interrupted draft creation and preserves subsequent edits on retry', async () => {
+    const c = ctx(null, false);
+    const draftPath = requirementsDraftPath(reqId);
+    let interrupt = true;
+    const svc = service({ team: false, beforeWrite: (name) => {
+      if (interrupt && name === draftPath) throw new Error('fixture interrupted draft write');
+    } });
+    await expect(svc.createFeishuIntakeDraft(c, message)).rejects.toThrow('fixture interrupted');
+    const meta = JSON.parse(await readFile(path.join(dir, requirementsMetaPath(reqId)), 'utf8'));
+    expect(meta.feishuIntakeId).toBe(message.id);
+    expect(historyTitles).toHaveLength(0);
+
+    interrupt = false;
+    await expect(svc.createFeishuIntakeDraft(c, message)).resolves.toMatchObject({ id: reqId, title: '增加订单导出' });
+    expect(await readFile(path.join(dir, draftPath), 'utf8')).toContain('需要支持按状态筛选。');
+    await writeFile(path.join(dir, draftPath), '# 订单导出\n已补充 CSV 格式。\n');
+
+    await expect(svc.createFeishuIntakeDraft(c, message)).resolves.toMatchObject({ id: reqId });
+    expect(await readFile(path.join(dir, draftPath), 'utf8')).toContain('已补充 CSV 格式。');
+    expect((await svc.list(c)).requirements.filter((row) => row.id === reqId)).toHaveLength(1);
+  });
+
+  it('refuses to replace a requirement already using the receipt-derived id', async () => {
+    const c = ctx(null, false);
+    const svc = service({ team: false });
+    await svc.create(c, { id: reqId, title: 'Existing requirement', content: V1 });
+    await expect(svc.createFeishuIntakeDraft(c, message)).rejects.toMatchObject({ code: 'REQ_EXISTS' });
+    expect(await readFile(path.join(dir, requirementsDraftPath(reqId)), 'utf8')).toBe(V1);
+  });
+});
 
 describe('local project (no team version)', () => {
   it('authored before any page: none → draft → confirm directly → edit → v2 supersedes v1', async () => {

@@ -61,6 +61,15 @@ export interface FakeGitLabMergeRequest {
   blocked: boolean;
 }
 
+interface FakeGitLabIssue {
+  iid: number;
+  title: string;
+  description: string;
+  labels: string[];
+  state: 'opened' | 'closed';
+  web_url: string;
+}
+
 export interface FakeGitLab {
   url: string;
   root: string;
@@ -151,6 +160,7 @@ export async function startFakeGitLab(options: StartFakeGitLabOptions): Promise<
   const groups = new Map<number, { id: number; full_path: string; visibility: 'private' | 'internal' | 'public'; members: Map<number, number> }>();
   const protectedRules = new Map<string, Map<string, { push: number; merge: number }>>(); // project → branch name → levels
   const mrs: FakeGitLabMergeRequest[] = [];
+  const issues = new Map<number, FakeGitLabIssue[]>();
   const mergeLog: FakeGitLab['mergeLog'] = [];
   let nextIid = 1;
   let metadata = { version: '17.6.0-ce', enterprise: false };
@@ -426,6 +436,32 @@ export async function startFakeGitLab(options: StartFakeGitLabOptions): Promise<
         protectedRules.get(project.pathWithNamespace)?.delete(name);
         await writeProtectHook(project);
         return json(204, null);
+      }
+    }
+    if (sub === 'issues' && method === 'POST') {
+      const input = (body ?? {}) as { title?: string; description?: string; labels?: string };
+      if (!input.title?.trim()) return json(400, { message: 'Missing issue title' });
+      const records = issues.get(project.id) ?? [];
+      const iid = records.length + 1;
+      const issue: FakeGitLabIssue = {
+        iid, title: input.title, description: input.description ?? '', state: 'opened',
+        labels: input.labels ? input.labels.split(',') : [],
+        web_url: `${address()}/${project.pathWithNamespace}/-/issues/${iid}`,
+      };
+      records.push(issue);
+      issues.set(project.id, records);
+      return json(201, issue);
+    }
+    if ((m = /^issues\/(\d+)$/u.exec(sub))) {
+      const issue = issues.get(project.id)?.[Number(m[1]) - 1];
+      if (!issue) return json(404, { message: '404 Issue Not Found' });
+      if (method === 'GET') return json(200, issue);
+      if (method === 'PUT') {
+        const input = (body ?? {}) as { labels?: string; state_event?: 'close' | 'reopen' };
+        if (typeof input.labels === 'string') issue.labels = input.labels.split(',').filter(Boolean);
+        if (input.state_event === 'close') issue.state = 'closed';
+        if (input.state_event === 'reopen') issue.state = 'opened';
+        return json(200, issue);
       }
     }
     if (sub === 'merge_requests' && method === 'GET') {

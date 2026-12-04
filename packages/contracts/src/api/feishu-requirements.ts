@@ -172,6 +172,8 @@ export interface FeishuRequirementDriftSection {
 }
 
 export interface FeishuRequirementDrift {
+  /** Whether the confirmed version contains Feishu fingerprints to compare. */
+  checked?: boolean;
   drifted: boolean;
   confirmedVersion: number | null;
   changedSections: FeishuRequirementDriftSection[];

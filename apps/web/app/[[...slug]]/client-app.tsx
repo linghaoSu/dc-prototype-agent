@@ -2,11 +2,13 @@
 
 import dynamic from 'next/dynamic';
 import { DESIGN_LOOM_PRODUCT } from '@open-design/contracts';
+import { useEffect, useState } from 'react';
 
 import { installErrorHandlers } from '../../src/analytics/error-tracking';
 import { LoginGate } from '../../src/components/auth/LoginGate';
 import { MatrixLoader } from '../../src/components/MatrixLoader';
 import { installWebObservability } from '../../src/observability/install';
+import { parseRoute, parseWorkbenchShareToken } from '../../src/router';
 import { installPrincipalGate } from '../../src/runtime/auth/principal-gate';
 import { installChatScrollExperiments } from '../../src/runtime/chat-scroll-experiments';
 import { installChatScrollTakeover } from '../../src/runtime/chat-scroll-takeover';
@@ -47,6 +49,15 @@ installChatScrollTakeover();
 // 操作说明(怎么开、怎么关、开了会失去什么)写在模块顶部的 docblock 里。
 installChatScrollExperiments();
 
+function AppLoading() {
+  return (
+    <div className="od-loading-shell">
+      <MatrixLoader />
+      <span>Loading {DESIGN_LOOM_PRODUCT.name}…</span>
+    </div>
+  );
+}
+
 // The product is a fully client-driven SPA — every component reads
 // localStorage, window.location, etc. — so we opt out of static-time
 // rendering for the entire tree. This keeps `next build --output export`
@@ -57,40 +68,55 @@ const App = dynamic(() => import('../../src/App').then((m) => m.App), {
   // Keeps the `od-loading-shell` class on the outer node: the white-screen
   // detector filters this whole subtree out by that class when deciding
   // whether the app really mounted (`src/observability/white-screen.ts`).
-  loading: () => (
-    <div className="od-loading-shell">
-      <MatrixLoader />
-      <span>Loading {DESIGN_LOOM_PRODUCT.name}…</span>
-    </div>
-  ),
+  loading: AppLoading,
 });
 
 const WorkbenchApp = dynamic(
   () => import('../../src/workbench/WorkbenchApp').then((m) => m.WorkbenchApp),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="od-loading-shell">
-        <MatrixLoader />
-        <span>Loading {DESIGN_LOOM_PRODUCT.name}…</span>
-      </div>
-    ),
-  },
+  { ssr: false, loading: AppLoading },
 );
 
-function shouldUseLegacyShell(): boolean {
-  if (typeof window === 'undefined') return false;
-  const search = new URLSearchParams(window.location.search);
-  if (search.get('legacy') === '1') return true;
-  if (window.location.pathname.startsWith('/share/')) return true;
-  return false;
+const SharedWorkbenchView = dynamic(
+  () => import('../../src/workbench/views/SharedWorkbenchView').then((m) => m.SharedWorkbenchView),
+  { ssr: false, loading: AppLoading },
+);
+
+function shouldUseLegacyShell(pathname: string, search: string): boolean {
+  if (new URLSearchParams(search).get('legacy') === '1') return true;
+
+  // Conversation, file, review, and design-system links also open directly
+  // from bookmarks and other clients that use the existing project router.
+  try {
+    const route = parseRoute(pathname);
+    if (route.kind === 'project') {
+      return Boolean(route.conversationId || route.fileName || route.review !== undefined);
+    }
+    return route.kind === 'design-system-create'
+      || route.kind === 'design-system-detail'
+      || (route.kind === 'home' && route.view === 'design-systems');
+  } catch (error) {
+    if (error instanceof URIError) return false;
+    throw error;
+  }
 }
 
 // F12b: on a multi-user daemon the gate holds the SPA back until `/api/auth/me`
 // reports a principal (hot session expiry, `principal: null` at boot, hub 503).
 // Local mode passes straight through.
 export function ClientApp() {
-  const useLegacy = shouldUseLegacyShell();
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
+
+  // The exported HTML is shared by all URLs. Hydrate the same loading shell
+  // before routing by the browser's actual location.
+  if (!hydrated) return <AppLoading />;
+
+  const { pathname, search } = window.location;
+  const shareToken = parseWorkbenchShareToken(pathname);
+  if (shareToken) return <SharedWorkbenchView key={shareToken} token={shareToken} />;
+  const useLegacy = shouldUseLegacyShell(pathname, search);
   return (
     <LoginGate>
       {useLegacy ? <App /> : <WorkbenchApp />}

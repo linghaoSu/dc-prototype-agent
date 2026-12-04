@@ -1,0 +1,605 @@
+import type { Express, Request, Response } from 'express';
+import {
+  isDraftPrototypeData,
+  isLocalizedTextDto,
+  isValidRequirementId,
+  isWorkbenchRequirementSectionDto,
+  type ApiErrorCode,
+  type DraftCheckpointCreateRequest,
+  type DraftCheckpointRollbackRequest,
+  type DraftCheckpointTrigger,
+  type FeatureGroupCreateRequest,
+  type FeatureGroupsBulkPutRequest,
+  type FeatureGroupUpdateRequest,
+  type JsonValue,
+  type PinReplyCreateRequest,
+  type ShareLinkCreateRequest,
+  type WorkbenchMemoryCreateRequest,
+  type WorkbenchPinCreateRequest,
+  type WorkbenchPinUpdateRequest,
+} from '@open-design/contracts';
+
+import { projectCaptureRouteContext, type ProjectCaptureRouteAuthorityDeps } from '../spec-snapshots.js';
+import { workspaceResourceContextFromRequest } from '../../collab/workspace-resource-mutation.js';
+import { NativeWorkspaceAuthorityError } from '../../services/native-workspace-authority.js';
+import {
+  RequirementsDocError,
+  type RequirementsDocContext,
+  type RequirementsDocService,
+} from '../../services/requirements-doc/index.js';
+import type { PublicWorkbenchSnapshot } from '../../services/workbench-public-share.js';
+import {
+  createFeatureGroup,
+  createRequirementCheckpoint,
+  createShareLink,
+  createWorkbenchMemory,
+  createWorkbenchPin,
+  createWorkbenchPinReply,
+  deleteFeatureGroup,
+  deleteShareLink,
+  deleteWorkbenchMemory,
+  deleteWorkbenchPin,
+  getRequirementCheckpoint,
+  getWorkbenchPin,
+  listFeatureGroups,
+  listRequirementCheckpoints,
+  listShareLinks,
+  listWorkbenchMemories,
+  listWorkbenchPins,
+  replaceFeatureGroups,
+  updateFeatureGroup,
+  updateWorkbenchPin,
+} from '../../storage/workbench-store.js';
+
+export interface RegisterProjectWorkbenchRoutesDeps extends ProjectCaptureRouteAuthorityDeps {
+  requirementsDoc: RequirementsDocService;
+  multiUser: boolean;
+  emitProjectEvent?: (projectId: string, payload: Record<string, unknown>) => unknown;
+  callerDisplayName?: (req: Request) => string | null;
+  callerUserId?: (req: Request) => string | null;
+  awaitGitLabCloneReady?: (req: Request, project: { id: string; metadata?: unknown }) => Promise<void>;
+  captureShareSnapshot?: (context: RequirementsDocContext, project: { id: string; metadata?: Record<string, unknown> | null }, page?: string) => Promise<PublicWorkbenchSnapshot>;
+}
+
+const VALID_CHECKPOINT_TRIGGERS = new Set<DraftCheckpointTrigger>(['ai_chat', 'manual_edit', 'rollback', 'lock']);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isPercent(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjectWorkbenchRoutesDeps): void {
+  const { authorize, contextFor } = projectCaptureRouteContext(ctx);
+  const { sendApiError } = ctx.http;
+
+  const failure = (res: Response, error: unknown) => {
+    if (error instanceof RequirementsDocError) {
+      res.status(error.status).json({ error: { code: error.code, message: error.message }, ...error.extra });
+      return;
+    }
+    if (error instanceof NativeWorkspaceAuthorityError) {
+      return sendApiError(res, error.status, error.code, error.message);
+    }
+    const coded = error as { code?: unknown; status?: unknown; message?: unknown; details?: unknown; retryable?: unknown };
+    if (coded?.code === 'SQLITE_CONSTRAINT_PRIMARYKEY' || coded?.code === 'SQLITE_CONSTRAINT_UNIQUE') {
+      return sendApiError(res, 409, 'CONFLICT', 'id already exists');
+    }
+    if (typeof coded?.code === 'string' && typeof coded.status === 'number' && coded.status >= 400 && coded.status < 600) {
+      return sendApiError(res, coded.status, coded.code as ApiErrorCode, typeof coded.message === 'string' ? coded.message : 'request refused', {
+        ...(coded.details !== undefined ? { details: coded.details as JsonValue } : {}),
+        ...(typeof coded.retryable === 'boolean' ? { retryable: coded.retryable } : {}),
+      });
+    }
+    console.warn('[workbench] request failed:', error instanceof Error ? `${error.name}: ${error.message}` : String(error));
+    return sendApiError(res, 500, 'INTERNAL_ERROR', 'The workbench request could not be completed.');
+  };
+
+  type Project = { id: string; metadata?: Record<string, unknown> | null };
+  type AccessMode = 'read' | 'writeFiles' | 'comment';
+
+  const handle = (
+    access: AccessMode,
+    operation: (req: Request, res: Response, context: RequirementsDocContext, project: Project) => Promise<unknown>,
+    opts: { reqScoped?: boolean } = {},
+  ) => async (req: Request, res: Response) => {
+    const id = String(req.params.id);
+    const reqId = opts.reqScoped ? String(req.params.reqId ?? '') : undefined;
+    if (reqId !== undefined && !isValidRequirementId(reqId)) {
+      return sendApiError(res, 400, 'REQ_INVALID_ID', 'invalid requirement id');
+    }
+    const project = ctx.projectStore.getProject(ctx.db, id) as Project | null;
+    if (!project) return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
+    try {
+      const authOpts = access === 'read'
+        ? { mode: 'read' as const, allowNavigationQuery: true }
+        : { mode: 'write' as const, capability: access };
+      const workspace = await authorize(req, res, id, authOpts);
+      if (workspace === false) return;
+      if (project.metadata?.teamMirrorRevokedAt) {
+        return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'not found');
+      }
+      await ctx.awaitGitLabCloneReady?.(req, project);
+      res.setHeader('Cache-Control', 'private, no-store');
+      const context = contextFor(req, project, workspace) as RequirementsDocContext;
+      return await operation(req, res, reqId !== undefined ? { ...context, reqId } : context, project);
+    } catch (error) {
+      return failure(res, error);
+    }
+  };
+
+  // ---- Feature Groups ----
+
+  app.get('/api/projects/:id/feature-groups', handle('read', async (_req, res, context) => {
+    return res.json({ groups: listFeatureGroups(ctx.db, context.projectId) });
+  }));
+
+  app.put('/api/projects/:id/feature-groups', handle('writeFiles', async (req, res, context) => {
+    const body = (req.body ?? {}) as Partial<FeatureGroupsBulkPutRequest>;
+    if (!Array.isArray(body.groups)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'groups array is required');
+    }
+    const groupIds = new Set<string>();
+    const normalized: FeatureGroupsBulkPutRequest['groups'] = [];
+    for (const g of body.groups) {
+      if (!isPlainRecord(g) || typeof g.id !== 'string' || !g.id.trim() || !isLocalizedTextDto(g.name)
+        || !(g.name.zh.trim() || g.name.en.trim()) || typeof g.order !== 'number' || !Number.isFinite(g.order)) {
+        return sendApiError(res, 400, 'BAD_REQUEST', 'each group requires id, name { zh, en }, and finite order');
+      }
+      const id = g.id.trim();
+      if (groupIds.has(id)) return sendApiError(res, 409, 'CONFLICT', 'feature group id already exists');
+      groupIds.add(id);
+      normalized.push({ id, name: g.name, order: g.order });
+    }
+    const groups = replaceFeatureGroups(ctx.db, context.projectId, normalized);
+    ctx.emitProjectEvent?.(context.projectId, { type: 'feature-groups-changed', projectId: context.projectId, at: Date.now() });
+    return res.json({ groups });
+  }));
+
+  app.post('/api/projects/:id/feature-groups', handle('writeFiles', async (req, res, context) => {
+    const body = (req.body ?? {}) as Partial<FeatureGroupCreateRequest>;
+    if (!isLocalizedTextDto(body.name) || !(body.name.zh.trim() || body.name.en.trim())) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'a non-empty name { zh, en } is required');
+    }
+    if (body.id !== undefined && (typeof body.id !== 'string' || !body.id.trim())) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'id must be a non-empty string');
+    }
+    if (body.order !== undefined && (typeof body.order !== 'number' || !Number.isFinite(body.order))) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'order must be a finite number');
+    }
+    const group = createFeatureGroup(ctx.db, context.projectId, {
+      ...(body.id !== undefined ? { id: body.id.trim() } : {}),
+      name: body.name,
+      ...(body.order !== undefined ? { order: body.order } : {}),
+    });
+    ctx.emitProjectEvent?.(context.projectId, { type: 'feature-groups-changed', projectId: context.projectId, at: Date.now() });
+    return res.status(201).json({ group });
+  }));
+
+  app.patch('/api/projects/:id/feature-groups/:groupId', handle('writeFiles', async (req, res, context) => {
+    const groupId = String(req.params.groupId ?? '').trim();
+    if (!groupId) return sendApiError(res, 400, 'BAD_REQUEST', 'invalid groupId');
+    const body = (req.body ?? {}) as Partial<FeatureGroupUpdateRequest>;
+    if (body.name === undefined && body.order === undefined) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'nothing to change');
+    }
+    if (body.name !== undefined && (!isLocalizedTextDto(body.name) || !(body.name.zh.trim() || body.name.en.trim()))) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'name must be a non-empty { zh, en }');
+    }
+    if (body.order !== undefined && (typeof body.order !== 'number' || !Number.isFinite(body.order))) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'order must be a finite number');
+    }
+    const group = updateFeatureGroup(ctx.db, context.projectId, groupId, {
+      ...(body.name !== undefined ? { name: body.name } : {}),
+      ...(body.order !== undefined ? { order: body.order } : {}),
+    });
+    if (!group) return sendApiError(res, 404, 'FEATURE_GROUP_NOT_FOUND', 'feature group not found');
+    ctx.emitProjectEvent?.(context.projectId, { type: 'feature-groups-changed', projectId: context.projectId, at: Date.now() });
+    return res.json({ group });
+  }));
+
+  app.delete('/api/projects/:id/feature-groups/:groupId', handle('writeFiles', async (req, res, context) => {
+    const groupId = String(req.params.groupId ?? '').trim();
+    if (!groupId) return sendApiError(res, 400, 'BAD_REQUEST', 'invalid groupId');
+    const deleted = deleteFeatureGroup(ctx.db, context.projectId, groupId);
+    if (!deleted) return sendApiError(res, 404, 'FEATURE_GROUP_NOT_FOUND', 'feature group not found');
+    ctx.emitProjectEvent?.(context.projectId, { type: 'feature-groups-changed', projectId: context.projectId, at: Date.now() });
+    return res.json({ ok: true });
+  }));
+
+  // Draft checkpoints contain a private working draft on multi-user daemons.
+  const privateWorkbenchOwner = (context: RequirementsDocContext, res: Response) => {
+    const ownerId = ctx.multiUser ? context.actor?.hubUserId ?? null : '';
+    if (ownerId === null) sendApiError(res, 401, 'UNAUTHORIZED', 'Sign in to access personal workbench data.');
+    return ownerId;
+  };
+
+  app.get('/api/projects/:id/requirements/:reqId/checkpoints', handle('read', async (_req, res, context) => {
+    const reqId = context.reqId!;
+    const ownerId = privateWorkbenchOwner(context, res);
+    if (ownerId === null) return;
+    if (!(await ctx.requirementsDoc.exists(context, reqId))) {
+      return sendApiError(res, 404, 'REQ_NOT_FOUND', `requirement ${reqId} does not exist`);
+    }
+    return res.json({ checkpoints: listRequirementCheckpoints(ctx.db, context.projectId, reqId, ownerId) });
+  }, { reqScoped: true }));
+
+  app.post('/api/projects/:id/requirements/:reqId/checkpoints', handle('writeFiles', async (req, res, context) => {
+    const reqId = context.reqId!;
+    const ownerId = privateWorkbenchOwner(context, res);
+    if (ownerId === null) return;
+    if (!(await ctx.requirementsDoc.exists(context, reqId))) {
+      return sendApiError(res, 404, 'REQ_NOT_FOUND', `requirement ${reqId} does not exist`);
+    }
+    const body = (req.body ?? {}) as Partial<DraftCheckpointCreateRequest>;
+    if (typeof body.label !== 'string' || !body.label.trim()) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'label is required');
+    }
+    if (!Array.isArray(body.sectionsSnapshot) || !body.sectionsSnapshot.every(isWorkbenchRequirementSectionDto)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'sectionsSnapshot must be an array of valid sections');
+    }
+    if (body.trigger !== undefined && !VALID_CHECKPOINT_TRIGGERS.has(body.trigger)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'invalid checkpoint trigger');
+    }
+    if (body.prototypeDataSnapshot !== undefined && !isDraftPrototypeData(body.prototypeDataSnapshot)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'prototypeDataSnapshot must be a screen data map');
+    }
+    if (body.pinsSnapshot !== undefined && !Array.isArray(body.pinsSnapshot)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'pinsSnapshot must be an array');
+    }
+    if (body.draftMarkdown !== undefined && body.draftMarkdown !== null && typeof body.draftMarkdown !== 'string') {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'draftMarkdown must be a string or null');
+    }
+    const checkpoint = createRequirementCheckpoint(ctx.db, context.projectId, reqId, ownerId, {
+      label: body.label.trim(),
+      ...(typeof body.summary === 'string' ? { summary: body.summary } : {}),
+      ...(body.trigger !== undefined ? { trigger: body.trigger } : {}),
+      sectionsSnapshot: body.sectionsSnapshot,
+      ...(body.prototypeDataSnapshot !== undefined ? { prototypeDataSnapshot: body.prototypeDataSnapshot } : {}),
+      pinsSnapshot: body.pinsSnapshot ?? listWorkbenchPins(ctx.db, context.projectId, { reqId }),
+      ...(body.draftMarkdown !== undefined ? { draftMarkdown: body.draftMarkdown } : {}),
+      ...(typeof body.feishuSynced === 'boolean' ? { feishuSynced: body.feishuSynced } : {}),
+    });
+    if (!ctx.multiUser) ctx.emitProjectEvent?.(context.projectId, {
+      type: 'checkpoint-changed',
+      projectId: context.projectId,
+      reqId,
+      checkpointId: checkpoint.id,
+      action: 'created',
+      at: Date.now(),
+    });
+    return res.status(201).json({ checkpoint });
+  }, { reqScoped: true }));
+
+  app.post('/api/projects/:id/requirements/:reqId/checkpoints/:checkpointId/rollback', handle('writeFiles', async (req, res, context) => {
+    const reqId = context.reqId!;
+    const ownerId = privateWorkbenchOwner(context, res);
+    if (ownerId === null) return;
+    const checkpointId = String(req.params.checkpointId ?? '').trim();
+    if (!checkpointId) return sendApiError(res, 400, 'BAD_REQUEST', 'invalid checkpointId');
+    if (!(await ctx.requirementsDoc.exists(context, reqId))) {
+      return sendApiError(res, 404, 'REQ_NOT_FOUND', `requirement ${reqId} does not exist`);
+    }
+    const checkpoint = getRequirementCheckpoint(ctx.db, context.projectId, reqId, ownerId, checkpointId);
+    if (!checkpoint) {
+      return sendApiError(res, 404, 'WORKBENCH_CHECKPOINT_NOT_FOUND', 'checkpoint not found');
+    }
+    const input = (req.body ?? {}) as DraftCheckpointRollbackRequest;
+    const status = await ctx.requirementsDoc.saveDraft(context, {
+      ...(checkpoint.draftMarkdown !== undefined ? { content: checkpoint.draftMarkdown ?? '' } : {}),
+      ...(input.expectedContentSha256 !== undefined ? { expectedContentSha256: input.expectedContentSha256 } : {}),
+      sections: checkpoint.sectionsSnapshot,
+      draftPrototypeData: checkpoint.prototypeDataSnapshot,
+    });
+    const rollbackCheckpoint = createRequirementCheckpoint(ctx.db, context.projectId, reqId, ownerId, {
+      label: `Rollback: ${checkpoint.label}`,
+      summary: `Rolled back to ${checkpoint.label}`,
+      trigger: 'rollback',
+      sectionsSnapshot: checkpoint.sectionsSnapshot,
+      prototypeDataSnapshot: checkpoint.prototypeDataSnapshot,
+      pinsSnapshot: checkpoint.pinsSnapshot,
+      ...(checkpoint.draftMarkdown !== undefined ? { draftMarkdown: checkpoint.draftMarkdown } : {}),
+      feishuSynced: checkpoint.feishuSynced,
+      rolledBack: true,
+    });
+    if (!ctx.multiUser) ctx.emitProjectEvent?.(context.projectId, {
+      type: 'checkpoint-changed',
+      projectId: context.projectId,
+      reqId,
+      checkpointId: rollbackCheckpoint.id,
+      action: 'rolled_back',
+      at: Date.now(),
+    });
+    return res.json({ checkpoint, rollbackCheckpoint, status });
+  }, { reqScoped: true }));
+
+  app.get('/api/projects/:id/workbench-memories', handle('read', async (_req, res, context) => {
+    const ownerId = privateWorkbenchOwner(context, res);
+    if (ownerId === null) return;
+    return res.json({ memories: listWorkbenchMemories(ctx.db, context.projectId, ownerId) });
+  }));
+
+  app.post('/api/projects/:id/workbench-memories', handle('writeFiles', async (req, res, context) => {
+    const ownerId = privateWorkbenchOwner(context, res);
+    if (ownerId === null) return;
+    const body = (req.body ?? {}) as Partial<WorkbenchMemoryCreateRequest>;
+    if (!isLocalizedTextDto(body.title) || !isLocalizedTextDto(body.description)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'Memory title and description are required.');
+    }
+    const title = { zh: body.title.zh.trim(), en: body.title.en.trim() };
+    const description = { zh: body.description.zh.trim(), en: body.description.en.trim() };
+    if (Object.values(title).some((text) => !text || text.length > 160)
+      || Object.values(description).some((text) => !text || text.length > 4000)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'Use a title of up to 160 characters and a description of up to 4000 characters.');
+    }
+    const memory = createWorkbenchMemory(ctx.db, context.projectId, ownerId, { title, description });
+    return res.status(201).json({ memory });
+  }));
+
+  app.delete('/api/projects/:id/workbench-memories/:memoryId', handle('writeFiles', async (req, res, context) => {
+    const ownerId = privateWorkbenchOwner(context, res);
+    if (ownerId === null) return;
+    const memoryId = String(req.params.memoryId ?? '');
+    if (!deleteWorkbenchMemory(ctx.db, context.projectId, ownerId, memoryId)) {
+      return sendApiError(res, 404, 'NOT_FOUND', 'Project memory not found.');
+    }
+    return res.json({ ok: true });
+  }));
+
+  // ---- Pins & Reply Threads ----
+
+  app.get('/api/projects/:id/pins', handle('read', async (req, res, context) => {
+    const reqId = typeof req.query.reqId === 'string' && req.query.reqId.trim() ? req.query.reqId.trim() : undefined;
+    const screenId = typeof req.query.screenId === 'string' && req.query.screenId.trim() ? req.query.screenId.trim() : undefined;
+    if (reqId !== undefined && !isValidRequirementId(reqId)) {
+      return sendApiError(res, 400, 'REQ_INVALID_ID', 'invalid reqId query parameter');
+    }
+    return res.json({
+      pins: listWorkbenchPins(ctx.db, context.projectId, {
+        ...(reqId ? { reqId } : {}),
+        ...(screenId ? { screenId } : {}),
+      }),
+    });
+  }));
+
+  app.post('/api/projects/:id/pins', handle('comment', async (req, res, context) => {
+    const body = (req.body ?? {}) as Partial<WorkbenchPinCreateRequest>;
+    if (!isValidRequirementId(body.reqId)) {
+      return sendApiError(res, 400, 'REQ_INVALID_ID', 'valid reqId is required');
+    }
+    if (typeof body.screenId !== 'string' || !body.screenId.trim()) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'screenId is required');
+    }
+    if (typeof body.layerLabel !== 'string' && !isLocalizedTextDto(body.layerLabel)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'layerLabel is required');
+    }
+    if (body.id !== undefined && (typeof body.id !== 'string' || !body.id.trim())) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'id must be a non-empty string');
+    }
+    if (body.layerId !== undefined && typeof body.layerId !== 'string') {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'layerId must be a string');
+    }
+    if ((body.groupName !== undefined && !isLocalizedTextDto(body.groupName))
+      || (body.screenName !== undefined && !isLocalizedTextDto(body.screenName))) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'groupName and screenName must be localized text');
+    }
+    if (body.uiState !== undefined && typeof body.uiState !== 'string' && !isPlainRecord(body.uiState)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'uiState must be a string or object');
+    }
+    if (!isPercent(body.xPct) || !isPercent(body.yPct)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'xPct and yPct must be between 0 and 100');
+    }
+    if (typeof body.body !== 'string' || !body.body.trim()) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'body is required');
+    }
+    if (!(await ctx.requirementsDoc.exists(context, body.reqId))) {
+      return sendApiError(res, 404, 'REQ_NOT_FOUND', 'requirement not found');
+    }
+    const author = ctx.callerDisplayName?.(req)
+      ?? (typeof body.author === 'string' && body.author.trim() ? body.author.trim() : 'Local user');
+    const authorMemberId = ctx.callerUserId?.(req) ?? null;
+    const pin = createWorkbenchPin(ctx.db, context.projectId, {
+      ...(typeof body.id === 'string' && body.id.trim() ? { id: body.id.trim() } : {}),
+      reqId: body.reqId,
+      screenId: body.screenId.trim(),
+      ...(typeof body.layerId === 'string' ? { layerId: body.layerId } : {}),
+      layerLabel: body.layerLabel,
+      ...(body.groupName && isLocalizedTextDto(body.groupName) ? { groupName: body.groupName } : {}),
+      ...(body.screenName && isLocalizedTextDto(body.screenName) ? { screenName: body.screenName } : {}),
+      ...(body.uiState !== undefined ? { uiState: body.uiState } : {}),
+      xPct: body.xPct,
+      yPct: body.yPct,
+      body: body.body,
+      author,
+      authorMemberId,
+    });
+    ctx.emitProjectEvent?.(context.projectId, {
+      type: 'pin-changed',
+      projectId: context.projectId,
+      reqId: pin.reqId,
+      screenId: pin.screenId,
+      pinId: pin.id,
+      action: 'created',
+      at: Date.now(),
+    });
+    return res.status(201).json({ pin });
+  }));
+
+  app.patch('/api/projects/:id/pins/:pinId', handle('comment', async (req, res, context) => {
+    const pinId = String(req.params.pinId ?? '').trim();
+    if (!pinId) return sendApiError(res, 400, 'BAD_REQUEST', 'invalid pinId');
+    const body = (req.body ?? {}) as Partial<WorkbenchPinUpdateRequest>;
+    if (
+      body.resolved === undefined
+      && body.body === undefined
+      && body.xPct === undefined
+      && body.yPct === undefined
+      && body.layerId === undefined
+      && body.layerLabel === undefined
+      && body.uiState === undefined
+    ) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'nothing to change');
+    }
+    if (body.resolved !== undefined && typeof body.resolved !== 'boolean') {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'resolved must be a boolean');
+    }
+    if (body.body !== undefined && (typeof body.body !== 'string' || !body.body.trim())) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'body must be a non-empty string');
+    }
+    if (body.xPct !== undefined && !isPercent(body.xPct)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'xPct must be between 0 and 100');
+    }
+    if (body.yPct !== undefined && !isPercent(body.yPct)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'yPct must be between 0 and 100');
+    }
+    if (body.layerId !== undefined && typeof body.layerId !== 'string') {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'layerId must be a string');
+    }
+    if (body.layerLabel !== undefined && typeof body.layerLabel !== 'string' && !isLocalizedTextDto(body.layerLabel)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'layerLabel must be a string or localized text');
+    }
+    if (body.uiState !== undefined && typeof body.uiState !== 'string' && !isPlainRecord(body.uiState)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'uiState must be a string or object');
+    }
+    const pin = updateWorkbenchPin(ctx.db, context.projectId, pinId, body);
+    if (!pin) return sendApiError(res, 404, 'WORKBENCH_PIN_NOT_FOUND', 'pin not found');
+    ctx.emitProjectEvent?.(context.projectId, {
+      type: 'pin-changed',
+      projectId: context.projectId,
+      reqId: pin.reqId,
+      screenId: pin.screenId,
+      pinId: pin.id,
+      action: 'updated',
+      at: Date.now(),
+    });
+    return res.json({ pin });
+  }));
+
+  app.post('/api/projects/:id/pins/:pinId/replies', handle('comment', async (req, res, context) => {
+    const pinId = String(req.params.pinId ?? '').trim();
+    if (!pinId) return sendApiError(res, 400, 'BAD_REQUEST', 'invalid pinId');
+    const body = (req.body ?? {}) as Partial<PinReplyCreateRequest>;
+    if (typeof body.body !== 'string' || !body.body.trim()) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'body is required');
+    }
+    const author = ctx.callerDisplayName?.(req)
+      ?? (typeof body.author === 'string' && body.author.trim() ? body.author.trim() : 'Local user');
+    const authorMemberId = ctx.callerUserId?.(req) ?? null;
+    const result = createWorkbenchPinReply(ctx.db, context.projectId, pinId, {
+      body: body.body,
+      author,
+      authorMemberId,
+    });
+    if (!result) return sendApiError(res, 404, 'WORKBENCH_PIN_NOT_FOUND', 'pin not found');
+    ctx.emitProjectEvent?.(context.projectId, {
+      type: 'pin-changed',
+      projectId: context.projectId,
+      reqId: result.pin.reqId,
+      screenId: result.pin.screenId,
+      pinId: result.pin.id,
+      action: 'replied',
+      at: Date.now(),
+    });
+    return res.status(201).json(result);
+  }));
+
+  app.delete('/api/projects/:id/pins/:pinId', handle('comment', async (req, res, context) => {
+    const pinId = String(req.params.pinId ?? '').trim();
+    if (!pinId) return sendApiError(res, 400, 'BAD_REQUEST', 'invalid pinId');
+    const existing = getWorkbenchPin(ctx.db, context.projectId, pinId);
+    if (!existing) return sendApiError(res, 404, 'WORKBENCH_PIN_NOT_FOUND', 'pin not found');
+    deleteWorkbenchPin(ctx.db, context.projectId, pinId);
+    ctx.emitProjectEvent?.(context.projectId, {
+      type: 'pin-changed',
+      projectId: context.projectId,
+      reqId: existing.reqId,
+      screenId: existing.screenId,
+      pinId,
+      action: 'deleted',
+      at: Date.now(),
+    });
+    return res.json({ ok: true });
+  }));
+
+  // ---- Share Links ----
+
+  app.get('/api/projects/:id/share-links', handle('read', async (_req, res, context) => {
+    return res.json({ shareLinks: listShareLinks(ctx.db, context.projectId) });
+  }));
+
+  app.post('/api/projects/:id/share-links', handle('writeFiles', async (req, res, context, project) => {
+    const body = (req.body ?? {}) as Partial<ShareLinkCreateRequest>;
+    if (!isValidRequirementId(body.reqId)) {
+      return sendApiError(res, 400, 'REQ_INVALID_ID', 'valid reqId is required');
+    }
+    if (body.access !== 'team' && body.access !== 'public') {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'access must be team or public');
+    }
+    if ((body.publishPreview !== undefined && typeof body.publishPreview !== 'boolean')
+      || (body.publishPreview === true && body.access !== 'public')) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'publishPreview is available on public links');
+    }
+    if (body.screenId !== undefined && typeof body.screenId !== 'string') {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'screenId must be a string');
+    }
+    if (body.ttlHours !== undefined && (typeof body.ttlHours !== 'number' || !Number.isFinite(body.ttlHours) || body.ttlHours <= 0)) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'ttlHours must be a positive number');
+    }
+    if (body.expiresAt !== undefined) {
+      if (typeof body.expiresAt !== 'string' || !Number.isFinite(Date.parse(body.expiresAt))) {
+        return sendApiError(res, 400, 'BAD_REQUEST', 'expiresAt must be a valid ISO timestamp');
+      }
+    }
+    if (!(await ctx.requirementsDoc.exists(context, body.reqId))) {
+      return sendApiError(res, 404, 'REQ_NOT_FOUND', 'requirement not found');
+    }
+    let snapshot: PublicWorkbenchSnapshot | undefined;
+    if (body.publishPreview) {
+      const workspace = workspaceResourceContextFromRequest(req);
+      if (ctx.multiUser && (req.principal?.kind !== 'user' || !workspace || workspace === 'missing' || !workspace.canShareProjects)) {
+        return sendApiError(res, 403, 'WORKSPACE_PROJECT_PERMISSION_DENIED', 'publishing a preview requires project sharing permission');
+      }
+      if (!ctx.captureShareSnapshot) {
+        return sendApiError(res, 503, 'HISTORY_UNAVAILABLE', 'published project versions are unavailable');
+      }
+      snapshot = await ctx.captureShareSnapshot({ ...context, reqId: body.reqId }, project, body.screenId || undefined);
+      if (body.expiresAt !== undefined && Date.parse(body.expiresAt) <= Date.now()) {
+        return sendApiError(res, 400, 'BAD_REQUEST', 'a published preview must expire in the future');
+      }
+    }
+    const shareLink = createShareLink(ctx.db, context.projectId, {
+      reqId: body.reqId,
+      ...(body.screenId ? { screenId: body.screenId } : {}),
+      access: body.access,
+      ...(body.ttlHours !== undefined ? { ttlHours: body.ttlHours } : {}),
+      ...(body.expiresAt !== undefined ? { expiresAt: body.expiresAt } : {}),
+      ...(snapshot ? { snapshot } : {}),
+      createdBy: ctx.callerUserId?.(req) ?? ctx.callerDisplayName?.(req) ?? null,
+    });
+    ctx.emitProjectEvent?.(context.projectId, {
+      type: 'share-link-changed',
+      projectId: context.projectId,
+      shareLinkId: shareLink.id,
+      action: 'created',
+      at: Date.now(),
+    });
+    return res.status(201).json({ shareLink });
+  }));
+
+  app.delete('/api/projects/:id/share-links/:linkId', handle('writeFiles', async (req, res, context) => {
+    const linkId = String(req.params.linkId ?? '').trim();
+    if (!linkId) return sendApiError(res, 400, 'BAD_REQUEST', 'invalid linkId');
+    const deleted = deleteShareLink(ctx.db, context.projectId, linkId);
+    if (!deleted) return sendApiError(res, 404, 'SHARE_LINK_NOT_FOUND', 'share link not found');
+    ctx.emitProjectEvent?.(context.projectId, {
+      type: 'share-link-changed',
+      projectId: context.projectId,
+      shareLinkId: linkId,
+      action: 'deleted',
+      at: Date.now(),
+    });
+    return res.json({ ok: true });
+  }));
+}

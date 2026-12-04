@@ -38,6 +38,8 @@ export interface FeishuCommentsListResponse {
   docToken: string;
   solved: FeishuCommentSolvedFilter;
   items: FeishuDocComment[];
+  /** Live refresh is enabled for this project's linked document. */
+  autoRefresh?: boolean;
 }
 
 export type FeishuCommentCreateOrReplyRequest =

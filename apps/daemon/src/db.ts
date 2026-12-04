@@ -45,6 +45,7 @@ import {
 import type { ChatArtifactRef } from './chat-artifacts/types.js';
 import { migrateDaemonSessions } from './auth/session-store.js';
 import { migratePreviewScopes } from './services/preview-scope-store.js';
+import { migrateWorkbenchTables } from './storage/workbench-store.js';
 import { migrateCritique } from './critique/persistence.js';
 import { migrateMediaTasks } from './media/tasks.js';
 import { migrateLibrary } from './library-store.js';
@@ -956,6 +957,81 @@ function migrate(db: SqliteDb): void {
   migrateDesignRuntimeStore(db);
   migrateDaemonSessions(db);
   migratePreviewScopes(db);
+  migrateWorkbenchTables(db);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS dev_tickets (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      req_id TEXT NOT NULL,
+      version_label TEXT NOT NULL DEFAULT 'draft',
+      provider TEXT NOT NULL CHECK (provider IN ('gitlab_issue', 'feishu_project')),
+      module_tag TEXT NOT NULL DEFAULT 'backend' CHECK (module_tag IN ('frontend', 'backend', 'qa')),
+      key TEXT NOT NULL,
+      external_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      title_json TEXT,
+      description TEXT,
+      url TEXT,
+      status TEXT NOT NULL CHECK (status IN ('todo', 'in_progress', 'in_review', 'done')),
+      external_status TEXT NOT NULL,
+      sync_direction TEXT NOT NULL CHECK (sync_direction IN ('pushed', 'pulled', 'synced')),
+      gitlab_project_id INTEGER,
+      gitlab_issue_iid INTEGER,
+      created_by TEXT,
+      created_at INTEGER NOT NULL,
+      synced_at INTEGER NOT NULL,
+      FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_dev_tickets_project_req
+      ON dev_tickets(project_id, req_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS feishu_bot_configs (
+      project_id TEXT PRIMARY KEY,
+      enabled INTEGER NOT NULL DEFAULT 0,
+      webhook_url TEXT,
+      webhook_secret TEXT,
+      chat_id TEXT,
+      events_json TEXT NOT NULL DEFAULT '["review_ready","prototype_outdated","comment_mention"]',
+      notify_on_review_ready INTEGER NOT NULL DEFAULT 1,
+      notify_on_prototype_outdated INTEGER NOT NULL DEFAULT 1,
+      notify_on_comment_mention INTEGER NOT NULL DEFAULT 1,
+      enable_bot_chat_command INTEGER NOT NULL DEFAULT 0,
+      intake_bound_at INTEGER,
+      updated_by TEXT,
+      updated_at INTEGER NOT NULL,
+      FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS feishu_notifications (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      title_json TEXT,
+      body TEXT NOT NULL,
+      summary_json TEXT,
+      target TEXT,
+      status TEXT NOT NULL CHECK (status IN ('sent', 'failed', 'unconfigured', 'disabled')),
+      error TEXT,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_feishu_notifications_project
+      ON feishu_notifications(project_id, created_at DESC);
+  `);
+  const botConfigCols = db.prepare('PRAGMA table_info(feishu_bot_configs)').all() as DbRow[];
+  if (!botConfigCols.some((column) => column.name === 'intake_bound_at')) {
+    db.transaction(() => db.exec(`
+      ALTER TABLE feishu_bot_configs ADD COLUMN intake_bound_at INTEGER;
+      UPDATE feishu_bot_configs SET intake_bound_at = updated_at WHERE chat_id IN (
+        SELECT chat_id FROM feishu_bot_configs
+        WHERE enabled = 1 AND enable_bot_chat_command = 1 AND chat_id IS NOT NULL
+        GROUP BY chat_id HAVING COUNT(*) = 1
+      ) AND enabled = 1 AND enable_bot_chat_command = 1;
+    `))();
+  }
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_feishu_intake_chat
+    ON feishu_bot_configs(chat_id) WHERE intake_bound_at IS NOT NULL;`);
 }
 
 /**
@@ -7193,4 +7269,273 @@ export function listLiveProjectResolveSessions(db: SqliteDb, projectId?: string)
 export function listProjectResolveSessionsForUser(db: SqliteDb, projectId: string, hubUserId: string): ProjectResolveSessionRow[] {
   const rows = db.prepare(`SELECT * FROM project_resolve_sessions WHERE project_id = ? AND hub_user_id = ?`).all(projectId, hubUserId) as DbRow[];
   return rows.map(normalizeResolveSession);
+}
+
+// ---------------------------------------------------------------------------
+// External Integrations: Dev Tickets & Feishu Bot Config / Notification Logs
+// ---------------------------------------------------------------------------
+
+export interface DevTicketRow {
+  id: string;
+  projectId: string;
+  reqId: string;
+  versionLabel: string;
+  provider: 'gitlab_issue' | 'feishu_project';
+  moduleTag: 'frontend' | 'backend' | 'qa';
+  key: string;
+  externalId: string;
+  title: string;
+  titleJson: string | null;
+  description: string | null;
+  url: string | null;
+  status: 'todo' | 'in_progress' | 'in_review' | 'done';
+  externalStatus: string;
+  syncDirection: 'pushed' | 'pulled' | 'synced';
+  gitlabProjectId: number | null;
+  gitlabIssueIid: number | null;
+  createdBy: string | null;
+  createdAt: number;
+  syncedAt: number;
+}
+
+function normalizeDevTicketRow(row: DbRow): DevTicketRow {
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    reqId: String(row.req_id),
+    versionLabel: String(row.version_label ?? 'draft'),
+    provider: String(row.provider) as DevTicketRow['provider'],
+    moduleTag: String(row.module_tag ?? 'backend') as DevTicketRow['moduleTag'],
+    key: String(row.key),
+    externalId: String(row.external_id),
+    title: String(row.title),
+    titleJson: row.title_json === null || row.title_json === undefined ? null : String(row.title_json),
+    description: row.description === null || row.description === undefined ? null : String(row.description),
+    url: row.url === null || row.url === undefined ? null : String(row.url),
+    status: String(row.status) as DevTicketRow['status'],
+    externalStatus: String(row.external_status),
+    syncDirection: String(row.sync_direction) as DevTicketRow['syncDirection'],
+    gitlabProjectId: row.gitlab_project_id === null || row.gitlab_project_id === undefined ? null : Number(row.gitlab_project_id),
+    gitlabIssueIid: row.gitlab_issue_iid === null || row.gitlab_issue_iid === undefined ? null : Number(row.gitlab_issue_iid),
+    createdBy: row.created_by === null || row.created_by === undefined ? null : String(row.created_by),
+    createdAt: Number(row.created_at),
+    syncedAt: Number(row.synced_at),
+  };
+}
+
+export function listDevTickets(db: SqliteDb, projectId: string, reqId?: string): DevTicketRow[] {
+  const rows = (reqId
+    ? db.prepare(`SELECT * FROM dev_tickets WHERE project_id = ? AND req_id = ? ORDER BY created_at DESC, id DESC`).all(projectId, reqId)
+    : db.prepare(`SELECT * FROM dev_tickets WHERE project_id = ? ORDER BY created_at DESC, id DESC`).all(projectId)) as DbRow[];
+  return rows.map(normalizeDevTicketRow);
+}
+
+export function getDevTicket(db: SqliteDb, projectId: string, ticketId: string): DevTicketRow | null {
+  const row = db.prepare(`SELECT * FROM dev_tickets WHERE project_id = ? AND id = ?`).get(projectId, ticketId) as DbRow | undefined;
+  return row ? normalizeDevTicketRow(row) : null;
+}
+
+export function insertDevTicket(db: SqliteDb, row: DevTicketRow): void {
+  db.prepare(
+    `INSERT INTO dev_tickets
+       (id, project_id, req_id, version_label, provider, module_tag, key, external_id, title, title_json, description, url, status, external_status, sync_direction, gitlab_project_id, gitlab_issue_iid, created_by, created_at, synced_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    row.id,
+    row.projectId,
+    row.reqId,
+    row.versionLabel,
+    row.provider,
+    row.moduleTag,
+    row.key,
+    row.externalId,
+    row.title,
+    row.titleJson,
+    row.description,
+    row.url,
+    row.status,
+    row.externalStatus,
+    row.syncDirection,
+    row.gitlabProjectId,
+    row.gitlabIssueIid,
+    row.createdBy,
+    row.createdAt,
+    row.syncedAt,
+  );
+}
+
+export function updateDevTicketSync(
+  db: SqliteDb,
+  projectId: string,
+  ticketId: string,
+  patch: {
+    status?: DevTicketRow['status'];
+    externalStatus?: string;
+    syncDirection?: DevTicketRow['syncDirection'];
+    title?: string;
+    url?: string | null;
+    syncedAt: number;
+  },
+): DevTicketRow | null {
+  const sets: string[] = ['synced_at = ?'];
+  const values: unknown[] = [patch.syncedAt];
+  if (patch.status !== undefined) { sets.push('status = ?'); values.push(patch.status); }
+  if (patch.externalStatus !== undefined) { sets.push('external_status = ?'); values.push(patch.externalStatus); }
+  if (patch.syncDirection !== undefined) { sets.push('sync_direction = ?'); values.push(patch.syncDirection); }
+  if (patch.title !== undefined) { sets.push('title = ?'); values.push(patch.title); }
+  if (patch.url !== undefined) { sets.push('url = ?'); values.push(patch.url); }
+  values.push(projectId, ticketId);
+  db.prepare(`UPDATE dev_tickets SET ${sets.join(', ')} WHERE project_id = ? AND id = ?`).run(...values);
+  return getDevTicket(db, projectId, ticketId);
+}
+
+export interface FeishuBotConfigRow {
+  projectId: string;
+  enabled: boolean;
+  webhookUrl: string | null;
+  webhookSecret: string | null;
+  chatId: string | null;
+  eventsJson: string;
+  notifyOnReviewReady: boolean;
+  notifyOnPrototypeOutdated: boolean;
+  notifyOnCommentMention: boolean;
+  enableBotChatCommand: boolean;
+  updatedBy: string | null;
+  updatedAt: number;
+}
+
+function normalizeFeishuBotConfigRow(row: DbRow): FeishuBotConfigRow {
+  return {
+    projectId: String(row.project_id),
+    enabled: Number(row.enabled) === 1,
+    webhookUrl: row.webhook_url === null || row.webhook_url === undefined ? null : String(row.webhook_url),
+    webhookSecret: row.webhook_secret === null || row.webhook_secret === undefined ? null : String(row.webhook_secret),
+    chatId: row.chat_id === null || row.chat_id === undefined ? null : String(row.chat_id),
+    eventsJson: String(row.events_json ?? '["review_ready","prototype_outdated","comment_mention"]'),
+    notifyOnReviewReady: Number(row.notify_on_review_ready ?? 1) === 1,
+    notifyOnPrototypeOutdated: Number(row.notify_on_prototype_outdated ?? 1) === 1,
+    notifyOnCommentMention: Number(row.notify_on_comment_mention ?? 1) === 1,
+    enableBotChatCommand: Number(row.enable_bot_chat_command ?? 0) === 1,
+    updatedBy: row.updated_by === null || row.updated_by === undefined ? null : String(row.updated_by),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function getFeishuBotConfig(db: SqliteDb, projectId: string): FeishuBotConfigRow | null {
+  const row = db.prepare(`SELECT * FROM feishu_bot_configs WHERE project_id = ?`).get(projectId) as DbRow | undefined;
+  return row ? normalizeFeishuBotConfigRow(row) : null;
+}
+
+export interface FeishuIntakeBinding {
+  projectId: string;
+  chatId: string;
+  boundAt: number;
+}
+
+export function listFeishuIntakeBindings(db: SqliteDb): FeishuIntakeBinding[] {
+  return db.prepare(`
+    SELECT project_id AS projectId, chat_id AS chatId, intake_bound_at AS boundAt
+    FROM feishu_bot_configs
+    WHERE enabled = 1 AND enable_bot_chat_command = 1 AND chat_id IS NOT NULL AND intake_bound_at IS NOT NULL
+    ORDER BY chat_id
+  `).all() as FeishuIntakeBinding[];
+}
+
+export function upsertFeishuBotConfig(db: SqliteDb, row: FeishuBotConfigRow): FeishuBotConfigRow {
+  db.prepare(
+    `INSERT INTO feishu_bot_configs
+       (project_id, enabled, webhook_url, webhook_secret, chat_id, events_json, notify_on_review_ready, notify_on_prototype_outdated, notify_on_comment_mention, enable_bot_chat_command, intake_bound_at, updated_by, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(project_id) DO UPDATE SET
+       enabled = excluded.enabled,
+       webhook_url = excluded.webhook_url,
+       webhook_secret = excluded.webhook_secret,
+       chat_id = excluded.chat_id,
+       events_json = excluded.events_json,
+       notify_on_review_ready = excluded.notify_on_review_ready,
+       notify_on_prototype_outdated = excluded.notify_on_prototype_outdated,
+       notify_on_comment_mention = excluded.notify_on_comment_mention,
+       enable_bot_chat_command = excluded.enable_bot_chat_command,
+       intake_bound_at = CASE
+         WHEN excluded.intake_bound_at IS NULL THEN NULL
+         WHEN excluded.chat_id = feishu_bot_configs.chat_id
+           THEN COALESCE(feishu_bot_configs.intake_bound_at, excluded.intake_bound_at)
+         ELSE excluded.intake_bound_at
+       END,
+       updated_by = excluded.updated_by,
+       updated_at = excluded.updated_at`,
+  ).run(
+    row.projectId,
+    row.enabled ? 1 : 0,
+    row.webhookUrl,
+    row.webhookSecret,
+    row.chatId,
+    row.eventsJson,
+    row.notifyOnReviewReady ? 1 : 0,
+    row.notifyOnPrototypeOutdated ? 1 : 0,
+    row.notifyOnCommentMention ? 1 : 0,
+    row.enableBotChatCommand ? 1 : 0,
+    row.enabled && row.enableBotChatCommand && row.chatId ? row.updatedAt : null,
+    row.updatedBy,
+    row.updatedAt,
+  );
+  return getFeishuBotConfig(db, row.projectId)!;
+}
+
+export interface FeishuNotificationRow {
+  id: string;
+  projectId: string;
+  eventType: string;
+  title: string;
+  titleJson: string | null;
+  body: string;
+  summaryJson: string | null;
+  target: string | null;
+  status: 'sent' | 'failed' | 'unconfigured' | 'disabled';
+  error: string | null;
+  createdAt: number;
+}
+
+function normalizeFeishuNotificationRow(row: DbRow): FeishuNotificationRow {
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    eventType: String(row.event_type),
+    title: String(row.title),
+    titleJson: row.title_json === null || row.title_json === undefined ? null : String(row.title_json),
+    body: String(row.body),
+    summaryJson: row.summary_json === null || row.summary_json === undefined ? null : String(row.summary_json),
+    target: row.target === null || row.target === undefined ? null : String(row.target),
+    status: String(row.status) as FeishuNotificationRow['status'],
+    error: row.error === null || row.error === undefined ? null : String(row.error),
+    createdAt: Number(row.created_at),
+  };
+}
+
+export function insertFeishuNotification(db: SqliteDb, row: FeishuNotificationRow): void {
+  db.prepare(
+    `INSERT INTO feishu_notifications
+       (id, project_id, event_type, title, title_json, body, summary_json, target, status, error, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    row.id,
+    row.projectId,
+    row.eventType,
+    row.title,
+    row.titleJson,
+    row.body,
+    row.summaryJson,
+    row.target,
+    row.status,
+    row.error,
+    row.createdAt,
+  );
+}
+
+export function listFeishuNotifications(db: SqliteDb, projectId: string, limit = 50): FeishuNotificationRow[] {
+  const safeLimit = Math.min(200, Math.max(1, Math.floor(limit)));
+  const rows = db
+    .prepare(`SELECT * FROM feishu_notifications WHERE project_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`)
+    .all(projectId, safeLimit) as DbRow[];
+  return rows.map(normalizeFeishuNotificationRow);
 }

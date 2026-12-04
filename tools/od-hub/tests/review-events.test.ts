@@ -53,7 +53,7 @@ describe('fresh v2 review-message schema', () => {
   it('contains messages + indexes', () => {
     const migrationsDir = resolveMigrationsDir();
     const db = new Database(':memory:');
-    expect(applyMigrations(db, migrationsDir)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(applyMigrations(db, migrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(applyMigrations(db, migrationsDir)).toEqual([]);
     const cols = (db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>).map((c) => c.name);
     expect(cols).toEqual(expect.arrayContaining(['id', 'user_id', 'workspace_id', 'message_key', 'type_name', 'title', 'body', 'cta_label', 'cta_url', 'payload', 'published_at', 'read_at']));

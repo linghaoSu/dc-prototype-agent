@@ -12,6 +12,7 @@ export interface WorkbenchDropdownProps {
   options: readonly WorkbenchDropdownOption[];
   onChange: (value: string) => void;
   ariaLabel?: string;
+  testId?: string;
   placeholder?: string;
   className?: string;
   size?: 'sm' | 'md';
@@ -28,6 +29,7 @@ export const WorkbenchDropdown: React.FC<WorkbenchDropdownProps> = ({
   options,
   onChange,
   ariaLabel,
+  testId,
   placeholder = '',
   className,
   size = 'md',
@@ -113,14 +115,21 @@ export const WorkbenchDropdown: React.FC<WorkbenchDropdownProps> = ({
           setOpen(false);
         }
       }
-    } else if (event.key === 'Escape' && open) {
-      event.preventDefault();
-      setOpen(false);
     }
   };
 
   return (
-    <div ref={rootRef} className={`wb-dropdown ${className ?? ''}`.trim()}>
+    <div
+      ref={rootRef}
+      className={`wb-dropdown ${className ?? ''}`.trim()}
+      onKeyDown={(event) => {
+        if (!open || event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }}
+    >
       <button
         ref={triggerRef}
         type="button"
@@ -131,6 +140,7 @@ export const WorkbenchDropdown: React.FC<WorkbenchDropdownProps> = ({
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
         aria-label={ariaLabel}
+        data-testid={testId}
         disabled={disabled}
         onClick={() => {
           if (open) {

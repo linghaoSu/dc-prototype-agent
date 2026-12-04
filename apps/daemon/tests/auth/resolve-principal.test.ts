@@ -173,6 +173,7 @@ function memoryStore(now: () => number) {
     liveSessionsForUser() {
       return [];
     },
+    liveUserIds() { return []; },
     hasLiveSessionForUser() {
       return false;
     },

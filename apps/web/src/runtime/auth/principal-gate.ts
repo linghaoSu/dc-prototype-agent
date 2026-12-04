@@ -5,7 +5,8 @@
  * `401` with `error.code === 'PRINCIPAL_REQUIRED'` (the multi-user analogue of
  * `API_TOKEN_REQUIRED`) and the request was not itself an `/api/auth/*` call,
  * the page navigates to the daemon login route with the current location as
- * `next`. The original `Response` is returned untouched to the caller.
+ * `next`. Share links handle the sign-in prompt themselves. The original
+ * `Response` is returned untouched to the caller.
  *
  * At most one navigation per 10 s: a module-level latch plus a
  * `sessionStorage` stamp so N parallel 401s from one screen (and a re-mounted
@@ -17,6 +18,7 @@
  */
 import { AUTH_LOGIN_PATH } from '@open-design/contracts';
 
+import { parseWorkbenchShareToken } from '../../router';
 import { invalidateAuthSession } from './use-auth-session';
 
 export const PRINCIPAL_GATE_THROTTLE_MS = 10_000;
@@ -124,6 +126,7 @@ export function installPrincipalGate(options: InstallPrincipalGateOptions = {}):
     if (response.status !== 401) return response;
     const apiPath = isSameOriginApiPath(requestUrl(input), location.origin);
     if (!apiPath || apiPath.startsWith('/api/auth/')) return response;
+    if (parseWorkbenchShareToken(location.pathname)) return response;
     let code: unknown = null;
     try {
       const body = (await response.clone().json()) as { error?: { code?: unknown } } | null;

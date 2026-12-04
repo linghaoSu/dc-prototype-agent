@@ -15,6 +15,7 @@ import { createProjectPreviewScopeRegistry, type PreviewHolderAccessCheck } from
 import { createPreviewScopeStore, principalForStoredSession, purgeExpiredPreviewScopes } from './services/preview-scope-store.js';
 import { buildWorkspacePermissions } from '@open-design/contracts';
 import { startEvidenceDelivery } from './services/evidence-delivery.js';
+import { startFeishuBotIntake } from './services/feishu-bot-intake.js';
 import { markRequestAuthResolved, slowRequestLogMiddleware } from './http/slow-request-log.js';
 import { registerBundledScanRoot } from './fs-scan-cache.js';
 import type {
@@ -31,6 +32,7 @@ import express from 'express';
 import multer from 'multer';
 import JSZip from 'jszip';
 import { execFile } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -842,6 +844,7 @@ import {
   getWorkspaceProject,
   getWorkspaceProjectByProjectId,
   listWorkspaceProjectBindings,
+  listFeishuIntakeBindings,
   getTemplate,
   ensureWorkspaceProject,
   ensureTeamProjectCommentConversations,
@@ -1061,6 +1064,9 @@ import { freezeAndRenderChatArtifactCovers } from './chat-artifacts/cover.js';
 import { setMessageArtifactHtmlVersionIds } from './chat-artifacts/store.js';
 import { registerUserSettingsRoutes, type RegisterUserSettingsRoutesDeps } from './routes/user-settings.js';
 import { registerFeishuLinkRoutes } from './routes/feishu-link.js';
+import { registerFeishuSpacesRoutes } from './routes/feishu-spaces.js';
+import { registerProjectFeishuBotRoutes } from './routes/project/feishu-bot.js';
+import { registerProjectDevTicketRoutes } from './routes/project/dev-tickets.js';
 import { registerFeishuGateRoutes } from './routes/feishu-gate.js';
 import { feishuCommentsBodyParser, registerFeishuCommentsRoutes } from './routes/project/feishu-comments.js';
 import { feishuRequirementBodyParser, registerFeishuRequirementsRoutes } from './routes/project/feishu-requirements.js';
@@ -1087,6 +1093,7 @@ import { createSpecSnapshotService, SpecSnapshotError } from './services/spec-sn
 import { createTerminalService } from './terminals.js';
 import { createBrowserSessionService } from './browser-sessions.js';
 import { registerSocialShareRoutes } from './routes/social-share.js';
+import { PUBLIC_SHARE_API_PATH_RE, PUBLIC_SHARE_FILE_API_PATH_RE, registerShareRoutes } from './routes/share.js';
 import { registerOpenDesignPublicMetadataRoutes } from './routes/open-design-public-metadata.js';
 import { registerWhatsNewRoutes } from './routes/whats-new.js';
 import { registerMemoryRoutes } from './routes/memory.js';
@@ -2342,6 +2349,7 @@ const PUBLIC_GITLAB_API_READ_PATH_RE =
   /^\/public\/gitlab\/projects\/[A-Za-z0-9._-]+(?:\/versions\/[0-9a-f]{40})?(?:\/files\/.+)?$/u;
 /** The SPA shell is public for deep links; the public API still proves provider visibility. */
 const PUBLIC_PROJECT_SPA_PATH_RE = /^\/projects\/[A-Za-z0-9._-]+(?:\/.*)?$/u;
+const PUBLIC_SHARE_SPA_PATH_RE = /^\/share\/[A-Za-z0-9_-]{8,128}(?:\/.*)?$/u;
 const RETIRED_PUBLIC_FILE_SHARE_PATH_RE = /^\/share\/files(?:\/|$)/u;
 const RETIRED_PUBLIC_FILE_PUBLISH_PATH_RE =
   /^\/api\/projects\/[^/]+\/files\/.+\/publish-public$/u;
@@ -3002,7 +3010,7 @@ export async function startServer({
       app.use('/api', async (req, res, next) => {
         if (openProbePaths.has(req.path)) return next();
         if (OPEN_AUTH_PATHS.has(req.path)) return next();
-        if (req.method === 'GET' && PUBLIC_GITLAB_API_READ_PATH_RE.test(req.path)) return next();
+        if (req.method === 'GET' && (PUBLIC_GITLAB_API_READ_PATH_RE.test(req.path) || PUBLIC_SHARE_FILE_API_PATH_RE.test(req.path))) return next();
         if (req.method === 'GET') {
           const previewAsset = parseProjectPreviewAssetPath(req.path);
           if (
@@ -3016,6 +3024,7 @@ export async function startServer({
             return next();
           }
         }
+        const isPublicShareRead = req.method === 'GET' && PUBLIC_SHARE_API_PATH_RE.test(req.path);
         const bearer = bearerTokenFromRequest(req);
         if (bearer && !bearer.startsWith('odc_') && !bearer.startsWith('odr_')) {
           const tool = validateToolTokenForPath(toolTokenRegistry, bearer, `/api${req.path}`);
@@ -3035,6 +3044,7 @@ export async function startServer({
           outcome = await principalResolver!.resolve(req);
         } catch (error) {
           console.error(`[auth] resolver_failed method=${req.method} path=${req.path}`, error instanceof Error ? error.message : error);
+          if (isPublicShareRead) return next();
           res.setHeader('Cache-Control', 'no-store');
           return sendApiError(res, 503, 'HUB_UNAVAILABLE', 'identity resolution failed', { details: { retryable: true } });
         }
@@ -3049,6 +3059,9 @@ export async function startServer({
           // F10d: the rest of the pipeline runs inside this principal's ALS
           // store so no-arg authority readers resolve to its partition.
           return runWithPrincipal(outcome.principal, () => next());
+        }
+        if (isPublicShareRead) {
+          return next();
         }
         res.setHeader('Cache-Control', 'no-store');
         if (outcome.reason === 'hub_unavailable') {
@@ -3074,14 +3087,15 @@ export async function startServer({
       // directory row (or the personal row when none is named). Late-bound
       // because the authority registry is built further down.
       app.use('/api', (req, res, next) => {
-        if (req.method === 'GET' && PUBLIC_GITLAB_API_READ_PATH_RE.test(req.path)) return next();
+        if (req.method === 'GET' && (PUBLIC_GITLAB_API_READ_PATH_RE.test(req.path) || PUBLIC_SHARE_FILE_API_PATH_RE.test(req.path))) return next();
+        if (req.method === 'GET' && PUBLIC_SHARE_API_PATH_RE.test(req.path) && !req.principal) return next();
         return workspaceSelectorMiddleware!(req, res, next);
       });
 
       // SPA document navigation: unauthenticated → 302 to the login route so
       // the browser lands on the hub consent page instead of a Basic prompt.
       app.use(async (req, res, next) => {
-        if (req.method === 'GET' && PUBLIC_PROJECT_SPA_PATH_RE.test(req.path)) return next();
+        if (req.method === 'GET' && (PUBLIC_PROJECT_SPA_PATH_RE.test(req.path) || PUBLIC_SHARE_SPA_PATH_RE.test(req.path))) return next();
         if (resolveStaticSpaFallbackPath(req, staticDir) === null) return next();
         let outcome;
         try {
@@ -3108,7 +3122,8 @@ export async function startServer({
     } else {
     app.use('/api', (req, res, next) => {
       if (openProbePaths.has(req.path)) return next();
-      if (req.method === 'GET' && PUBLIC_GITLAB_API_READ_PATH_RE.test(req.path)) return next();
+      if (req.method === 'GET' && (PUBLIC_GITLAB_API_READ_PATH_RE.test(req.path) || PUBLIC_SHARE_FILE_API_PATH_RE.test(req.path))) return next();
+      if (req.method === 'GET' && PUBLIC_SHARE_API_PATH_RE.test(req.path)) return next();
       if (req.method === 'GET') {
         const previewAsset = parseProjectPreviewAssetPath(req.path);
         if (
@@ -3154,7 +3169,7 @@ export async function startServer({
     // separate challenge because the authenticated shell is the only entry
     // point and API routes still enforce credentials independently.
     app.use((req, res, next) => {
-      if (req.method === 'GET' && PUBLIC_PROJECT_SPA_PATH_RE.test(req.path)) return next();
+      if (req.method === 'GET' && (PUBLIC_PROJECT_SPA_PATH_RE.test(req.path) || PUBLIC_SHARE_SPA_PATH_RE.test(req.path))) return next();
       if (isLoopbackPeerAddress(req.socket?.remoteAddress)) return next();
       if (resolveStaticSpaFallbackPath(req, staticDir) === null) return next();
       if (apiTokenAuthorizationMatches(req.get('authorization'), apiToken)) return next();
@@ -3271,8 +3286,8 @@ export async function startServer({
     // Origin: null (sandboxed iframes).  Only allowed for safe, read-only
     // routes that set their own CORS headers for canvas drawing.
     if (origin === 'null') {
-      const isSafeReadOnly =
-        req.method === 'GET' && _NULL_ORIGIN_SAFE_GET_RE.test(req.path);
+      const isSafeReadOnly = req.method === 'GET'
+        && (_NULL_ORIGIN_SAFE_GET_RE.test(req.path) || PUBLIC_SHARE_FILE_API_PATH_RE.test(req.path));
       if (!isSafeReadOnly) {
         return res.status(403).json({ error: 'Origin: null not allowed for this route' });
       }
@@ -5352,7 +5367,7 @@ export async function startServer({
     browserSessions: browserSessionService,
     authorizeProjectRequest,
   });
-  const assertProjectCaptureAuthority = async (req, context) => {
+  const assertProjectCaptureAuthority = async (req, context, writeLifetime?: EventEmitter) => {
       const principal = requestPrincipal(req);
       if (multiUser && (!context.actor || principal.kind === 'user' && !isWorkspacePrincipalLive(principal))) {
         throw new SpecSnapshotError('FORBIDDEN', 'Current capture access is required.');
@@ -5386,7 +5401,10 @@ export async function startServer({
           : name.toLowerCase() === 'x-od-workspace-member-id' ? context.workspace?.workspaceMemberId : undefined,
       } : req;
       // Reuse the established durable project/creator/GitLab write policy.
-      const deniedResponse = { status: () => { throw new SpecSnapshotError('FORBIDDEN', 'Current capture access is required.'); } };
+      const deniedResponse = {
+        status: () => { throw new SpecSnapshotError('FORBIDDEN', 'Current capture access is required.'); },
+        once: writeLifetime?.once.bind(writeLifetime),
+      };
       await authorizeProjectRequest(fixedRequest, deniedResponse as never, context.projectId,
         req.method === 'GET' ? { mode: 'read' } : { mode: 'write', capability: 'writeFiles' });
   };
@@ -5439,6 +5457,7 @@ export async function startServer({
     } : null,
     requirementsFeishu: {
       multiUser,
+      publicOrigin: principalAuth?.publicOrigin ?? null,
       hubTargetFor: (req) => hubTargetFor(req),
       clearSessionCookie: (res) => {
         res.append('Set-Cookie', clearCookie(SESSION_COOKIE, '/', { secure: (principalAuth?.publicOrigin ?? '').startsWith('https:') }));
@@ -5446,8 +5465,95 @@ export async function startServer({
     },
   });
   const { projectSnapshotService, projectCaptureRouteDeps, projectFlowService, projectSpecService, ARCHIVE_HANDOFF_FACTS_TIMEOUT_MS, devHandoffService, requirementsDocService } = projectDocsServices;
+  registerShareRoutes(app, {
+    db,
+    http: httpDeps,
+    projectStore: projectStoreDeps,
+    requirementsDoc: requirementsDocService,
+    authorizeProjectRequest,
+    runActorForRequest: (req) => projectActorForRequest(req),
+    awaitGitLabCloneReady: (req, project) => gitlabWarm.ready(req, project),
+    multiUser,
+    publicOriginForRequest: (req) => principalAuth?.publicOrigin ?? getPublicBaseUrl(req),
+    isTeamAuthRequired: (req) =>
+      apiTokenAuthEnabled
+      && !isLoopbackPeerAddress(req.socket?.remoteAddress)
+      && !apiTokenAuthorizationMatches(req.get('authorization'), apiToken),
+    listProjectPages: async (project, actor) => {
+      const files = await listFiles(PROJECTS_DIR, project.id, { metadata: project.metadata, actor });
+      return files.filter((f) => f.type !== 'dir' && /\.html?$/i.test(f.name)).map((f) => f.name);
+    },
+    mintPreviewUrl: async (req, project, page, actor) => {
+      const principal = requestPrincipal(req);
+      if (multiUser && (!actor || principal.kind !== 'user')) return null;
+      const holder = principal.kind === 'user'
+        ? { kind: 'user', hubUserId: principal.hubUserId, principal } as const
+        : { kind: 'local' } as const;
+      const workspace = principal.kind === 'user' ? workspaceResourceContextFromRequest(req) : null;
+      const scope = projectPreviewScopes.mint(project.id, workspace && workspace !== 'missing'
+        ? { workspaceId: workspace.workspaceId, workspaceMemberId: workspace.workspaceMemberId }
+        : null, { actor, holder });
+      const encodedPage = page.split('/').map(encodeURIComponent).join('/');
+      return `/api/projects/${encodeURIComponent(project.id)}/preview/${scope}/${encodedPage}`;
+    },
+  });
   // A pending project-outline burst becomes its history version before history flushes on shutdown.
   daemonStopHooks.push(() => projectDocsServices.projectOutlineService.flush());
+
+  const startProjectFeishuIntake = () => {
+    const store = sessionStore;
+    if (!multiUser || !principalAuth || !store) return;
+    const hub = principalAuth.hub;
+    const stop = startFeishuBotIntake({
+      hub,
+      listBindings: () => listFeishuIntakeBindings(db),
+      *listPrincipals() {
+        const at = Date.now();
+        for (const userId of store.liveUserIds(at)) {
+          for (const session of store.liveSessionsForUser(userId, at)) {
+            const principal = principalForStoredSession(store, hub.hubUrl, session.id, userId, at);
+            if (!principal?.runtimeKey) continue;
+            yield principal;
+            break;
+          }
+        }
+      },
+      isLive: isWorkspacePrincipalLive,
+      saveDraft: (principal, binding, entry) => runWithPrincipal(principal, async () => {
+        const req = { principal, method: 'POST' };
+        const actor = projectActorForRequest(req);
+        const project = getProject(db, binding.projectId);
+        const workspaceId = project && getWorkspaceProjectByProjectId(db, project.id)?.workspaceId;
+        if (!actor || !project || !workspaceId) return false;
+        const lifetime = new EventEmitter();
+        const context = {
+          projectId: project.id, metadata: project.metadata, actor,
+          workspace: { workspaceId, workspaceMemberId: '' },
+          assertAuthorized: async () => {
+            await assertProjectCaptureAuthority(req, context, lifetime);
+            if (daemonShuttingDown || !listFeishuIntakeBindings(db).some((current) =>
+              current.projectId === binding.projectId && current.chatId === binding.chatId && current.boundAt === binding.boundAt)) {
+              throw new SpecSnapshotError('FORBIDDEN', 'The project intake binding changed.');
+            }
+          },
+        };
+        try {
+          await context.assertAuthorized();
+          await gitlabWarm.ready(req, project);
+          await requirementsDocService.createFeishuIntakeDraft(context, entry);
+          return true;
+        } catch (error) {
+          if ((error instanceof SpecSnapshotError && error.code === 'FORBIDDEN')
+            || (error instanceof NativeWorkspaceAuthorityError && error.status === 403)) return false;
+          throw error;
+        } finally {
+          lifetime.emit('finish');
+        }
+      }),
+      onError: (phase) => console.warn('[feishu-intake] ' + phase + ' failed'),
+    });
+    daemonStopHooks.push(stop);
+  };
 
   registerImportRoutes(app, {
     db,
@@ -6112,6 +6218,25 @@ export async function startServer({
     },
   };
   registerUserSettingsRoutes(app, userSettingsRouteDeps);
+  registerFeishuSpacesRoutes(app, userSettingsRouteDeps);
+  const projectIntegrationDeps = {
+    multiUser,
+    db,
+    getProject: (id: string) => getProject(db, id),
+    authorizeProjectRequest,
+    runActorForRequest: projectActorForRequest,
+    hubTargetFor,
+    clearSessionCookie: userSettingsRouteDeps.clearSessionCookie,
+    emitProjectEvent,
+  };
+  registerProjectFeishuBotRoutes(app, projectIntegrationDeps);
+  registerProjectDevTicketRoutes(app, {
+    ...projectIntegrationDeps,
+    requireGitLabScope: requireGitLabScopeGate,
+    gitlabLease,
+    gitlabApi,
+    gitlabUrl: lastKnownGitLabUrl,
+  });
   // docs/next/feishu.md: the caller's own Feishu link, proxied to the hub.
   registerFeishuLinkRoutes(app, {
     ...userSettingsRouteDeps,
@@ -6373,7 +6498,8 @@ export async function startServer({
     secure: (principalAuth?.publicOrigin ?? '').startsWith('https:'),
     read: (workspaceId) => getWorkspaceDesignSystemDefault(db, workspaceId),
     write: (input) => { setWorkspaceDesignSystemDefault(db, input); },
-    catalog: (workspaceId) => listAllDesignSystems({ workspaceId }),
+    workspaceDirectory: (principal) => authorityFor(principal).directory.fresh(),
+    catalog: (scope) => listAllDesignSystems(scope),
   });
 
   // F13c §6 — `/api/daemon/isolation/*` (self or OD_ADMIN_USERS; multi-user
@@ -8389,6 +8515,7 @@ export async function startServer({
         }
         resolvedPort = boundPort;
         messageEventPayloadHeal ??= startMessageEventPayloadHeal({ db });
+        startProjectFeishuIntake();
         // Only once listening: a startup-time fatal report would add lines to
         // the log tail that packaged startup telemetry samples.
         daemonHealth?.enableFatalReports();

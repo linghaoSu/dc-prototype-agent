@@ -3,6 +3,7 @@ import { BackoffController } from '../lib/backoff';
 import { bindStreamVisibility } from '../lib/stream-visibility';
 import {
   COLLAB_PROJECT_INVALIDATION_EVENTS,
+  WORKBENCH_PROJECT_EVENTS,
   type ChatArtifactRefsChangedSsePayload,
   type CollabProjectInvalidationSsePayload,
   type LiveArtifactRefreshSsePayload,
@@ -15,6 +16,8 @@ import {
   type ProjectResolveChangedSsePayload,
   type ProjectScaffoldChangedSsePayload,
   type ProjectSpecOutdatedChangedSsePayload,
+  type RequirementsChangedEvent,
+  type WorkbenchProjectSsePayload,
   type WorkspaceCollabContext,
 } from '@open-design/contracts';
 import {
@@ -76,7 +79,9 @@ export type ProjectEvent =
   | ProjectReviewChangedEvent
   | ProjectWorkChangedEvent
   | ProjectResolveChangedEvent
-  | ProjectSpecOutdatedChangedEvent;
+  | ProjectSpecOutdatedChangedEvent
+  | RequirementsChangedEvent
+  | WorkbenchProjectSsePayload;
 
 export interface ProjectEventsConnectionOptions {
   /** Test seam: substitute a mock EventSource constructor. */
@@ -291,6 +296,19 @@ export function createProjectEventsConnection(
       es.addEventListener(name, (evt) => {
         try {
           onChange(JSON.parse((evt as MessageEvent).data) as ProjectScaffoldChangedEvent | ProjectReviewChangedEvent | ProjectWorkChangedEvent | ProjectResolveChangedEvent);
+        } catch (err) {
+          if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'development') {
+            // eslint-disable-next-line no-console
+            console.warn(`[project-events] malformed ${name} payload`, err);
+          }
+        }
+      });
+    }
+    for (const name of WORKBENCH_PROJECT_EVENTS) {
+      es.addEventListener(name, (evt) => {
+        try {
+          const data = JSON.parse((evt as MessageEvent).data) as RequirementsChangedEvent | WorkbenchProjectSsePayload;
+          if (data?.type === name && data.projectId === projectId) onChange(data);
         } catch (err) {
           if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'development') {
             // eslint-disable-next-line no-console

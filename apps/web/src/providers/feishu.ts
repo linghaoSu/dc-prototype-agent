@@ -11,6 +11,7 @@ import {
   USER_FEISHU_LINK_PATH,
   USER_FEISHU_ONBOARD_PATH,
   USER_FEISHU_PATH,
+  type FeishuAuthorizationExtension,
   type FeishuAuthorizeSession,
   type FeishuLinkStartResponse,
   type FeishuLinkStatus,
@@ -80,8 +81,8 @@ function authorizeSession(raw: unknown): FeishuAuthorizeSession {
 }
 
 /** Second scan (specs/current/feishu-requirements.md §2): allow access to requirement documents. */
-export async function beginFeishuAuthorize(): Promise<FeishuAuthorizeSession> {
-  return authorizeSession(await request('POST', USER_FEISHU_AUTHORIZE_PATH));
+export async function beginFeishuAuthorize(extension?: FeishuAuthorizationExtension): Promise<FeishuAuthorizeSession> {
+  return authorizeSession(await request('POST', USER_FEISHU_AUTHORIZE_PATH, extension ? { extension } : undefined));
 }
 
 export async function readFeishuAuthorize(id: string): Promise<FeishuAuthorizeSession> {

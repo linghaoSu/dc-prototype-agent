@@ -400,6 +400,11 @@ edit there is flagged "副本被改动", never "fixed".
 …/comments/:cid/resolve`. Comments are never stored in git; a run "address
 comments" reads them as untrusted input.
 
+With **Notify on Feishu Doc Comments** enabled, a visible Workbench requirement
+refreshes its linked document's comments using the signed-in user's permissions.
+After the initial list, new comments or replies trigger an in-app notice. The
+comment list can also be refreshed manually from the review or comment panel.
+
 **Step 5 — references and gate.** Conversations and pages store
 `{ docToken, blockIds[] }` references; the page↔requirement link gains the
 section ids it was generated from, so drift marks exactly the affected pages.

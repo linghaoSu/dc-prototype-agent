@@ -49,6 +49,20 @@ export interface FakeMergeRequest {
   createdAt?: number;
 }
 
+export interface FakeIssue {
+  id: number;
+  iid: number;
+  project_id: number;
+  project: string;
+  title: string;
+  description: string | null;
+  state: 'opened' | 'closed';
+  labels: string[];
+  web_url: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export type FakeFault = 'auth' | 'forbidden' | 'notfound' | 'unavailable' | 'merge-forbidden' | 'sha-mismatch' | 'mr-create-auth' | 'approve-forbidden';
 
 export interface FakeGitLabServer {
@@ -82,6 +96,7 @@ export interface FakeGitLabServer {
   projects(): FakeGitLabRestProject[];
   projectCount(): number;
   mergeRequests(): FakeMergeRequest[];
+  issues(): FakeIssue[];
   failNext(kind: FakeFault, count?: number): void;
   /** Next request answers 401 with a body/realm that echoes the Authorization header (T2-d). */
   hostileStderrNext(): void;
@@ -129,8 +144,11 @@ export async function startFakeGitLabServer(options: StartFakeGitLabServerOption
   const pushedRefspecs: FakeGitLabServer['pushedRefspecs'] = [];
   const releases: FakeGitLabServer['releases'] = [];
   const mrs: FakeMergeRequest[] = [];
+  const issues: FakeIssue[] = [];
   let nextId = 1;
   let nextIid = 1;
+  let nextIssueId = 1000;
+  let nextIssueIid = 1;
   let pendingChecking = 0;
   let failQueue: FakeFault[] = [];
   let hostile = false;
@@ -234,6 +252,21 @@ export async function startFakeGitLabServer(options: StartFakeGitLabServerOption
       target_branch: mr.target_branch,
       title: mr.title,
       description: mr.description,
+    };
+  }
+
+  function issueJson(issue: FakeIssue) {
+    return {
+      id: issue.id,
+      iid: issue.iid,
+      project_id: issue.project_id,
+      title: issue.title,
+      description: issue.description,
+      state: issue.state,
+      labels: issue.labels,
+      web_url: issue.web_url,
+      created_at: issue.created_at,
+      updated_at: issue.updated_at,
     };
   }
 
@@ -423,6 +456,61 @@ export async function startFakeGitLabServer(options: StartFakeGitLabServerOption
     }
     if (sub === 'protected_branches' && method === 'GET') {
       return json(200, [...(protectedBranches.get(project.pathWithNamespace) ?? [])].map(([name, lv]) => ({ name, push_access_levels: [{ access_level: lv.push }], merge_access_levels: [{ access_level: lv.merge }] })));
+    }
+    if (sub === 'issues' && method === 'GET') {
+      const state = url.searchParams.get('state');
+      const labelsFilter = url.searchParams.get('labels')?.split(',').map((s) => s.trim()).filter(Boolean) ?? [];
+      const out = issues.filter((x) => {
+        if (x.project !== project.pathWithNamespace) return false;
+        if (state && state !== 'all' && x.state !== state) return false;
+        if (labelsFilter.length > 0 && !labelsFilter.every((l) => x.labels.includes(l))) return false;
+        return true;
+      });
+      return json(200, out.map(issueJson));
+    }
+    if (sub === 'issues' && method === 'POST') {
+      if (level < 20) return json(403, { message: '403 Forbidden' });
+      const b = (body ?? {}) as { title?: string; description?: string; labels?: string | string[] };
+      if (typeof b.title !== 'string' || !b.title.trim()) return json(400, { message: { title: ["can't be blank"] } });
+      const iid = nextIssueIid++;
+      const nowIso = new Date().toISOString();
+      const labels = Array.isArray(b.labels)
+        ? b.labels.map((s) => String(s).trim()).filter(Boolean)
+        : typeof b.labels === 'string'
+          ? b.labels.split(',').map((s) => s.trim()).filter(Boolean)
+          : [];
+      const issue: FakeIssue = {
+        id: nextIssueId++,
+        iid,
+        project_id: project.id,
+        project: project.pathWithNamespace,
+        title: b.title.trim(),
+        description: typeof b.description === 'string' ? b.description : null,
+        state: 'opened',
+        labels,
+        web_url: `${project.webUrl}/-/issues/${iid}`,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      issues.push(issue);
+      return json(201, issueJson(issue));
+    }
+    if ((m = /^issues\/(\d+)$/u.exec(sub))) {
+      const issue = issues.find((x) => x.iid === Number(m![1]) && x.project === project.pathWithNamespace);
+      if (!issue) return json(404, { message: '404 Issue Not Found' });
+      if (method === 'GET') return json(200, issueJson(issue));
+      if (method === 'PUT') {
+        if (level < 20) return json(403, { message: '403 Forbidden' });
+        const b = (body ?? {}) as { title?: string; description?: string; labels?: string | string[]; state_event?: 'close' | 'reopen' };
+        if (typeof b.title === 'string' && b.title.trim()) issue.title = b.title.trim();
+        if (typeof b.description === 'string') issue.description = b.description;
+        if (Array.isArray(b.labels)) issue.labels = b.labels.map((s) => String(s).trim()).filter(Boolean);
+        else if (typeof b.labels === 'string') issue.labels = b.labels.split(',').map((s) => s.trim()).filter(Boolean);
+        if (b.state_event === 'close') issue.state = 'closed';
+        else if (b.state_event === 'reopen') issue.state = 'opened';
+        issue.updated_at = new Date().toISOString();
+        return json(200, issueJson(issue));
+      }
     }
     if (sub === 'merge_requests' && method === 'GET') {
       const src = url.searchParams.get('source_branch');
@@ -728,6 +816,7 @@ export async function startFakeGitLabServer(options: StartFakeGitLabServerOption
     projects: () => [...projects.values()],
     projectCount: () => projects.size,
     mergeRequests: () => mrs,
+    issues: () => issues,
     failNext(kind, count = 1) {
       failQueue = [...failQueue, ...Array.from({ length: count }, () => kind)];
     },

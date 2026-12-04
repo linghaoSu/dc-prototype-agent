@@ -75,11 +75,12 @@ export async function startNativeGitLabRuntime(browser: Browser, testInfo: TestI
     if (capabilities.protocol !== 'design-loom-hub' || !capabilities.capabilities?.includes('gitlab-authority-v1')) throw new Error('native Hub capability discovery failed');
     await runtime.startWeb({ OD_MULTI_USER: '1', OD_HUB_URL: hubUrl, OD_PUBLIC_ORIGIN: publicOrigin, OD_ALLOWED_ORIGINS: publicOrigin, OD_SESSION_ENC_KEY: randomBytes(32).toString('hex'), OD_MULTI_USER_ALLOW_SHARED_PROCESS: '1', OD_GITLAB_ALLOW_INSECURE_TEST: '1', OD_PRINCIPAL_CACHE_MS: '1000', ANTHROPIC_API_KEY: undefined, ANTHROPIC_AUTH_TOKEN: undefined, OPENAI_API_KEY: undefined, CODEX_API_KEY: undefined, OD_API_TOKEN: undefined, OD_DISABLE_API_AUTH: undefined });
     context = await browser.newContext({ baseURL: runtime.url.web() });
-    await context.addInitScript((locale: 'en' | 'zh-CN') => {
+    await context.addInitScript(({ locale, origin }) => {
+      if (window !== window.top || window.location.origin !== origin) return;
       localStorage.setItem('open-design:config', JSON.stringify({ mode: 'daemon', agentId: 'claude', onboardingCompleted: true, apiKey: '', model: 'default', apiProtocol: 'anthropic', baseUrl: 'https://api.anthropic.com', agentCliEnv: {}, apiProtocolConfigs: {}, mediaProviders: {} }));
       localStorage.setItem('open-design:locale', locale);
       localStorage.setItem('open-design:locale-source', 'manual');
-    }, options.locale ?? 'en');
+    }, { locale: options.locale ?? 'en', origin: publicOrigin });
     const page = await context.newPage();
     await writeFile(testInfo.outputPath('native-runtime.json'), JSON.stringify({ nativeHub: true, externalGitLab: 'fixture', hubUrl, webUrl: publicOrigin, namespace: runtime.namespace, root, capabilityDiscovery: capabilities, productApiRoutesMocked: false }, null, 2));
     return { runtime, page, context, webUrl: publicOrigin, hubUrl, close };
@@ -91,7 +92,7 @@ export async function startNativeGitLabRuntime(browser: Browser, testInfo: TestI
 
 /** The native browser login traverses daemon → Hub → GitLab → Hub → daemon. */
 export async function signInThroughNativeGitLab(page: Page, testInfo: TestInfo, expectedHubUserId: number) {
-  await page.goto('/');
+  await page.goto('/?legacy=1');
   const started = Date.now();
   const deadline = started + T.long;
   const remaining = () => Math.max(1, deadline - Date.now());

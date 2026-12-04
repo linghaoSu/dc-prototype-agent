@@ -1,5 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import type { FeishuBotConfigDto, FeishuLinkStatus, UpdateFeishuBotConfigRequest } from '@open-design/contracts';
+import { FeishuLinkBlock } from '../../components/settings/account/FeishuLinkBlock';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AgentIcon } from '../../components/AgentIcon';
+import { SettingsSelectPresentation } from '../../components/settings/SettingsSelect';
 import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
 import type {
   AgentConnectionStatus,
@@ -19,11 +22,14 @@ export interface MemoryViewProps {
   projects: ProjectSummary[];
   selectedProjectId?: string;
   memories: MemoryEntry[];
+  accountMemory?: ReactNode;
+  onSelectProject?: (id: string) => void;
+  busy?: boolean;
   onAddMemory: (entry: {
     projectId: string;
     title: LocalizedText;
     description: LocalizedText;
-  }) => void;
+  }) => boolean | void | Promise<boolean | void>;
   onDeleteMemory?: (id: string) => void;
 }
 
@@ -32,13 +38,16 @@ export function MemoryView({
   projects,
   selectedProjectId,
   memories,
+  accountMemory,
+  onSelectProject,
+  busy = false,
   onAddMemory,
   onDeleteMemory,
 }: MemoryViewProps) {
   const isZh = locale === 'zh';
-  const [projectFilter, setProjectFilter] = useState<string>(
-    selectedProjectId ?? 'all',
-  );
+  const [showAccountMemory, setShowAccountMemory] = useState(false);
+  const [localProjectFilter, setProjectFilter] = useState<string>(selectedProjectId ?? 'all');
+  const projectFilter = onSelectProject ? selectedProjectId ?? '' : localProjectFilter;
   const [sourceFilter, setSourceFilter] = useState<'all' | 'implicit_chat' | 'manual'>(
     'all',
   );
@@ -64,19 +73,47 @@ export function MemoryView({
     });
   }, [memories, projectFilter, sourceFilter]);
 
-  const handleAdd = () => {
+  const handleAdd = async () => {
     const t = titleInput.trim();
     const d = descInput.trim();
-    const pid = targetProjectId || projects[0]?.id || '';
+    const pid = onSelectProject ? selectedProjectId : targetProjectId || projects[0]?.id;
     if (!t || !d || !pid) return;
-    onAddMemory({
+    const result = await onAddMemory({
       projectId: pid,
       title: { zh: t, en: t },
       description: { zh: d, en: d },
     });
-    setTitleInput('');
-    setDescInput('');
+    if (result !== false) {
+      setTitleInput('');
+      setDescInput('');
+    }
   };
+
+  const accountVisible = showAccountMemory && Boolean(accountMemory);
+  const memoryScope = accountMemory ? (
+    <div className="wb-tabs" role="group" aria-label={isZh ? '记忆范围' : 'Memory scope'}>
+      <button type="button" className={`wb-tab${accountVisible ? '' : ' is-active'}`} aria-pressed={!accountVisible}
+        onClick={() => setShowAccountMemory(false)}>
+        {isZh ? '项目记忆' : 'Project memory'}
+      </button>
+      <button type="button" className={`wb-tab${accountVisible ? ' is-active' : ''}`} aria-pressed={accountVisible}
+        onClick={() => setShowAccountMemory(true)}>
+        {isZh ? '账户记忆' : 'Account memory'}
+      </button>
+    </div>
+  ) : null;
+
+  if (accountVisible) {
+    return (
+      <div className="wb-page">
+        <header className="wb-page-header">
+          <h1 className="wb-page-title">{isZh ? '账户记忆库' : 'Account Memory'}</h1>
+          {memoryScope}
+        </header>
+        {accountMemory}
+      </div>
+    );
+  }
 
   return (
     <div className="wb-page">
@@ -85,26 +122,28 @@ export function MemoryView({
           <h1 className="wb-page-title">
             {isZh ? '项目记忆库' : 'Project Memory'}
           </h1>
-          <p className="wb-home-subtitle" style={{ marginTop: 4 }}>
-            {isZh
-              ? '沉淀对话隐式偏好与显式产品规范，在需求拆解与原型生成时自动注入上下文。'
-              : 'Captures implicit chat preferences and explicit product rules for requirement & prototype generation.'}
-          </p>
+          {onSelectProject ? null : (
+            <p className="wb-home-subtitle" style={{ marginTop: 4 }}>
+              {isZh ? '沉淀对话隐式偏好与显式产品规范，在需求拆解与原型生成时自动注入上下文。'
+                : 'Captures implicit chat preferences and explicit product rules for requirement & prototype generation.'}
+            </p>
+          )}
         </div>
 
         <div className="wb-header-actions">
+          {memoryScope}
           <WorkbenchDropdown
             ariaLabel={isZh ? '筛选项目记忆' : 'Filter memory by project'}
             size="sm"
             value={projectFilter}
             options={[
-              { value: 'all', label: isZh ? '全部项目' : 'All Projects' },
+              ...(!onSelectProject ? [{ value: 'all', label: isZh ? '全部项目' : 'All Projects' }] : []),
               ...projects.map((proj) => ({ value: proj.id, label: proj.name[locale] })),
             ]}
-            onChange={setProjectFilter}
+            onChange={onSelectProject ?? setProjectFilter}
           />
 
-          <div className="wb-tabs">
+          {onSelectProject ? null : <div className="wb-tabs">
             {(['all', 'implicit_chat', 'manual'] as const).map((src) => (
               <button
                 key={src}
@@ -125,7 +164,7 @@ export function MemoryView({
                       : 'Manual'}
               </button>
             ))}
-          </div>
+          </div>}
         </div>
       </header>
 
@@ -134,14 +173,14 @@ export function MemoryView({
           <span className="wb-section-title">
             {isZh ? '新增长期记忆条目' : 'Add Memory Rule'}
           </span>
-          <WorkbenchDropdown
+          {onSelectProject ? null : <WorkbenchDropdown
             ariaLabel={isZh ? '选择记忆归属项目' : 'Target project for memory'}
             size="sm"
             align="right"
             value={targetProjectId}
             options={projects.map((proj) => ({ value: proj.id, label: proj.name[locale] }))}
             onChange={setTargetProjectId}
-          />
+          />}
         </div>
 
         <div className="wb-agent-fields">
@@ -167,8 +206,8 @@ export function MemoryView({
           <button
             type="button"
             className="wb-btn-primary wb-btn-sm"
-            disabled={!titleInput.trim() || !descInput.trim() || !targetProjectId}
-            onClick={handleAdd}
+            disabled={busy || !titleInput.trim() || !descInput.trim() || !(onSelectProject ? selectedProjectId : targetProjectId)}
+            onClick={() => void handleAdd()}
           >
             {isZh ? '写入记忆库' : 'Save Memory'}
           </button>
@@ -235,10 +274,13 @@ export interface AutomationViewProps {
   projects: ProjectSummary[];
   selectedProjectId?: string;
   rules: AutomationRule[];
-  onCreateRuleFromPrompt: (projectId: string, prompt: string) => void;
+  scheduled?: boolean;
+  busy?: boolean;
+  onCreateRuleFromPrompt: (projectId: string, prompt: string, time?: string) => void | Promise<boolean>;
   onToggleRule: (id: string) => void;
   onRunRule?: (id: string) => void;
   onDeleteRule?: (id: string) => void;
+  children?: ReactNode;
 }
 
 export function AutomationView({
@@ -246,13 +288,17 @@ export function AutomationView({
   projects,
   selectedProjectId,
   rules,
+  scheduled = false,
+  busy = false,
   onCreateRuleFromPrompt,
   onToggleRule,
   onRunRule,
   onDeleteRule,
+  children,
 }: AutomationViewProps) {
   const isZh = locale === 'zh';
   const [promptInput, setPromptInput] = useState('');
+  const [scheduleTime, setScheduleTime] = useState('');
   const [targetProjectId, setTargetProjectId] = useState<string>(
     selectedProjectId ?? projects[0]?.id ?? '',
   );
@@ -265,12 +311,22 @@ export function AutomationView({
     return map;
   }, [projects]);
 
-  const handleCreate = () => {
+  useEffect(() => {
+    if (selectedProjectId && projectById.has(selectedProjectId)) {
+      setTargetProjectId(selectedProjectId);
+      return;
+    }
+    setTargetProjectId((previous) => projectById.has(previous) ? previous : projects[0]?.id ?? '');
+  }, [projectById, projects, selectedProjectId]);
+
+  const handleCreate = async () => {
     const trimmed = promptInput.trim();
     const pid = targetProjectId || projects[0]?.id || '';
-    if (!trimmed || !pid) return;
-    onCreateRuleFromPrompt(pid, trimmed);
-    setPromptInput('');
+    if (!trimmed || !pid || busy || (scheduled && !scheduleTime)) return;
+    const created = await (scheduled
+      ? onCreateRuleFromPrompt(pid, trimmed, scheduleTime)
+      : onCreateRuleFromPrompt(pid, trimmed));
+    if (created !== false) setPromptInput('');
   };
 
   return (
@@ -281,9 +337,10 @@ export function AutomationView({
             {isZh ? '需求与原型自动化' : 'Workflow Automation'}
           </h1>
           <p className="wb-home-subtitle" style={{ marginTop: 4 }}>
-            {isZh
-              ? '用自然语言配置飞书文档同步、原型漂移检测与版本确认后的自动通知规则。'
-              : 'Describe triggers in natural language to automate Feishu sync, prototype checks, and alerts.'}
+            {scheduled
+              ? isZh ? '为项目设定每天执行的自动化任务。' : 'Schedule daily automation for a project.'
+              : isZh ? '用自然语言配置飞书文档同步、原型漂移检测与版本确认后的自动通知规则。'
+                : 'Describe triggers in natural language to automate Feishu sync, prototype checks, and alerts.'}
           </p>
         </div>
       </header>
@@ -309,22 +366,30 @@ export function AutomationView({
           value={promptInput}
           onChange={(event) => setPromptInput(event.target.value)}
           placeholder={
-            isZh
-              ? '例如：当需求确认锁定新版本时，自动检测关联原型是否漂移并向飞书群发送摘要…'
-              : 'e.g., When a requirement version is confirmed, check linked prototypes for drift and notify Feishu…'
+            scheduled
+              ? isZh ? '例如：检查本项目的需求和原型是否一致，并列出差异。'
+                : 'For example, check this project’s requirements and prototypes and list any differences.'
+              : isZh ? '例如：当需求确认锁定新版本时，自动检测关联原型是否漂移并向飞书群发送摘要…'
+                : 'e.g., When a requirement version is confirmed, check linked prototypes for drift and notify Feishu…'
           }
         />
 
         <div className="wb-composer-actions">
-          <span className="wb-soft" style={{ fontSize: 12 }}>
-            {isZh
-              ? '支持触发器：版本确认 / 飞书评论 / 原型漂移 / 定时巡检'
-              : 'Triggers: Version Confirm / Feishu Comment / Drift / Schedule'}
-          </span>
+          {scheduled ? (
+            <label className="wb-soft">
+              {isZh ? '每日执行时间' : 'Daily run time'}{' '}
+              <input type="time" value={scheduleTime} onChange={(event) => setScheduleTime(event.target.value)} />
+            </label>
+          ) : (
+            <span className="wb-soft" style={{ fontSize: 12 }}>
+              {isZh ? '支持触发器：版本确认 / 飞书评论 / 原型漂移 / 定时巡检'
+                : 'Triggers: Version Confirm / Feishu Comment / Drift / Schedule'}
+            </span>
+          )}
           <button
             type="button"
             className="wb-btn-primary wb-btn-sm"
-            disabled={!promptInput.trim() || !targetProjectId}
+            disabled={busy || !promptInput.trim() || !targetProjectId || (scheduled && !scheduleTime)}
             onClick={handleCreate}
           >
             {isZh ? '创建规则' : 'Create Rule'}
@@ -370,7 +435,8 @@ export function AutomationView({
                     <button
                       type="button"
                       className="wb-btn wb-btn-sm"
-                      onClick={() => onRunRule(rule.id)}
+                      disabled={busy}
+                    onClick={() => onRunRule(rule.id)}
                     >
                       {isZh ? '立即运行' : 'Run Now'}
                     </button>
@@ -382,6 +448,7 @@ export function AutomationView({
                     aria-checked={rule.active}
                     aria-label={rule.name[locale]}
                     className={`wb-switch ${rule.active ? 'is-on' : ''}`}
+                    disabled={busy}
                     onClick={() => onToggleRule(rule.id)}
                   >
                     <span className="wb-switch-thumb" />
@@ -391,7 +458,8 @@ export function AutomationView({
                     <button
                       type="button"
                       className="wb-btn-ghost wb-btn-sm"
-                      onClick={() => onDeleteRule(rule.id)}
+                      disabled={busy}
+                    onClick={() => onDeleteRule(rule.id)}
                     >
                       {isZh ? '删除' : 'Delete'}
                     </button>
@@ -402,6 +470,7 @@ export function AutomationView({
           })
         )}
       </div>
+      {children}
     </div>
   );
 }
@@ -422,12 +491,24 @@ export interface FeishuBotToggleConfig {
   enableBotChatCommand: boolean;
 }
 
+interface FeishuBotSettingsProps {
+  projects: readonly ProjectSummary[];
+  projectId?: string;
+  config: FeishuBotConfigDto | null;
+  busy: boolean;
+  onSelectProject: (id: string) => void;
+  onSave: (input: UpdateFeishuBotConfigRequest) => Promise<boolean>;
+}
+
 export interface SettingsViewProps {
   locale: WorkbenchLocale;
   initialSection?: 'agents' | 'feishu' | 'design-system';
   agents: WorkbenchAgentConfig[];
   feishuGate: FeishuGateSummary;
   botSettings: FeishuBotToggleConfig;
+  liveAgentSettings?: ReactNode;
+  liveDesignSystemSettings?: ReactNode;
+  liveBot?: FeishuBotSettingsProps;
   notifications?: readonly FeishuNotificationEvent[];
   promotedComponents?: readonly PromotedDesignComponent[];
   importedDesignSystems?: string[];
@@ -437,6 +518,7 @@ export interface SettingsViewProps {
   ) => void;
   onReauthAgent?: (id: AgentProviderId) => void;
   onDisconnectAgent?: (id: AgentProviderId) => void;
+  onFeishuStatusChange?: (status: FeishuLinkStatus) => void;
   onFeishuQrBind?: () => void;
   onFeishuGrantScopes?: () => void;
   onFeishuDisconnect?: () => void;
@@ -496,18 +578,63 @@ function agentStatusBadge(
   }
 }
 
+function FeishuBotTargetForm({ config, busy, onSave, isZh }: {
+  config: FeishuBotConfigDto;
+  busy: boolean;
+  onSave: FeishuBotSettingsProps['onSave'];
+  isZh: boolean;
+}) {
+  const [chatId, setChatId] = useState(config.chatId ?? '');
+  const [webhook, setWebhook] = useState('');
+  const [webhookSecret, setWebhookSecret] = useState('');
+
+  return (
+    <form className="wb-card" onSubmit={(event) => {
+      event.preventDefault();
+      void onSave({
+        chatId: chatId.trim() || null,
+        ...(webhook.trim() ? { webhookUrl: webhook.trim() } : {}),
+        ...(webhookSecret.trim() ? { webhookSecret: webhookSecret.trim() } : {}),
+      }).then((saved) => {
+        if (saved) {
+          setWebhook('');
+          setWebhookSecret('');
+        }
+      });
+    }}>
+      <label className="wb-field">
+        <span>{isZh ? '飞书群 ID' : 'Feishu chat ID'}</span>
+        <input className="wb-input" value={chatId} onChange={(event) => setChatId(event.target.value)} placeholder="oc_…" />
+      </label>
+      <label className="wb-field">
+        <span>{isZh ? '机器人 Webhook 地址' : 'Bot webhook URL'}</span>
+        <input className="wb-input" type="password" autoComplete="off" value={webhook} onChange={(event) => setWebhook(event.target.value)} />
+      </label>
+      <label className="wb-field">
+        <span>{isZh ? 'Webhook 签名密钥' : 'Webhook signing secret'}</span>
+        <input className="wb-input" type="password" autoComplete="off" value={webhookSecret} onChange={(event) => setWebhookSecret(event.target.value)} />
+      </label>
+      <button className="wb-btn" type="submit" disabled={busy}>{isZh ? '保存投递目标' : 'Save destination'}</button>
+    </form>
+  );
+}
+
 export function SettingsView({
   locale,
   initialSection = 'agents',
   agents,
   feishuGate,
   botSettings,
+  liveAgentSettings,
+  liveDesignSystemSettings,
+  liveBot,
   notifications = [],
   promotedComponents = [],
   importedDesignSystems = [],
   onConnectAgent,
   onReauthAgent,
   onDisconnectAgent,
+  onFeishuStatusChange,
   onFeishuQrBind,
   onFeishuGrantScopes,
   onFeishuDisconnect,
@@ -554,7 +681,7 @@ export function SettingsView({
     });
   };
 
-  return (
+  const content = (
     <div className="wb-page">
       <header className="wb-page-header">
         <div>
@@ -600,7 +727,7 @@ export function SettingsView({
       </header>
 
       {section === 'agents' ? (
-        <section className="wb-settings-grid">
+        liveAgentSettings ?? <section className="wb-settings-grid">
           {strictAgents.map((agent) => {
             const meta = AGENT_DISPLAY_META[agent.id];
             const badge = agentStatusBadge(agent.status, isZh);
@@ -741,7 +868,9 @@ export function SettingsView({
 
       {section === 'feishu' ? (
         <section className="wb-settings-grid">
-          <div className="wb-feishu-steps">
+          {liveBot ? (
+            <div className="wb-feishu-steps"><FeishuLinkBlock onStatusChange={onFeishuStatusChange} /></div>
+          ) : <div className="wb-feishu-steps">
             <div className="wb-card">
               <div className="wb-section-head">
                 <span className="wb-section-title">
@@ -846,7 +975,7 @@ export function SettingsView({
                 </button>
               </div>
             </div>
-          </div>
+          </div>}
 
           <div className="wb-card">
             <div className="wb-section-head">
@@ -857,6 +986,31 @@ export function SettingsView({
                 {isZh ? '应用内消息通道' : 'Feishu Bot'}
               </span>
             </div>
+
+            {liveBot ? (
+              <>
+                <WorkbenchDropdown
+                  ariaLabel={isZh ? '机器人所属项目' : 'Bot project'}
+                  value={liveBot.projectId ?? ''}
+                  options={liveBot.projects.map((project) => ({ value: project.id, label: project.name[locale] }))}
+                  onChange={liveBot.onSelectProject}
+                />
+                {liveBot.config ? (
+                  <>
+                    <div className="wb-toggle-row">
+                      <span>{liveBot.config.configured ? (isZh ? '投递目标已配置' : 'Destination configured') : (isZh ? '待配置投递目标' : 'Destination required')}</span>
+                      <button type="button" className="wb-btn wb-btn-sm" disabled={liveBot.busy}
+                        aria-pressed={liveBot.config.enabled}
+                        onClick={() => void liveBot.onSave({ enabled: !liveBot.config?.enabled })}>
+                        {liveBot.config.enabled ? (isZh ? '停用机器人' : 'Disable bot') : (isZh ? '启用机器人' : 'Enable bot')}
+                      </button>
+                    </div>
+                    <FeishuBotTargetForm key={liveBot.config.projectId} config={liveBot.config}
+                      busy={liveBot.busy} onSave={liveBot.onSave} isZh={isZh} />
+                  </>
+                ) : null}
+              </>
+            ) : null}
 
             <div className="wb-toggle-row">
               <div>
@@ -873,6 +1027,7 @@ export function SettingsView({
                 type="button"
                 role="switch"
                 aria-checked={botSettings.notifyOnReviewReady}
+                disabled={Boolean(liveBot && (!liveBot.config || liveBot.busy))}
                 className={`wb-switch ${botSettings.notifyOnReviewReady ? 'is-on' : ''}`}
                 onClick={() => toggleBotField('notifyOnReviewReady')}
               >
@@ -887,14 +1042,16 @@ export function SettingsView({
                 </div>
                 <div style={{ fontSize: 12 }} className="wb-muted">
                   {isZh
-                    ? '当确认新版 PRD 导致关联原型漂移时自动提醒负责人'
-                    : 'Alert owner when confirmed PRD changes make linked screens outdated'}
+                    ? '确认新版 PRD 使关联原型过期时，推送到项目配置的飞书通知目标'
+                    : 'Notify the configured Feishu destination when confirmation makes linked prototypes outdated'}
                 </div>
               </div>
               <button
                 type="button"
                 role="switch"
+                aria-label={isZh ? '原型相对 PRD 过期提醒' : 'Notify on Prototype Outdated'}
                 aria-checked={botSettings.notifyOnPrototypeOutdated}
+                disabled={Boolean(liveBot && (!liveBot.config || liveBot.busy))}
                 className={`wb-switch ${botSettings.notifyOnPrototypeOutdated ? 'is-on' : ''}`}
                 onClick={() => toggleBotField('notifyOnPrototypeOutdated')}
               >
@@ -917,6 +1074,7 @@ export function SettingsView({
                 type="button"
                 role="switch"
                 aria-checked={botSettings.notifyOnCommentMention}
+                disabled={Boolean(liveBot && (!liveBot.config || liveBot.busy))}
                 className={`wb-switch ${botSettings.notifyOnCommentMention ? 'is-on' : ''}`}
                 onClick={() => toggleBotField('notifyOnCommentMention')}
               >
@@ -939,6 +1097,7 @@ export function SettingsView({
                 type="button"
                 role="switch"
                 aria-checked={botSettings.enableBotChatCommand}
+                disabled={Boolean(liveBot && (!liveBot.config || liveBot.busy))}
                 className={`wb-switch ${botSettings.enableBotChatCommand ? 'is-on' : ''}`}
                 onClick={() => toggleBotField('enableBotChatCommand')}
               >
@@ -954,6 +1113,7 @@ export function SettingsView({
                 <button
                   type="button"
                   className="wb-btn wb-btn-sm"
+                  disabled={Boolean(liveBot && (liveBot.busy || !liveBot.config?.enabled || !liveBot.config.configured))}
                   onClick={onTriggerTestNotification}
                 >
                   {isZh ? '发送测试通知' : 'Send Test Notification'}
@@ -975,13 +1135,13 @@ export function SettingsView({
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <span className={`wb-badge ${item.status === 'sent' ? 'is-success' : ''}`}>
-                        {item.status === 'sent'
-                          ? isZh
-                            ? '已投递'
-                            : 'Sent'
-                          : isZh
-                            ? '开关已关闭'
-                            : 'Disabled'}
+                        {{
+                          sent: isZh ? '已投递' : 'Sent',
+                          failed: isZh ? '投递失败' : 'Failed',
+                          unconfigured: isZh ? '待配置' : 'Unconfigured',
+                          disabled: isZh ? '开关已关闭' : 'Disabled',
+                          simulated: isZh ? '演示' : 'Simulated',
+                        }[item.status]}
                       </span>
                       <span className="wb-soft" style={{ fontSize: 11 }}>
                         {item.createdAt}
@@ -1002,7 +1162,7 @@ export function SettingsView({
       ) : null}
 
       {section === 'design-system' ? (
-        <section className="wb-settings-grid">
+        liveDesignSystemSettings ?? <section className="wb-settings-grid">
           <div className="wb-ds-plain-row">
             <span className="wb-ds-plain-text">
               {isZh ? '团队默认设计体系：dce6' : 'Team Default Design System: dce6'}
@@ -1097,4 +1257,6 @@ export function SettingsView({
       ) : null}
     </div>
   );
+
+  return <SettingsSelectPresentation.Provider value={WorkbenchDropdown}>{content}</SettingsSelectPresentation.Provider>;
 }

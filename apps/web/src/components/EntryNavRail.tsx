@@ -1602,6 +1602,15 @@ export function EntryNavRail({
           <Icon name="home" size={16} />
         </NavButton>
         <NavButton
+          active={false}
+          ariaLabel={t('entry.navRequirementsWorkbench')}
+          label={t('entry.navRequirementsWorkbench')}
+          onClick={() => window.location.assign('/')}
+          testId="entry-nav-requirements-workbench"
+        >
+          <Icon name="arrow-left" size={16} />
+        </NavButton>
+        <NavButton
           active={view === 'community'}
           ariaLabel={communityLabel}
           label={communityLabel}

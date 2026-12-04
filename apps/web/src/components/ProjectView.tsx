@@ -2005,35 +2005,6 @@ function isOpenCodeByokChatProtocol(
 }
 
 function projectEventToAgentEvent(evt: ProjectEvent): LiveArtifactEventItem['event'] | null {
-  if (evt.type === 'file-changed') return null;
-  if (evt.type === 'conversation-created') return null;
-  // Collab realtime hop-2 invalidations are handled directly in
-  // `handleProjectEvent` (they trigger targeted re-fetches, not artifact cards).
-  if (
-    evt.type === 'comment-changed' ||
-    evt.type === 'presence-changed' ||
-    evt.type === 'project-metadata-changed' ||
-    // Same shape of signal: `handleProjectEvent` turns it into a targeted
-    // conversation re-read. It must be named here rather than left to fall
-    // through — the tail of this function assumes whatever survives is a
-    // live-artifact refresh and reads `evt.phase` off it.
-    evt.type === 'chat-artifact-refs-changed' ||
-    // F13e: consumed by handleProjectEvent (History panel re-read).
-    evt.type === 'history-changed' ||
-    // H4: consumed by handleProjectEvent (document-mode outdated badge).
-    evt.type === 'spec-outdated-changed' ||
-    // F14c: the requester's GitLab clone changed; consumers re-read `/gitlab/status`.
-    evt.type === 'gitlab-sync-changed' ||
-    // F14d: scaffold / review transitions; consumers re-read `/gitlab/status`.
-    evt.type === 'scaffold-changed' ||
-    evt.type === 'review-changed' ||
-    // F14e: a copy-page landed; the switcher re-reads `/work`.
-    evt.type === 'work-changed' ||
-    // F14g: a clash-resolution session moved; the resolver + switcher re-read.
-    evt.type === 'resolve-changed'
-  ) {
-    return null;
-  }
   if (evt.type === 'live_artifact') {
     return {
       kind: 'live_artifact',
@@ -2044,6 +2015,7 @@ function projectEventToAgentEvent(evt: ProjectEvent): LiveArtifactEventItem['eve
       refreshStatus: evt.refreshStatus,
     };
   }
+  if (evt.type !== 'live_artifact_refresh') return null;
   return {
     kind: 'live_artifact_refresh',
     phase: evt.phase,
