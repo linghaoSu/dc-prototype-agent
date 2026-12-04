@@ -352,7 +352,7 @@ export function ConversationalIntakeView({
 
   async function importSource(input: DevTicketImportRequest) {
     if (isImporting) return;
-    setIsImporting(true);
+    if (onImportSource) setIsImporting(true);
     setImportError(null);
     try {
       const draft = onImportSource

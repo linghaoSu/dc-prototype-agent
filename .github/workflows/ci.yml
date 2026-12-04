@@ -84,9 +84,12 @@ jobs:
         if: inputs.workbench_e2e == true
         run: pnpm --filter @open-design/e2e exec vitest run -c vitest.config.ts tests/workbench
 
-      - name: Install Chromium for Workbench acceptance
+      - name: Install Chromium and CJK fonts for Workbench acceptance
         if: inputs.workbench_browser == true
-        run: pnpm --filter @open-design/e2e exec playwright install chromium
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends fonts-noto-cjk
+          pnpm --filter @open-design/e2e exec playwright install chromium
       - name: Run Workbench browser acceptance
         if: inputs.workbench_browser == true
         run: pnpm --filter @open-design/e2e exec playwright test ui/workbench-flows.test.ts --workers=1
