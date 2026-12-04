@@ -211,6 +211,8 @@ export interface RequirementMeta {
   renumberedDraftSha256?: string;
   /** Non-sensitive Feishu document binding (specs/current/feishu-requirements.md §4). */
   feishu?: RequirementFeishuBinding;
+  /** Hub receipt digest for a verified group mention, used to resume creating its draft. */
+  feishuIntakeId?: string;
   /** Localized requirement title for workbench views. */
   titleI18n?: LocalizedTextDto;
   /** Feature group id in SQLite `feature_groups`. */
@@ -240,6 +242,7 @@ export function isRequirementMeta(value: unknown, expectedId?: string): value is
     && (r.renumbering === undefined || r.renumbering === true)
     && (r.renumberedDraftSha256 === undefined || (typeof r.renumberedDraftSha256 === 'string' && /^[0-9a-f]{64}$/.test(r.renumberedDraftSha256)))
     && (r.feishu === undefined || isRequirementFeishuBinding(r.feishu))
+    && (r.feishuIntakeId === undefined || (typeof r.feishuIntakeId === 'string' && /^[0-9a-f]{64}$/u.test(r.feishuIntakeId)))
     && (r.titleI18n === undefined || isLocalizedTextDto(r.titleI18n))
     && (r.groupId === undefined || (typeof r.groupId === 'string' && r.groupId.length <= REQUIREMENTS_LIMITS.maxGroupChars))
     && (r.sections === undefined || (Array.isArray(r.sections) && r.sections.every(isWorkbenchRequirementSectionDto)))

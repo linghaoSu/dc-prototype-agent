@@ -101,7 +101,7 @@ async function fixture(enabled = true, keyExpiresAt?: string) {
     const headers = options.unsigned ? { 'content-type': 'application/json' } : signedHeaders(body, options.time ?? clock.time);
     return fetch(url + CALLBACK, { method: 'POST', headers, body: options.tamper ? body + ' ' : body });
   };
-  const pending = (key?: string, chatId = CHAT) => fetch(`${url}${INBOX}?chat_id=${chatId}`, {
+  const pending = (key?: string, chatId = CHAT, sentAfter = '0') => fetch(`${url}${INBOX}?chat_id=${chatId}&sent_after=${sentAfter}`, {
     headers: key ? { authorization: `Bearer ${key}` } : {},
   });
   const acknowledge = (id: string, key: string) => fetch(`${url}${INBOX}/${id}/ack`, {
@@ -130,7 +130,10 @@ it('queues a verified group mention once and lets only its linked sender acknowl
   expect(response.status).toBe(200);
   const { entries } = await response.json() as { entries: Array<{ id: string; messageId: string; text: string }> };
   expect(entries).toHaveLength(1);
-  expect(entries[0]).toMatchObject({ messageId: 'om_order_requirement', text: '增加订单导出' });
+  expect(entries[0]).toMatchObject({ messageId: 'om_order_requirement', text: '增加订单导出', sentAt: INITIAL_TIME });
+  expect(await (await f.pending(ALICE, CHAT, String(INITIAL_TIME))).json()).toEqual({ entries });
+  expect(await (await f.pending(ALICE, CHAT, String(INITIAL_TIME + 1))).json()).toEqual({ entries: [] });
+  expect((await f.pending(ALICE, CHAT, 'invalid')).status).toBe(400);
   expect(await (await f.pending(BOB)).json()).toEqual({ entries: [] });
   expect(await (await f.pending(ALICE, 'oc_unrelated')).json()).toEqual({ entries: [] });
   expect((await f.pending()).status).toBe(401);

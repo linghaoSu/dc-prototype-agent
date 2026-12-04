@@ -1571,8 +1571,9 @@ export function createHubServer(options: HubServerOptions): HubServer {
     if (!controlKeyOr403(ctx)) return;
     if (!intake) return json(ctx.res, 404, { error: 'feishu_not_configured' });
     const chatId = ctx.url.searchParams.get('chat_id') ?? '';
-    if (!FEISHU_INTAKE_CHAT_ID.test(chatId)) return json(ctx.res, 400, { error: 'feishu_invalid_request' });
-    const entries = intake.store.pending(ctx.principal!.user.id, intake.appId, chatId, now());
+    const sentAfter = ctx.url.searchParams.get('sent_after') ?? '0';
+    if (!FEISHU_INTAKE_CHAT_ID.test(chatId) || !/^\d{1,15}$/u.test(sentAfter)) return json(ctx.res, 400, { error: 'feishu_invalid_request' });
+    const entries = intake.store.pending(ctx.principal!.user.id, intake.appId, chatId, now(), Number(sentAfter));
     return json(ctx.res, 200, { entries });
   });
 

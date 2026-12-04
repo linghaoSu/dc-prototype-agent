@@ -8,6 +8,7 @@ CREATE TABLE feishu_intake_events (
   chat_id TEXT NOT NULL,
   message_id TEXT NOT NULL,
   message_text TEXT NOT NULL,
+  sent_at INTEGER NOT NULL,
   received_at INTEGER NOT NULL,
   acknowledged_at INTEGER
 );

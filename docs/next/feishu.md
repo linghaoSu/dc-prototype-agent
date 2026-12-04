@@ -403,12 +403,22 @@ text events that mention the deployment bot. It matches the sender's app, tenant
 and open identity to a current OAuth link before adding the message to the inbox.
 [Feishu event setup](https://open.feishu.cn/document/server-docs/event-subscription-guide/event-subscription-configure-/encrypt-key-encryption-configuration-case)
 
-A sender's current Hub control key can read their entries for one chat from
-`GET /api/v1/me/feishu/intake?chat_id=…` and acknowledge an entry with
-`POST /api/v1/me/feishu/intake/:id/ack`. These reads and acknowledgements do not
-renew the key. The Hub retains receipts for 24 hours to deduplicate retries and
-clears the message text on acknowledgement. The Daemon's project routing and
-draft creation are separate from the receiver.
+The Daemon checks the inbox every 30 seconds for senders with a live signed-in
+session and groups configured for intake. In Workbench, enable the project
+Feishu bot, set its group chat ID, and turn on **Enable Feishu Bot Chat
+Intake**. Enable intake on one project per group. The Daemon matches the
+message's send time to the current binding and checks fresh workspace
+membership and normal project write access as the sender. On a GitLab team
+project it creates the draft on the sender's own line. The draft is visible in
+the project's requirements list and can be reviewed before writing to Feishu
+or generating a prototype.
+
+The sender's Hub control key reads one chat's inbox from
+`GET /api/v1/me/feishu/intake?chat_id=…&sent_after=…` and acknowledges a saved
+draft with `POST /api/v1/me/feishu/intake/:id/ack`. These requests do not renew
+the key. The Hub keeps receipts for 24 hours to deduplicate delivery retries
+and clears message text on acknowledgement. The Daemon uses the receipt to
+resume an interrupted draft write without creating a second draft.
 
 ## 9. What slice 2 builds on
 

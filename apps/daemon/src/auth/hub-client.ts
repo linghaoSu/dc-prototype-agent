@@ -144,7 +144,7 @@ export interface HubClient {
    * `/link`, `/callback`) with an odc_ bearer. Optional so older fakes keep
    * compiling; absent = the hub has no Feishu surface. Bodies never carry a token.
    */
-  feishu?(controlKey: string, request: { method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: '' | '/link' | '/callback' | '/onboard' | `/onboard/${string}` | '/authorize' | `/authorize/${string}` | `/docs/${string}` | `/projects/${string}/target` | '/bot/notify' | '/im/chats' | '/im/messages' | '/tickets' | `/tickets/${string}`; body?: Record<string, unknown> }): Promise<HubHttpResult>;
+  feishu?(controlKey: string, request: { method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: '' | '/link' | '/callback' | '/onboard' | `/onboard/${string}` | '/authorize' | `/authorize/${string}` | `/docs/${string}` | `/projects/${string}/target` | '/bot/notify' | `/intake?chat_id=${string}` | `/intake/${string}/ack` | '/im/chats' | '/im/messages' | '/tickets' | `/tickets/${string}`; body?: Record<string, unknown> }): Promise<HubHttpResult>;
   /** specs/current/feishu-requirements.md §3a: the write allow-list (hub admins). */
   feishuWriteAllowlist?(controlKey: string, request: { method: 'GET' | 'POST' | 'DELETE'; body?: Record<string, unknown> }): Promise<HubHttpResult>;
   /** Self-hosted team creation: the hub creates the backing GitLab group. */

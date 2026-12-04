@@ -75,6 +75,8 @@ export interface SessionStore {
     hubUserId: string,
     nowMs: number,
   ): Array<{ id: string; runtimeKey: string; lastSeenAt: number; user: HubUserSummary }>;
+  /** User ids with an unexpired session candidate, for background intake. The caller still resolves a decryptable live session. */
+  liveUserIds(nowMs: number): string[];
   /** Existence query for read-time `ownerState`; no decrypt, no side effects. */
   hasLiveSessionForUser(hubUserId: string, nowMs: number): boolean;
   /** DELETE rows expired or revoked before `olderThanMs`. */
@@ -144,6 +146,11 @@ export function createSessionStore(
   const liveForUserStmt = db.prepare(
     `SELECT * FROM daemon_sessions WHERE hub_user_id = ? AND revoked_at IS NULL AND expires_at > ? AND created_at + ? > ?
       ORDER BY last_seen_at DESC`,
+  );
+  const liveUsersStmt = db.prepare(
+    `SELECT DISTINCT hub_user_id FROM daemon_sessions
+      WHERE revoked_at IS NULL AND revoke_reason IS NULL AND expires_at > ? AND created_at + ? > ?
+      ORDER BY hub_user_id`,
   );
   const hasLiveForUserStmt = db.prepare(
     `SELECT 1 FROM daemon_sessions WHERE hub_user_id = ? AND revoked_at IS NULL AND expires_at > ? AND created_at + ? > ? LIMIT 1`,
@@ -220,6 +227,10 @@ export function createSessionStore(
         }
       }
       return out;
+    },
+    liveUserIds(nowMs) {
+      const rows = liveUsersStmt.all(nowMs, absoluteMaxMs, nowMs) as Array<{ hub_user_id: string }>;
+      return rows.map((row) => row.hub_user_id);
     },
     hasLiveSessionForUser(hubUserId, nowMs) {
       return hasLiveForUserStmt.get(hubUserId, nowMs, absoluteMaxMs, nowMs) !== undefined;

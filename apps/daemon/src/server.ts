@@ -15,6 +15,7 @@ import { createProjectPreviewScopeRegistry, type PreviewHolderAccessCheck } from
 import { createPreviewScopeStore, principalForStoredSession, purgeExpiredPreviewScopes } from './services/preview-scope-store.js';
 import { buildWorkspacePermissions } from '@open-design/contracts';
 import { startEvidenceDelivery } from './services/evidence-delivery.js';
+import { startFeishuBotIntake } from './services/feishu-bot-intake.js';
 import { markRequestAuthResolved, slowRequestLogMiddleware } from './http/slow-request-log.js';
 import { registerBundledScanRoot } from './fs-scan-cache.js';
 import type {
@@ -31,6 +32,7 @@ import express from 'express';
 import multer from 'multer';
 import JSZip from 'jszip';
 import { execFile } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -842,6 +844,7 @@ import {
   getWorkspaceProject,
   getWorkspaceProjectByProjectId,
   listWorkspaceProjectBindings,
+  listFeishuIntakeBindings,
   getTemplate,
   ensureWorkspaceProject,
   ensureTeamProjectCommentConversations,
@@ -5365,7 +5368,7 @@ export async function startServer({
     browserSessions: browserSessionService,
     authorizeProjectRequest,
   });
-  const assertProjectCaptureAuthority = async (req, context) => {
+  const assertProjectCaptureAuthority = async (req, context, writeLifetime?: EventEmitter) => {
       const principal = requestPrincipal(req);
       if (multiUser && (!context.actor || principal.kind === 'user' && !isWorkspacePrincipalLive(principal))) {
         throw new SpecSnapshotError('FORBIDDEN', 'Current capture access is required.');
@@ -5399,7 +5402,10 @@ export async function startServer({
           : name.toLowerCase() === 'x-od-workspace-member-id' ? context.workspace?.workspaceMemberId : undefined,
       } : req;
       // Reuse the established durable project/creator/GitLab write policy.
-      const deniedResponse = { status: () => { throw new SpecSnapshotError('FORBIDDEN', 'Current capture access is required.'); } };
+      const deniedResponse = {
+        status: () => { throw new SpecSnapshotError('FORBIDDEN', 'Current capture access is required.'); },
+        once: writeLifetime?.once.bind(writeLifetime),
+      };
       await authorizeProjectRequest(fixedRequest, deniedResponse as never, context.projectId,
         req.method === 'GET' ? { mode: 'read' } : { mode: 'write', capability: 'writeFiles' });
   };
@@ -5488,6 +5494,61 @@ export async function startServer({
   });
   // A pending project-outline burst becomes its history version before history flushes on shutdown.
   daemonStopHooks.push(() => projectDocsServices.projectOutlineService.flush());
+
+  const startProjectFeishuIntake = () => {
+    const store = sessionStore;
+    if (!multiUser || !principalAuth || !store) return;
+    const hub = principalAuth.hub;
+    const stop = startFeishuBotIntake({
+      hub,
+      listBindings: () => listFeishuIntakeBindings(db),
+      *listPrincipals() {
+        const at = Date.now();
+        for (const userId of store.liveUserIds(at)) {
+          for (const session of store.liveSessionsForUser(userId, at)) {
+            const principal = principalForStoredSession(store, hub.hubUrl, session.id, userId, at);
+            if (!principal?.runtimeKey) continue;
+            yield principal;
+            break;
+          }
+        }
+      },
+      isLive: isWorkspacePrincipalLive,
+      saveDraft: (principal, binding, entry) => runWithPrincipal(principal, async () => {
+        const req = { principal, method: 'POST' };
+        const actor = projectActorForRequest(req);
+        const project = getProject(db, binding.projectId);
+        const workspaceId = project && getWorkspaceProjectByProjectId(db, project.id)?.workspaceId;
+        if (!actor || !project || !workspaceId) return false;
+        const lifetime = new EventEmitter();
+        const context = {
+          projectId: project.id, metadata: project.metadata, actor,
+          workspace: { workspaceId, workspaceMemberId: '' },
+          assertAuthorized: async () => {
+            await assertProjectCaptureAuthority(req, context, lifetime);
+            if (daemonShuttingDown || !listFeishuIntakeBindings(db).some((current) =>
+              current.projectId === binding.projectId && current.chatId === binding.chatId && current.boundAt === binding.boundAt)) {
+              throw new SpecSnapshotError('FORBIDDEN', 'The project intake binding changed.');
+            }
+          },
+        };
+        try {
+          await context.assertAuthorized();
+          await gitlabWarm.ready(req, project);
+          await requirementsDocService.createFeishuIntakeDraft(context, entry);
+          return true;
+        } catch (error) {
+          if ((error instanceof SpecSnapshotError && error.code === 'FORBIDDEN')
+            || (error instanceof NativeWorkspaceAuthorityError && error.status === 403)) return false;
+          throw error;
+        } finally {
+          lifetime.emit('finish');
+        }
+      }),
+      onError: (phase) => console.warn('[feishu-intake] ' + phase + ' failed'),
+    });
+    daemonStopHooks.push(stop);
+  };
 
   registerImportRoutes(app, {
     db,
@@ -8449,6 +8510,7 @@ export async function startServer({
         }
         resolvedPort = boundPort;
         messageEventPayloadHeal ??= startMessageEventPayloadHeal({ db });
+        startProjectFeishuIntake();
         // Only once listening: a startup-time fatal report would add lines to
         // the log tail that packaged startup telemetry samples.
         daemonHealth?.enableFatalReports();

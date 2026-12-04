@@ -996,6 +996,7 @@ function migrate(db: SqliteDb): void {
       notify_on_prototype_outdated INTEGER NOT NULL DEFAULT 1,
       notify_on_comment_mention INTEGER NOT NULL DEFAULT 1,
       enable_bot_chat_command INTEGER NOT NULL DEFAULT 0,
+      intake_bound_at INTEGER,
       updated_by TEXT,
       updated_at INTEGER NOT NULL,
       FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
@@ -1018,6 +1019,19 @@ function migrate(db: SqliteDb): void {
     CREATE INDEX IF NOT EXISTS idx_feishu_notifications_project
       ON feishu_notifications(project_id, created_at DESC);
   `);
+  const botConfigCols = db.prepare('PRAGMA table_info(feishu_bot_configs)').all() as DbRow[];
+  if (!botConfigCols.some((column) => column.name === 'intake_bound_at')) {
+    db.transaction(() => db.exec(`
+      ALTER TABLE feishu_bot_configs ADD COLUMN intake_bound_at INTEGER;
+      UPDATE feishu_bot_configs SET intake_bound_at = updated_at WHERE chat_id IN (
+        SELECT chat_id FROM feishu_bot_configs
+        WHERE enabled = 1 AND enable_bot_chat_command = 1 AND chat_id IS NOT NULL
+        GROUP BY chat_id HAVING COUNT(*) = 1
+      ) AND enabled = 1 AND enable_bot_chat_command = 1;
+    `))();
+  }
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_feishu_intake_chat
+    ON feishu_bot_configs(chat_id) WHERE intake_bound_at IS NOT NULL;`);
 }
 
 /**
@@ -7412,11 +7426,26 @@ export function getFeishuBotConfig(db: SqliteDb, projectId: string): FeishuBotCo
   return row ? normalizeFeishuBotConfigRow(row) : null;
 }
 
+export interface FeishuIntakeBinding {
+  projectId: string;
+  chatId: string;
+  boundAt: number;
+}
+
+export function listFeishuIntakeBindings(db: SqliteDb): FeishuIntakeBinding[] {
+  return db.prepare(`
+    SELECT project_id AS projectId, chat_id AS chatId, intake_bound_at AS boundAt
+    FROM feishu_bot_configs
+    WHERE enabled = 1 AND enable_bot_chat_command = 1 AND chat_id IS NOT NULL AND intake_bound_at IS NOT NULL
+    ORDER BY chat_id
+  `).all() as FeishuIntakeBinding[];
+}
+
 export function upsertFeishuBotConfig(db: SqliteDb, row: FeishuBotConfigRow): FeishuBotConfigRow {
   db.prepare(
     `INSERT INTO feishu_bot_configs
-       (project_id, enabled, webhook_url, webhook_secret, chat_id, events_json, notify_on_review_ready, notify_on_prototype_outdated, notify_on_comment_mention, enable_bot_chat_command, updated_by, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       (project_id, enabled, webhook_url, webhook_secret, chat_id, events_json, notify_on_review_ready, notify_on_prototype_outdated, notify_on_comment_mention, enable_bot_chat_command, intake_bound_at, updated_by, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(project_id) DO UPDATE SET
        enabled = excluded.enabled,
        webhook_url = excluded.webhook_url,
@@ -7427,6 +7456,12 @@ export function upsertFeishuBotConfig(db: SqliteDb, row: FeishuBotConfigRow): Fe
        notify_on_prototype_outdated = excluded.notify_on_prototype_outdated,
        notify_on_comment_mention = excluded.notify_on_comment_mention,
        enable_bot_chat_command = excluded.enable_bot_chat_command,
+       intake_bound_at = CASE
+         WHEN excluded.intake_bound_at IS NULL THEN NULL
+         WHEN excluded.chat_id = feishu_bot_configs.chat_id
+           THEN COALESCE(feishu_bot_configs.intake_bound_at, excluded.intake_bound_at)
+         ELSE excluded.intake_bound_at
+       END,
        updated_by = excluded.updated_by,
        updated_at = excluded.updated_at`,
   ).run(
@@ -7440,6 +7475,7 @@ export function upsertFeishuBotConfig(db: SqliteDb, row: FeishuBotConfigRow): Fe
     row.notifyOnPrototypeOutdated ? 1 : 0,
     row.notifyOnCommentMention ? 1 : 0,
     row.enableBotChatCommand ? 1 : 0,
+    row.enabled && row.enableBotChatCommand && row.chatId ? row.updatedAt : null,
     row.updatedBy,
     row.updatedAt,
   );

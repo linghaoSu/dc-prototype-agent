@@ -978,7 +978,7 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
   }
 
   /** A new requirement: its metadata, and the first draft when given. Needs only write access (like editing a draft). */
-  async function create(ctx: RequirementsDocContext, input: RequirementsCreateRequest): Promise<RequirementSummary> {
+  async function create(ctx: RequirementsDocContext, input: RequirementsCreateRequest, feishuIntakeId?: string): Promise<RequirementSummary> {
     await ctx.assertAuthorized?.();
     const title = cleanTitle(input.title);
     const group = cleanGroup(input.group);
@@ -993,10 +993,18 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     const view = await teamView(ctx);
     const taken = new Set([...(await lineIds(ctx)), ...teamIds(view)]);
     let reqId: string;
+    let resumedMeta: RequirementMeta | null = null;
     if (input.id !== undefined) {
       if (!isValidRequirementId(input.id) || input.id === REQUIREMENTS_MAIN_ID) throw new RequirementsDocError('REQ_INVALID_ID', 400, 'id must be 1–40 lowercase letters, digits and single hyphens, not a reserved word, `main` or `v<n>`');
-      if (taken.has(input.id)) throw new RequirementsDocError('REQ_EXISTS', 409, `requirement ${input.id} already exists`);
       reqId = input.id;
+      if (taken.has(reqId)) {
+        if (feishuIntakeId) {
+          const existing = await readLineText(ctx, requirementsMetaPath(reqId));
+          const meta = existing === null ? null : decodeRequirementMeta(existing, reqId);
+          if (meta?.feishuIntakeId === feishuIntakeId) resumedMeta = meta;
+        }
+        if (!resumedMeta) throw new RequirementsDocError('REQ_EXISTS', 409, `requirement ${reqId} already exists`);
+      }
     } else {
       // A random suffix on every minted id: two people creating requirements on their own work lines
       // never see each other's ids until they publish, so "first free" would hand both the same id.
@@ -1004,13 +1012,13 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
       const readable = requirementIdFromTitle(title);
       do { reqId = requirementIdWithSuffix(readable, randomBytes(5).toString('hex').slice(0, 6)); } while (taken.has(reqId) || !isValidRequirementId(reqId));
     }
-    let nextOrder = order;
+    let nextOrder = resumedMeta?.order ?? order;
     if (nextOrder === undefined) {
       const metas = await Promise.all([...taken].filter(isValidRequirementId).map((id) => readMeta(ctx, id, view)));
       nextOrder = Math.max(0, ...metas.map((m) => m?.order ?? 0)) + 1;
     }
     const effectiveGroup = group ?? (typeof groupId === 'string' ? groupId : undefined);
-    const meta: RequirementMeta = {
+    const meta: RequirementMeta = resumedMeta ?? {
       schema: 1,
       id: reqId,
       title,
@@ -1022,6 +1030,7 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
       ...(sections !== undefined ? { sections } : {}),
       ...(draftPrototypeData !== undefined ? { draftPrototypeData } : {}),
       ...(feishuDoc ? { feishuDoc } : {}),
+      ...(feishuIntakeId ? { feishuIntakeId } : {}),
     };
     const initialDraft = content !== null
       ? normalizeDraftForWrite(content)
@@ -1029,16 +1038,39 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
         ? normalizeDraftForWrite(renderWorkbenchSectionsToMarkdown(title, sections))
         : '';
     const metaPath = requirementsMetaPath(reqId);
-    await deps.writeProjectFile(projectsRoot, ctx.projectId, metaPath, encodeRequirementMeta(meta), { actor: ctx.actor }, ctx.metadata);
+    const draftPath = requirementsDraftPath(reqId);
+    const existingDraft = resumedMeta ? await readLineText(ctx, draftPath) : null;
+    if (resumedMeta?.archived) return summary(ctx, reqId);
+    if (feishuIntakeId) await ctx.assertAuthorized?.();
+    if (!resumedMeta) {
+      await deps.writeProjectFile(projectsRoot, ctx.projectId, metaPath, encodeRequirementMeta(meta), { actor: ctx.actor }, ctx.metadata);
+    }
     const paths = [metaPath];
     if (initialDraft.length > 0) {
-      const draftPath = requirementsDraftPath(reqId);
-      await deps.writeProjectFile(projectsRoot, ctx.projectId, draftPath, initialDraft, { actor: ctx.actor }, ctx.metadata);
+      if (existingDraft === null) {
+        await deps.writeProjectFile(projectsRoot, ctx.projectId, draftPath, initialDraft, { actor: ctx.actor }, ctx.metadata);
+      }
       paths.push(draftPath);
     }
-    await deps.recordHistory(ctx, paths, `Create requirement ${title}`);
+    await deps.recordHistory(ctx, paths, `Create requirement ${meta.title}`);
     emitChange(ctx.projectId, { type: 'requirements-changed', projectId: ctx.projectId, reqId, outcome: 'created', at: Date.now() });
     return summary(ctx, reqId);
+  }
+
+  /** A Hub receipt determines the requirement id. A retry can finish a partial write or acknowledge an existing draft. */
+  async function createFeishuIntakeDraft(ctx: RequirementsDocContext, input: { id: string; text: string }): Promise<RequirementSummary> {
+    const text = normalizeRequirementsText(input.text.replace(/\u0000/gu, '')).trim();
+    if (!/^[0-9a-f]{64}$/u.test(input.id) || !text) throw new RequirementsDocError('BAD_REQUEST', 400, 'invalid Feishu intake receipt');
+    const title = text.split('\n', 1)[0]!.slice(0, REQUIREMENTS_LIMITS.maxTitleChars).trim();
+    return create(ctx, {
+      id: `feishu-${input.id.slice(0, 32)}`,
+      title,
+      sections: [{
+        id: 'feishu-message', key: 'notes',
+        title: { zh: '飞书群消息', en: 'Feishu group message' },
+        body: { zh: text, en: text },
+      }],
+    }, input.id);
   }
 
   /** Rename, regroup, reorder, archive / unarchive, or update rich metadata/draft. The id never changes; nothing is deleted. */
@@ -1695,7 +1727,7 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     return clean;
   }
 
-  return { list, create, update, saveDraft, status, version, preview, confirm, withdraw, restoreDraft, pages, projectPages, outlineFacts, digest, align, promptContext, designedFromSnapshot, loadVersions, reid, resolveRequirementId, relocations, retiredIds, feishuContext, saveFeishuBinding, isRenumbering: (ctx: RequirementsDocContext) => renumbering.has(renumberLockKey(ctx)), exists: (ctx: RequirementsDocContext, reqId: string) => (isValidRequirementId(reqId) ? exists(ctx, reqId) : Promise.resolve(false)), summary };
+  return { list, create, createFeishuIntakeDraft, update, saveDraft, status, version, preview, confirm, withdraw, restoreDraft, pages, projectPages, outlineFacts, digest, align, promptContext, designedFromSnapshot, loadVersions, reid, resolveRequirementId, relocations, retiredIds, feishuContext, saveFeishuBinding, isRenumbering: (ctx: RequirementsDocContext) => renumbering.has(renumberLockKey(ctx)), exists: (ctx: RequirementsDocContext, reqId: string) => (isValidRequirementId(reqId) ? exists(ctx, reqId) : Promise.resolve(false)), summary };
 }
 
 export type RequirementsDocService = ReturnType<typeof createRequirementsDocService>;

@@ -18,12 +18,13 @@ export interface FeishuIntakeEntry {
   id: string;
   messageId: string;
   text: string;
+  sentAt: number;
   receivedAt: string;
 }
 
 export interface FeishuIntakeStore {
   accept(message: FeishuIntakeMessage, now: Date): void;
-  pending(userId: string, appId: string, chatId: string, now: Date): FeishuIntakeEntry[];
+  pending(userId: string, appId: string, chatId: string, now: Date, sentAfter?: number): FeishuIntakeEntry[];
   acknowledge(userId: string, appId: string, id: string, now: Date): void;
   prune(now: Date): void;
 }
@@ -46,8 +47,8 @@ export class SqliteFeishuIntakeStore implements FeishuIntakeStore {
     // caller cannot replace the link between identity lookup and the insert.
     this.db.prepare(`
       INSERT INTO feishu_intake_events
-        (id, user_id, app_id, tenant_key, open_id, linked_at, chat_id, message_id, message_text, received_at)
-      SELECT @id, user_id, app_id, tenant_key, open_id, linked_at, @chatId, @messageId, @text, @receivedAt
+        (id, user_id, app_id, tenant_key, open_id, linked_at, chat_id, message_id, message_text, sent_at, received_at)
+      SELECT @id, user_id, app_id, tenant_key, open_id, linked_at, @chatId, @messageId, @text, @createdAt, @receivedAt
       FROM feishu_links
       WHERE method = 'oauth' AND status = 'linked' AND app_id = @appId
         AND tenant_key = @tenantKey AND open_id = @senderOpenId AND linked_at <= @messageCreatedAt
@@ -55,21 +56,23 @@ export class SqliteFeishuIntakeStore implements FeishuIntakeStore {
     `).run({ ...message, id, receivedAt: now.getTime(), messageCreatedAt: new Date(message.createdAt).toISOString() });
   }
 
-  pending(userId: string, appId: string, chatId: string, now: Date): FeishuIntakeEntry[] {
+  pending(userId: string, appId: string, chatId: string, now: Date, sentAfter = 0): FeishuIntakeEntry[] {
     const rows = this.db.prepare(`
-      SELECT e.id, e.message_id, e.message_text, e.received_at
+      SELECT e.id, e.message_id, e.message_text, e.sent_at, e.received_at
       FROM feishu_intake_events e JOIN feishu_links l ON ${activeSender}
       WHERE e.user_id = ? AND e.app_id = ? AND e.chat_id = ?
-        AND e.acknowledged_at IS NULL AND e.received_at >= ?
+        AND e.acknowledged_at IS NULL AND e.received_at >= ? AND e.sent_at >= ?
       ORDER BY e.received_at, e.id LIMIT 50
-    `).all(userId, appId, chatId, now.getTime() - FEISHU_INTAKE_RETENTION_MS) as Array<{
+    `).all(userId, appId, chatId, now.getTime() - FEISHU_INTAKE_RETENTION_MS, sentAfter) as Array<{
       id: string;
       message_id: string;
       message_text: string;
+      sent_at: number;
       received_at: number;
     }>;
     return rows.map((row) => ({
-      id: row.id, messageId: row.message_id, text: row.message_text, receivedAt: new Date(row.received_at).toISOString(),
+      id: row.id, messageId: row.message_id, text: row.message_text, sentAt: row.sent_at,
+      receivedAt: new Date(row.received_at).toISOString(),
     }));
   }
 

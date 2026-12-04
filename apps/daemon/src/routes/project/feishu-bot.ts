@@ -409,22 +409,29 @@ export function registerProjectFeishuBotRoutes(app: Express, deps: ProjectFeishu
 
     const actor = deps.runActorForRequest(req);
     const timestamp = now();
-    const saved = upsertFeishuBotConfig(deps.db, {
-      projectId: project.id,
-      enabled: typeof body.enabled === 'boolean' ? body.enabled : existing?.enabled ?? false,
-      webhookUrl,
-      webhookSecret,
-      chatId,
-      eventsJson: JSON.stringify(events),
-      notifyOnReviewReady,
-      notifyOnPrototypeOutdated,
-      notifyOnCommentMention,
-      enableBotChatCommand,
-      updatedBy: actor?.hubUserId ?? null,
-      updatedAt: timestamp,
-    });
-    deps.emitProjectEvent?.(project.id, { type: 'project-metadata-changed', projectId: project.id, at: timestamp });
-    res.json(toConfigDto(saved, project.id));
+    try {
+      const saved = upsertFeishuBotConfig(deps.db, {
+        projectId: project.id,
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : existing?.enabled ?? false,
+        webhookUrl,
+        webhookSecret,
+        chatId,
+        eventsJson: JSON.stringify(events),
+        notifyOnReviewReady,
+        notifyOnPrototypeOutdated,
+        notifyOnCommentMention,
+        enableBotChatCommand,
+        updatedBy: actor?.hubUserId ?? null,
+        updatedAt: timestamp,
+      });
+      deps.emitProjectEvent?.(project.id, { type: 'project-metadata-changed', projectId: project.id, at: timestamp });
+      res.json(toConfigDto(saved, project.id));
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'SQLITE_CONSTRAINT_UNIQUE') {
+        return sendApiError(res, 409, 'CONFLICT', 'This Feishu group is already bound to a project for intake.');
+      }
+      throw error;
+    }
   });
 
   app.post('/api/projects/:id/feishu-bot/notify', async (req, res) => {

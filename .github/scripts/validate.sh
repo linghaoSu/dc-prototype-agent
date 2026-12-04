@@ -36,6 +36,7 @@ case "$1" in
       tests/routes/feishu-requirements-step3.test.ts \
       tests/routes/feishu-comments.test.ts \
       tests/services/feishu-refs-gate.test.ts \
+      tests/services/feishu-bot-intake.test.ts \
       tests/auth/cookie-suffix.test.ts \
       tests/project-spec/agent-not-connected.test.ts \
       tests/variant-expansion/expand-run.test.ts \
