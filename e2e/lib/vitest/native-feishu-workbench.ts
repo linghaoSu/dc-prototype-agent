@@ -2,13 +2,24 @@ import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { startFakeGitLab } from '../collab-hub-core/fake-gitlab.ts';
+import {
+  USER_FEISHU_AUTHORIZE_PATH,
+  USER_FEISHU_ONBOARD_PATH,
+  USER_FEISHU_PATH,
+  type FeishuAuthorizationExtension,
+  type FeishuAuthorizeSession,
+  type FeishuLinkStatus,
+  type FeishuOnboardSession,
+} from '@open-design/contracts';
+import { expect } from 'vitest';
+import { startFakeGitLab, type FakeGitLab } from '../collab-hub-core/fake-gitlab.ts';
 import { T } from '../timeouts.ts';
 import { allocateToolsDevPorts } from '../tools-dev/ports.ts';
 import { e2eWorkspaceRoot } from '../tools-dev/runtime.ts';
 import { CookieJar } from './auth-client.ts';
 import { startFakeFeishuServer, type FakeFeishuServer } from './fake-feishu-server.ts';
 import { createSmokeSuite } from './suite.ts';
+import { apiRequest } from './workbench-api.ts';
 
 function startHub(root: string, gitlabUrl: string, feishuUrl: string, webOrigin: string) {
   const workspace = e2eWorkspaceRoot();
@@ -88,10 +99,54 @@ async function signIn(webUrl: string, hubUrl: string, gitlabUrl: string): Promis
   return { cookie: daemonJar.header(), origin: webOrigin };
 }
 
+async function completeFeishuOnboard(baseUrl: string, headers: Record<string, string>): Promise<void> {
+  const started = await apiRequest<FeishuOnboardSession>(baseUrl, USER_FEISHU_ONBOARD_PATH, { headers, body: {} });
+  expect(started.status, started.text).toBe(200);
+  expect(started.json).toMatchObject({ id: expect.stringMatching(/^[0-9a-f]{32}$/), status: 'pending' });
+  expect(new URL(started.json!.qrUrl!).hostname).toBe('open.feishu.cn');
+  await expect.poll(async () => {
+    const session = await apiRequest<FeishuOnboardSession>(
+      baseUrl, `${USER_FEISHU_ONBOARD_PATH}/${started.json!.id}`, { headers },
+    );
+    return session.json?.status;
+  }, { timeout: T.long }).toBe('completed');
+}
+
+async function authorizeFeishu(
+  baseUrl: string,
+  headers: Record<string, string>,
+  extension?: FeishuAuthorizationExtension,
+): Promise<FeishuLinkStatus['userAuth']['scopes']> {
+  const started = await apiRequest<FeishuAuthorizeSession>(baseUrl, USER_FEISHU_AUTHORIZE_PATH, {
+    headers, body: extension ? { extension } : {},
+  });
+  expect(started.status, started.text).toBe(200);
+  expect(started.json).toMatchObject({ id: expect.stringMatching(/^[0-9a-f]{32}$/), status: 'pending' });
+  expect(new URL(started.json!.qrUrl!).hostname).toBe('accounts.feishu.cn');
+  await expect.poll(async () => {
+    const session = await apiRequest<FeishuAuthorizeSession>(
+      baseUrl, `${USER_FEISHU_AUTHORIZE_PATH}/${started.json!.id}`, { headers },
+    );
+    return session.json?.status;
+  }, { timeout: T.long }).toBe('completed');
+  const status = await apiRequest<FeishuLinkStatus>(baseUrl, USER_FEISHU_PATH, { headers });
+  expect(status.status, status.text).toBe(200);
+  return status.json!.userAuth.scopes;
+}
+
+interface NativeFeishuWorkbench {
+  baseUrl: string;
+  authHeaders: Record<string, string>;
+  gitlab: FakeGitLab;
+  feishu: FakeFeishuServer;
+  onboard: () => Promise<void>;
+  authorize: (extension?: FeishuAuthorizationExtension) => Promise<FeishuLinkStatus['userAuth']['scopes']>;
+}
+
 /** Uses a production Hub and daemon, with loopback GitLab and Feishu providers. */
 export async function withNativeFeishuWorkbench(
   name: string,
-  run: (context: { baseUrl: string; authHeaders: Record<string, string>; feishu: FakeFeishuServer }) => Promise<void>,
+  run: (context: NativeFeishuWorkbench) => Promise<void>,
 ): Promise<void> {
   const suite = await createSmokeSuite(name);
   const feishu = await startFakeFeishuServer();
@@ -111,12 +166,17 @@ export async function withNativeFeishuWorkbench(
     const ports = await allocateToolsDevPorts();
     reserved = ports;
     const webOrigin = `http://127.0.0.1:${ports.webPort}`;
-    const gitlabUrl = gitlab.url;
+    const gitlabProvider = gitlab;
+    const gitlabUrl = gitlabProvider.url;
     hub = startHub(suite.scratchDir, gitlabUrl, feishu.url, webOrigin);
     const hubUrl = await hub.ready;
     await suite.with.toolsDev(async ({ webUrl }) => {
       const authHeaders = await signIn(webUrl, hubUrl, gitlabUrl);
-      await run({ baseUrl: webUrl, authHeaders, feishu });
+      await run({
+        baseUrl: webUrl, authHeaders, gitlab: gitlabProvider, feishu,
+        onboard: () => completeFeishuOnboard(webUrl, authHeaders),
+        authorize: (extension) => authorizeFeishu(webUrl, authHeaders, extension),
+      });
     }, {
       allocatePorts: async () => ports,
       env: {

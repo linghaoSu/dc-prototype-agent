@@ -373,9 +373,13 @@ describe('[F17] Opaque-box E2E Suite, 1440x900 visual config & hermetic fake ser
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ summary: 'Implement R3 ticket sync' }),
     });
-    const taskBody = (await taskResp.json()) as { data: { task: { guid: string; status: string } } };
-    expect(taskBody.data.task.status).toBe('todo');
+    expect(taskResp.status).toBe(200);
+    const taskBody = (await taskResp.json()) as { data: { task: { guid: string; task_id: string; completed_at: string } } };
+    expect(taskBody.data.task).toMatchObject({ task_id: expect.any(String), completed_at: '0' });
     const updated = activeFeishu.mutateTaskStatus(taskBody.data.task.guid, 'done');
+    const retrieved = await fetch(`${activeFeishu.url}/open-apis/task/v2/tasks/${taskBody.data.task.guid}`);
+    expect(retrieved.status).toBe(200);
+    expect(await retrieved.json()).toMatchObject({ data: { task: { completed_at: updated.completedAt } } });
     expect(updated.status).toBe('done');
     expect(updated.completedAt).not.toBeNull();
 

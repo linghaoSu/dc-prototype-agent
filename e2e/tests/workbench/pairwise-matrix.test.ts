@@ -4,11 +4,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type {
-  DevTicketImportResponse, DevTicketListResponse, DevTicketResponse, FeishuNotificationListResponse,
+  DevTicketImportResponse, DevTicketListResponse, DevTicketResponse, FeishuBotConfigDto, FeishuNotificationListResponse,
   DraftCheckpointResponse, DraftCheckpointRollbackResponse, FeatureGroupResponse, FeatureGroupsListResponse,
   RequirementsPagesResponse, RequirementsStatusResponse, ShareLinkResolveResponse, ShareLinkResponse,
   WorkbenchPinsListResponse, WorkbenchPinResponse,
 } from '@open-design/contracts';
+import { T } from '@/timeouts';
+import { withNativeFeishuWorkbench } from '@/vitest/native-feishu-workbench';
 import {
   apiRequest,
   confirmDaemonRequirement,
@@ -341,49 +343,55 @@ describe('[Tier 3] Pairwise Cross-Feature Matrix (F1–F18)', () => {
   });
 
   it('[Tier 3][Pair 12][F8×F9] Feishu Project ticket creation + Bot notification log stay consistent', async () => {
-    await withToolsDevWorkbench(
-      { name: 'p12-f8-f9', multiUser: true, withFeishu: true },
-      async ({ baseUrl, feishu, authHeaders }) => {
-        const project = await createDaemonProject(baseUrl, 'Pair F8xF9', authHeaders);
-        await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot`, {
-          method: 'PUT',
-          headers: authHeaders,
-          body: { enabled: true, webhookUrl: feishu!.webhookUrl('ticket-hook'), events: ['ticket.created'] },
-        });
-        await apiRequest(baseUrl, `/api/projects/${project.id}/dev-tickets`, {
-          method: 'POST',
-          headers: authHeaders,
-          body: { reqId: 'r1', provider: 'feishu', title: 'Feishu Story' },
-        });
-        await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot/notify`, {
-          method: 'POST',
-          headers: authHeaders,
-          body: { eventType: 'ticket.created', title: 'Ticket created', body: 'Feishu Story' },
-        });
-        expect(feishu!.botNotifications).toHaveLength(1);
-      },
-    );
+    await withNativeFeishuWorkbench('p12-f8-f9', async ({ baseUrl, feishu, authHeaders, onboard, authorize }) => {
+      await onboard();
+      await authorize('tickets');
+      const project = await createDaemonProject(baseUrl, 'Pair F8xF9', authHeaders);
+      const projectPath = `/api/projects/${project.id}`;
+      const bot = `${projectPath}/feishu-bot`;
+      const configured = await apiRequest<FeishuBotConfigDto>(baseUrl, bot, {
+        method: 'PUT', headers: authHeaders,
+        body: { enabled: true, chatId: 'oc_workbench_group', events: ['review_ready'] },
+      });
+      expect(configured.status, configured.text).toBe(200);
+      const requirement = await createDaemonRequirement(baseUrl, project.id, {
+        id: 'r1', title: 'Feishu Story', content: '# Feishu Story',
+      }, authHeaders);
+      const locked = await confirmDaemonRequirement(baseUrl, project.id, requirement.id, authHeaders);
+      const ticket = await apiRequest<DevTicketResponse>(baseUrl, `${projectPath}/dev-tickets`, {
+        headers: authHeaders,
+        body: { reqId: requirement.id, version: locked.version, provider: 'feishu_project', title: requirement.title },
+      });
+      expect(ticket.status, ticket.text).toBe(201);
+      expect(feishu.tasks()).toContainEqual(expect.objectContaining({ guid: ticket.json?.ticket.externalId, summary: requirement.title }));
+      await expect.poll(async () => {
+        const log = await apiRequest<FeishuNotificationListResponse>(baseUrl, `${bot}/notifications`, { headers: authHeaders });
+        return log.json?.notifications;
+      }, { timeout: T.medium }).toEqual([expect.objectContaining({
+        eventType: 'review_ready', status: 'sent', title: expect.stringContaining(requirement.title),
+      })]);
+      expect(feishu.imMessages).toEqual([expect.objectContaining({
+        receiveId: 'oc_workbench_group', body: expect.objectContaining({ content: expect.stringContaining(requirement.title) }),
+      })]);
+    });
   });
 
   it('[Tier 3][Pair 13][F13×F8] Multi-user Feishu OAuth onboard + Bot notification config operate in same project', async () => {
-    await withToolsDevWorkbench(
-      { name: 'p13-f13-f8', multiUser: true, withFeishu: true },
-      async ({ baseUrl, feishu, authHeaders }) => {
-        const onboard = await apiRequest<{ id: string }>(baseUrl, '/api/user/feishu/onboard', {
-          method: 'POST',
-          headers: authHeaders,
-          body: {},
-        });
-        expect(onboard.status).toBe(200);
-        const project = await createDaemonProject(baseUrl, 'Pair F13xF8', authHeaders);
-        const bot = await apiRequest(baseUrl, `/api/projects/${project.id}/feishu-bot`, {
-          method: 'PUT',
-          headers: authHeaders,
-          body: { enabled: true, webhookUrl: feishu!.webhookUrl('combo-hook'), events: ['feishu.drift'] },
-        });
-        expect(bot.status).toBe(200);
-      },
-    );
+    await withNativeFeishuWorkbench('p13-f13-f8', async ({ baseUrl, authHeaders, onboard, authorize }) => {
+      await onboard();
+      expect(await authorize()).toContain('wiki:space:read');
+      const project = await createDaemonProject(baseUrl, 'Pair F13xF8', authHeaders);
+      const path = `/api/projects/${project.id}/feishu-bot`;
+      const bot = await apiRequest<FeishuBotConfigDto>(baseUrl, path, {
+        method: 'PUT', headers: authHeaders,
+        body: { enabled: true, chatId: 'oc_workbench_group', events: ['prototype_outdated'] },
+      });
+      expect(bot.status, bot.text).toBe(200);
+      expect(bot.json).toMatchObject({ projectId: project.id, enabled: true, chatId: 'oc_workbench_group', events: ['prototype_outdated'] });
+      const read = await apiRequest<FeishuBotConfigDto>(baseUrl, path, { headers: authHeaders });
+      expect(read.status, read.text).toBe(200);
+      expect(read.json).toEqual(bot.json);
+    });
   });
 
   it('[Tier 3][Pair 14][F11×F15] Settings run-preferences agentId drives POST /api/runs design execution', async () => {

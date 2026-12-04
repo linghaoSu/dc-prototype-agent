@@ -1,25 +1,17 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import {
-  USER_FEISHU_AUTHORIZE_PATH,
-  USER_FEISHU_ONBOARD_PATH,
-  USER_FEISHU_PATH,
   USER_FEISHU_SPACES_PATH,
   type DevTicketImportResponse,
   type DevTicketListResponse,
   type DevTicketResponse,
-  type FeishuAuthorizationExtension,
-  type FeishuAuthorizeSession,
   type FeishuBotConfigDto,
   type FeishuNotificationListResponse,
-  type FeishuLinkStatus,
-  type FeishuOnboardSession,
   type FeishuSpaceNodesResponse,
   type FeishuSpacesResponse,
   type SendFeishuBotNotificationResponse,
   type UpdateFeishuBotConfigRequest,
 } from '@open-design/contracts';
-import { T } from '@/timeouts';
 import { withNativeFeishuWorkbench } from '@/vitest/native-feishu-workbench';
 import {
   apiRequest,
@@ -29,20 +21,6 @@ import {
   withToolsDevWorkbench,
   type WorkbenchHarnessContext,
 } from '@/vitest/workbench-api';
-
-interface DevTicketDto {
-  id: string;
-  projectId: string;
-  reqId: string;
-  provider: 'gitlab' | 'feishu';
-  externalId: string;
-  key: string;
-  title: string;
-  url: string;
-  status: string;
-  createdAt: string;
-  syncedAt: string;
-}
 
 const botNotice = { eventType: 'test', title: 'Delivery test', body: 'Project notification check' } as const;
 const webhookFixture = 'https://open.feishu.cn/open-apis/bot/v2/hook/workbench-test';
@@ -241,29 +219,29 @@ describe('[F9] GitLab & Feishu dev ticket creation & sync', () => {
   });
 
   it('[Tier 1][P0] creates a Feishu Project/Task DevTicketDto via POST /api/projects/:id/dev-tickets', async () => {
-    await withToolsDevWorkbench(
-      { name: 'f9-t1-feishu-create', multiUser: true, withFeishu: true },
-      async ({ baseUrl, authHeaders }) => {
-        const project = await createDaemonProject(baseUrl, 'F9 Feishu Create', authHeaders);
-        const created = await apiRequest<DevTicketDto>(
-          baseUrl,
-          `/api/projects/${project.id}/dev-tickets`,
-          {
-            method: 'POST',
-            headers: authHeaders,
-            body: {
-              reqId: 'scale-policy',
-              provider: 'feishu',
-              title: 'Feishu Story: GPU threshold',
-              description: 'Created from Design Loom',
-            },
-          },
-        );
-        expect([200, 201]).toContain(created.status);
-        expect(created.json?.provider).toBe('feishu');
-        expect(created.json?.key).toBeTruthy();
-      },
-    );
+    await withNativeFeishuWorkbench('f9-t1-feishu-create', async ({ baseUrl, authHeaders, feishu, onboard, authorize }) => {
+      await onboard();
+      await authorize('tickets');
+      const project = await createDaemonProject(baseUrl, 'F9 Feishu Create', authHeaders);
+      const requirement = await createDaemonRequirement(baseUrl, project.id, {
+        id: 'scale-policy', title: 'Feishu Story: GPU threshold', content: '# GPU threshold',
+      }, authHeaders);
+      const locked = await confirmDaemonRequirement(baseUrl, project.id, requirement.id, authHeaders);
+      const created = await apiRequest<DevTicketResponse>(baseUrl, `/api/projects/${project.id}/dev-tickets`, {
+        headers: authHeaders,
+        body: {
+          reqId: requirement.id, version: locked.version, provider: 'feishu_project',
+          title: requirement.title, description: 'Created from Design Loom',
+        },
+      });
+      expect(created.status, created.text).toBe(201);
+      expect(created.json?.ticket).toMatchObject({
+        reqId: requirement.id, version: locked.version, provider: 'feishu_project', key: expect.any(String),
+      });
+      expect(feishu.tasks()).toContainEqual(expect.objectContaining({
+        guid: created.json?.ticket.externalId, summary: requirement.title, description: 'Created from Design Loom',
+      }));
+    });
   });
 
   it('[Tier 1][P0] lists persisted DevTickets via GET /api/projects/:id/dev-tickets', async () => {
@@ -283,32 +261,28 @@ describe('[F9] GitLab & Feishu dev ticket creation & sync', () => {
   });
 
   it('[Tier 1][P1] syncs remote Feishu task status changes back on POST /dev-tickets/:ticketId/sync', async () => {
-    await withToolsDevWorkbench(
-      { name: 'f9-t1-sync', multiUser: true, withFeishu: true },
-      async ({ baseUrl, feishu, authHeaders }) => {
-        const project = await createDaemonProject(baseUrl, 'F9 Sync', authHeaders);
-        const created = await apiRequest<DevTicketDto>(
-          baseUrl,
-          `/api/projects/${project.id}/dev-tickets`,
-          {
-            method: 'POST',
-            headers: authHeaders,
-            body: { reqId: 'r1', provider: 'feishu', title: 'Sync status check' },
-          },
-        );
-        const task = feishu!.tasks()[0];
-        if (task) {
-          feishu!.mutateTaskStatus(task.guid, 'done');
-        }
-        const synced = await apiRequest<DevTicketDto>(
-          baseUrl,
-          `/api/projects/${project.id}/dev-tickets/${created.json!.id}/sync`,
-          { method: 'POST', headers: authHeaders, body: { direction: 'pull' } },
-        );
-        expect(synced.status).toBe(200);
-        expect(synced.json?.syncedAt).toBeTruthy();
-      },
-    );
+    await withNativeFeishuWorkbench('f9-t1-sync', async ({ baseUrl, feishu, authHeaders, onboard, authorize }) => {
+      await onboard();
+      await authorize('tickets');
+      const project = await createDaemonProject(baseUrl, 'F9 Sync', authHeaders);
+      const requirement = await createDaemonRequirement(baseUrl, project.id, {
+        id: 'r1', title: 'Sync status check',
+      }, authHeaders);
+      const path = `/api/projects/${project.id}/dev-tickets`;
+      const created = await apiRequest<DevTicketResponse>(baseUrl, path, {
+        headers: authHeaders,
+        body: { reqId: requirement.id, provider: 'feishu_project', title: requirement.title },
+      });
+      expect(created.status, created.text).toBe(201);
+      const ticket = created.json!.ticket;
+      expect(ticket.status).toBe('todo');
+      feishu.mutateTaskStatus(ticket.externalId, 'done');
+      const synced = await apiRequest<DevTicketResponse>(baseUrl, `${path}/${ticket.id}/sync`, {
+        headers: authHeaders, body: { direction: 'pull' },
+      });
+      expect(synced.status, synced.text).toBe(200);
+      expect(synced.json?.ticket).toMatchObject({ id: ticket.id, status: 'done', syncDirection: 'pulled' });
+    });
   });
 
   it('[Tier 1][P1] imports external GitLab issue context via POST /dev-tickets/import', async () => {
@@ -395,33 +369,8 @@ describe('[F9] GitLab & Feishu dev ticket creation & sync', () => {
 
 describe('[F13] R3 Feishu OAuth, doc picker/sync/drift & comments', () => {
   it('[Tier 1][P0] scans for Feishu docs, then grants task and intake access separately', async () => {
-    await withNativeFeishuWorkbench('f13-qr-and-wiki', async ({ baseUrl, authHeaders, feishu }) => {
-      const started = await apiRequest<FeishuOnboardSession>(baseUrl, USER_FEISHU_ONBOARD_PATH, {
-        method: 'POST', headers: authHeaders, body: {},
-      });
-      expect(started.status, started.text).toBe(200);
-      expect(started.json).toMatchObject({ id: expect.stringMatching(/^[0-9a-f]{32}$/), status: 'pending' });
-      expect(new URL(started.json!.qrUrl!).hostname).toBe('open.feishu.cn');
-      await expect.poll(async () => {
-        const session = await apiRequest<FeishuOnboardSession>(baseUrl, `${USER_FEISHU_ONBOARD_PATH}/${started.json!.id}`, { headers: authHeaders });
-        return session.json?.status;
-      }, { timeout: T.long }).toBe('completed');
-
-      const authorize = async (extension?: FeishuAuthorizationExtension) => {
-        const authorized = await apiRequest<FeishuAuthorizeSession>(baseUrl, USER_FEISHU_AUTHORIZE_PATH, {
-          method: 'POST', headers: authHeaders, body: extension ? { extension } : {},
-        });
-        expect(authorized.status, authorized.text).toBe(200);
-        expect(authorized.json).toMatchObject({ id: expect.stringMatching(/^[0-9a-f]{32}$/), status: 'pending' });
-        expect(new URL(authorized.json!.qrUrl!).hostname).toBe('accounts.feishu.cn');
-        await expect.poll(async () => {
-          const session = await apiRequest<FeishuAuthorizeSession>(baseUrl, `${USER_FEISHU_AUTHORIZE_PATH}/${authorized.json!.id}`, { headers: authHeaders });
-          return session.json?.status;
-        }, { timeout: T.long }).toBe('completed');
-        const status = await apiRequest<FeishuLinkStatus>(baseUrl, USER_FEISHU_PATH, { headers: authHeaders });
-        expect(status.status, status.text).toBe(200);
-        return status.json!.userAuth.scopes;
-      };
+    await withNativeFeishuWorkbench('f13-qr-and-wiki', async ({ baseUrl, authHeaders, feishu, onboard, authorize }) => {
+      await onboard();
       const documentScopes = await authorize();
       expect(documentScopes).toContain('wiki:space:read');
       expect(documentScopes).not.toContain('task:task:write');
@@ -617,45 +566,59 @@ describe('[F14] R3 Dev tickets & Intake issue import API integration', () => {
   });
 
   it('[Tier 1][P0] creates both GitLab and Feishu tickets linked to the same locked requirement', async () => {
-    await withToolsDevWorkbench(
-      { name: 'f14-t1-dual-tickets', multiUser: true, withGitLab: true, withFeishu: true },
-      async ({ baseUrl, gitlab, authHeaders }) => {
-        await gitlab!.createProject({ pathWithNamespace: 'team/open-design', defaultBranch: 'main' });
-        const project = await createDaemonProject(baseUrl, 'F14 Dual Tickets', authHeaders);
-        const gl = await apiRequest<DevTicketDto>(baseUrl, `/api/projects/${project.id}/dev-tickets`, {
-          method: 'POST',
-          headers: authHeaders,
-          body: { reqId: 'req-dual', provider: 'gitlab', title: 'Backend API' },
-        });
-        const fs = await apiRequest<DevTicketDto>(baseUrl, `/api/projects/${project.id}/dev-tickets`, {
-          method: 'POST',
-          headers: authHeaders,
-          body: { reqId: 'req-dual', provider: 'feishu', title: 'Frontend UI' },
-        });
-        expect([200, 201]).toContain(gl.status);
-        expect([200, 201]).toContain(fs.status);
-      },
-    );
+    await withNativeFeishuWorkbench('f14-t1-dual-tickets', async ({ baseUrl, gitlab, feishu, authHeaders, onboard, authorize }) => {
+      await onboard();
+      await authorize('tickets');
+      const repo = await gitlab.createProject({ pathWithNamespace: 'team/open-design', defaultBranch: 'main' });
+      const project = await createDaemonProject(baseUrl, 'F14 Dual Tickets', authHeaders);
+      const requirement = await createDaemonRequirement(baseUrl, project.id, {
+        id: 'req-dual', title: 'Full stack requirement', content: '# Full stack requirement',
+      }, authHeaders);
+      const locked = await confirmDaemonRequirement(baseUrl, project.id, requirement.id, authHeaders);
+      const path = `/api/projects/${project.id}/dev-tickets`;
+      const versioned = { reqId: requirement.id, version: locked.version };
+      const gl = await apiRequest<DevTicketResponse>(baseUrl, path, {
+        headers: authHeaders,
+        body: { ...versioned, provider: 'gitlab_issue', title: 'Backend API', gitlabProjectId: repo.id },
+      });
+      expect(gl.status, gl.text).toBe(201);
+      expect(gl.json?.ticket).toMatchObject({ ...versioned, provider: 'gitlab_issue', gitlabProjectId: repo.id });
+      const fs = await apiRequest<DevTicketResponse>(baseUrl, path, {
+        headers: authHeaders,
+        body: { ...versioned, provider: 'feishu_project', title: 'Frontend UI' },
+      });
+      expect(fs.status, fs.text).toBe(201);
+      expect(fs.json?.ticket).toMatchObject({ ...versioned, provider: 'feishu_project' });
+      expect(feishu.tasks()).toContainEqual(expect.objectContaining({ guid: fs.json?.ticket.externalId, summary: 'Frontend UI' }));
+      const listed = await apiRequest<DevTicketListResponse>(baseUrl, `${path}?reqId=${requirement.id}`, { headers: authHeaders });
+      expect(listed.status, listed.text).toBe(200);
+      expect(listed.json?.tickets).toHaveLength(2);
+      expect(listed.json?.tickets).toEqual(expect.arrayContaining([gl.json?.ticket, fs.json?.ticket]));
+    });
   });
 
   it('[Tier 1][P1] pushes local status update to external ticket on sync push', async () => {
-    await withToolsDevWorkbench(
-      { name: 'f14-t1-push-sync', multiUser: true, withFeishu: true },
-      async ({ baseUrl, authHeaders }) => {
-        const project = await createDaemonProject(baseUrl, 'F14 Push', authHeaders);
-        const ticket = await apiRequest<DevTicketDto>(baseUrl, `/api/projects/${project.id}/dev-tickets`, {
-          method: 'POST',
-          headers: authHeaders,
-          body: { reqId: 'r1', provider: 'feishu', title: 'Push ticket' },
-        });
-        const pushed = await apiRequest<DevTicketDto>(
-          baseUrl,
-          `/api/projects/${project.id}/dev-tickets/${ticket.json!.id}/sync`,
-          { method: 'POST', headers: authHeaders, body: { direction: 'push', status: 'in_progress' } },
-        );
-        expect(pushed.status).toBe(200);
-      },
-    );
+    await withNativeFeishuWorkbench('f14-t1-push-sync', async ({ baseUrl, authHeaders, feishu, onboard, authorize }) => {
+      await onboard();
+      await authorize('tickets');
+      const project = await createDaemonProject(baseUrl, 'F14 Push', authHeaders);
+      const requirement = await createDaemonRequirement(baseUrl, project.id, {
+        id: 'r1', title: 'Push ticket',
+      }, authHeaders);
+      const path = `/api/projects/${project.id}/dev-tickets`;
+      const created = await apiRequest<DevTicketResponse>(baseUrl, path, {
+        headers: authHeaders,
+        body: { reqId: requirement.id, provider: 'feishu_project', title: requirement.title },
+      });
+      expect(created.status, created.text).toBe(201);
+      const ticket = created.json!.ticket;
+      const pushed = await apiRequest<DevTicketResponse>(baseUrl, `${path}/${ticket.id}/sync`, {
+        headers: authHeaders, body: { direction: 'push', status: 'done' },
+      });
+      expect(pushed.status, pushed.text).toBe(200);
+      expect(pushed.json?.ticket).toMatchObject({ id: ticket.id, status: 'done', syncDirection: 'pushed' });
+      expect(feishu.tasks()).toContainEqual(expect.objectContaining({ guid: ticket.externalId, status: 'done' }));
+    });
   });
 
   it('[Tier 1][P1] resolves GitLab URL dynamically without hardcoded gitlab-stale.example.test fallback in API response', async () => {
