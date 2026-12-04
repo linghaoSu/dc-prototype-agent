@@ -1,6 +1,6 @@
 import type { FeishuBotConfigDto, FeishuLinkStatus, UpdateFeishuBotConfigRequest } from '@open-design/contracts';
 import { FeishuLinkBlock } from '../../components/settings/account/FeishuLinkBlock';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AgentIcon } from '../../components/AgentIcon';
 import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
 import type {
@@ -472,6 +472,8 @@ export interface SettingsViewProps {
   agents: WorkbenchAgentConfig[];
   feishuGate: FeishuGateSummary;
   botSettings: FeishuBotToggleConfig;
+  liveAgentSettings?: ReactNode;
+  liveDesignSystemSettings?: ReactNode;
   liveBot?: FeishuBotSettingsProps;
   notifications?: readonly FeishuNotificationEvent[];
   promotedComponents?: readonly PromotedDesignComponent[];
@@ -589,6 +591,8 @@ export function SettingsView({
   agents,
   feishuGate,
   botSettings,
+  liveAgentSettings,
+  liveDesignSystemSettings,
   liveBot,
   notifications = [],
   promotedComponents = [],
@@ -689,7 +693,7 @@ export function SettingsView({
       </header>
 
       {section === 'agents' ? (
-        <section className="wb-settings-grid">
+        liveAgentSettings ?? <section className="wb-settings-grid">
           {strictAgents.map((agent) => {
             const meta = AGENT_DISPLAY_META[agent.id];
             const badge = agentStatusBadge(agent.status, isZh);
@@ -1123,7 +1127,7 @@ export function SettingsView({
       ) : null}
 
       {section === 'design-system' ? (
-        <section className="wb-settings-grid">
+        liveDesignSystemSettings ?? <section className="wb-settings-grid">
           <div className="wb-ds-plain-row">
             <span className="wb-ds-plain-text">
               {isZh ? '团队默认设计体系：dce6' : 'Team Default Design System: dce6'}

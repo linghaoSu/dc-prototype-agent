@@ -104,4 +104,8 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await expect(shareInput).toHaveCount(0);
   await page.goto(shareUrl);
   await expect(page.getByText(/链接已失效或已撤销|This link has expired or was revoked/)).toBeVisible({ timeout: T.long });
+
+  await page.goto('/settings?section=design-system');
+  await expect(page.getByRole('link', { name: /管理与导入|Manage and import/ }))
+    .toHaveAttribute('href', '/design-systems?legacy=1', { timeout: T.long });
 });

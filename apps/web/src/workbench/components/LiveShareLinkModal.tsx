@@ -3,6 +3,7 @@ import type { ShareLinkAccess, ShareLinkDto } from '@open-design/contracts';
 import { copyToClipboard } from '../../lib/copy-to-clipboard';
 import { createWorkbenchShareLink, listWorkbenchShareLinks, revokeWorkbenchShareLink } from '../../providers/workbench-share';
 import type { WorkbenchLocale } from '../types';
+import { WorkbenchDropdown } from './WorkbenchDropdown';
 
 interface LiveShareLinkModalProps {
   projectId: string;
@@ -25,6 +26,9 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, title, locale, 
   const mutation = useRef(false);
   const activeLink = links?.find((link) => link.id === activeId) ?? links?.[0];
   const shareUrl = activeLink ? `${window.location.origin}/share/${encodeURIComponent(activeLink.token)}` : '';
+  const accessLabel = isZh ? '访问权限' : 'Access';
+  const expiryLabel = isZh ? '链接有效期' : 'Link expiry';
+  const linksLabel = isZh ? '已创建的链接' : 'Existing links';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -82,39 +86,35 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, title, locale, 
           </div>
           <button type="button" className="wb-btn wb-btn--ghost" onClick={onClose}>{isZh ? '关闭' : 'Close'}</button>
         </header>
-        <label className="wb-modal-field">
-          {isZh ? '访问权限' : 'Access'}
-          <select className="wb-input" value={access} onChange={(event) => setAccess(event.target.value === 'public' ? 'public' : 'team')}>
-            <option value="team">{isZh ? '已获项目访问权限的成员' : 'Members with project access'}</option>
-            <option value="public">{isZh ? '公开链接' : 'Public link'}</option>
-          </select>
-        </label>
+        <div className="wb-modal-field">
+          <span>{accessLabel}</span>
+          <WorkbenchDropdown ariaLabel={accessLabel} value={access} onChange={(value) => setAccess(value === 'public' ? 'public' : 'team')}
+            options={[
+              { value: 'team', label: isZh ? '已获项目访问权限的成员' : 'Members with project access' },
+              { value: 'public', label: isZh ? '公开链接' : 'Public link' },
+            ]} />
+        </div>
         {access === 'public' && <p className="wb-modal-hint">
           {isZh ? '多用户部署的公开链接仅显示项目名称。' : 'Public links on a multi-user deployment display the project name.'}
         </p>}
-        <label className="wb-modal-field">
-          {isZh ? '链接有效期' : 'Link expiry'}
-          <select className="wb-input" value={days} onChange={(event) => setDays(Number(event.target.value))}>
-            {[7, 30, 90].map((day) => <option key={day} value={day}>{isZh ? `${day} 天` : `${day} days`}</option>)}
-          </select>
-        </label>
+        <div className="wb-modal-field">
+          <span>{expiryLabel}</span>
+          <WorkbenchDropdown ariaLabel={expiryLabel} value={String(days)} onChange={(value) => setDays(Number(value))}
+            options={[7, 30, 90].map((day) => ({ value: String(day), label: isZh ? `${day} 天` : `${day} days` }))} />
+        </div>
         {error && <p role="alert" className="wb-modal-hint">{error}</p>}
         {activeLink && (
           <>
-            <label className="wb-modal-field">
-              {isZh ? '已创建的链接' : 'Existing links'}
-              <select className="wb-input" value={activeLink.id} onChange={(event) => {
-                setActiveId(event.target.value);
-                setCopied(false);
-              }}>
-                {links?.map((link) => (
-                  <option key={link.id} value={link.id}>
-                    {[link.access === 'team' ? (isZh ? '团队' : 'Team') : (isZh ? '公开' : 'Public'),
-                      link.screenId, new Date(link.expiresAt).toLocaleString(locale)].filter(Boolean).join(' · ')}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="wb-modal-field">
+              <span>{linksLabel}</span>
+              <WorkbenchDropdown ariaLabel={linksLabel} value={activeLink.id}
+                onChange={(id) => { setActiveId(id); setCopied(false); }}
+                options={(links ?? []).map((link) => ({
+                  value: link.id,
+                  label: [link.access === 'team' ? (isZh ? '团队' : 'Team') : (isZh ? '公开' : 'Public'),
+                    link.screenId, new Date(link.expiresAt).toLocaleString(locale)].filter(Boolean).join(' · '),
+                }))} />
+            </div>
             <div className="wb-share-url-row">
               <input className="wb-input" aria-label={isZh ? '分享链接地址' : 'Share URL'} readOnly value={shareUrl}
                 onFocus={(event) => event.target.select()} />

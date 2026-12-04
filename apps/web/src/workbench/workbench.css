@@ -4043,7 +4043,7 @@
   min-height: 60vh;
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-md);
-  background: white;
+  background: var(--bg-panel);
 }
 
 .wb-sketch-toolbar {

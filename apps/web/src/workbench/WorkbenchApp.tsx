@@ -11,7 +11,7 @@ import {
   type Routine,
   type WorkbenchPinDto,
 } from '@open-design/contracts';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FeishuLinkStatus } from '@open-design/contracts';
 import './workbench.css';
 import {
@@ -56,6 +56,7 @@ import { buildWorkbenchPath, parseWorkbenchRoute } from './workbench-router';
 import { readWorkbenchRequirementDraft, workbenchRequirementFromStatus } from './requirement-draft';
 import { listLivePrototypeScreens, mapLivePin } from './project-prototypes';
 import { LivePrototypeStage } from './components/LivePrototypeStage';
+import { LiveWorkbenchDesignSystems } from './components/LiveWorkbenchSettings';
 import { WorkbenchShell, type WorkbenchBreadcrumb } from './components/WorkbenchShell';
 import { ProductFeatureTree, type FeatureTreeFilter } from './components/ProductFeatureTree';
 import { DocumentStage, type PrdCheckKey } from './components/DocumentStage';
@@ -191,6 +192,9 @@ import type {
 } from './types';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+const AccountSection = lazy(() =>
+  import('../components/settings/account/AccountSection').then((module) => ({ default: module.AccountSection })),
+);
 
 function mapWorkbenchCheckpoint(checkpoint: DraftCheckpointDto): DraftCheckpoint {
   return {
@@ -426,7 +430,7 @@ export function WorkbenchApp({
   const [pendingJobs] = useState<PendingJobItem[]>(() => skipRemoteHydration ? INITIAL_JOBS : []);
 
   const [agents, setAgents] = useState<WorkbenchAgentConfig[]>(
-    () => persisted?.agents ?? INITIAL_AGENTS,
+    () => persisted?.agents ?? (skipRemoteHydration ? INITIAL_AGENTS : mapDaemonAgentsToWorkbench([])),
   );
   const [activeAgent, setActiveAgent] = useState<AgentProviderId>(
     () => persisted?.activeAgent ?? 'codex',
@@ -668,7 +672,7 @@ export function WorkbenchApp({
           }));
         }
 
-        if (Array.isArray(remoteAgents) && remoteAgents.length > 0) {
+        if (Array.isArray(remoteAgents)) {
           const mappedAgents = mapDaemonAgentsToWorkbench(remoteAgents);
           setAgents(mappedAgents);
           const connected = mappedAgents.find((item) => item.status === 'connected');
@@ -2526,6 +2530,14 @@ export function WorkbenchApp({
           initialSection={route.section}
           agents={agents}
           feishuGate={feishuGate}
+          {...(!skipRemoteHydration ? {
+            liveAgentSettings: (
+              <Suspense fallback={<p role="status">{isZh ? '正在读取账号与凭据…' : 'Loading account and credentials…'}</p>}>
+                <AccountSection />
+              </Suspense>
+            ),
+            liveDesignSystemSettings: <LiveWorkbenchDesignSystems locale={locale} />,
+          } : {})}
           botSettings={skipRemoteHydration ? botSettings : currentBot?.config ?? {
             notifyOnReviewReady: false, notifyOnPrototypeOutdated: false, notifyOnCommentMention: false, enableBotChatCommand: false,
           }}
@@ -2617,7 +2629,7 @@ export function WorkbenchApp({
             );
           }}
           onImportDesignSystem={(name) => setImportedDesignSystems((prev) => [...prev, name])}
-          onResetLocalDraft={handleResetLocalDraft}
+          {...(skipRemoteHydration ? { onResetLocalDraft: handleResetLocalDraft } : {})}
         />
       ) : null}
 
