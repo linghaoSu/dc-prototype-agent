@@ -359,7 +359,7 @@ export function ConversationalIntakeView({
         ? await onImportSource(input)
         : input.sourceKind === 'gitlab_issue'
           ? parseGitLabIssueImport(input)
-          : parseFeishuGroupImport(input);
+          : parseFeishuGroupImport({ ...input, messagesText: input.messagesText ?? '' });
       setImportMode(null);
       const source = input.sourceKind === 'feishu_group' && !onImportSource ? `飞书群 · ${draft.sourceRef}` : draft.sourceRef;
       await submitIdea(draft.distilledPrompt, [source]);

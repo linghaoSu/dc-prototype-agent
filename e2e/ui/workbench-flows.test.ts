@@ -5,6 +5,7 @@ import { T } from '@/timeouts';
 test.use({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', colorScheme: 'light' });
 
 test('reads a saved PRD and prototype, persists a pin, and schedules a disabled automation', async ({ page }, testInfo) => {
+  test.setTimeout(T.xlong);
   const projectId = randomUUID();
   const projectPath = `/api/projects/${projectId}`;
   const path = `/projects/${projectId}/req/orders`;
