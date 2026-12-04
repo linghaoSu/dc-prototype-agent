@@ -521,7 +521,7 @@ export async function startFakeFeishuServer(
           reply_id: `rep_${randomBytes(5).toString('hex')}`,
           user_id: openId,
           create_time: Math.floor(Date.now() / 1000),
-          content: r.content ?? { elements: [] },
+          content: { elements: r.content?.elements ?? [] },
         }));
         const comment: FakeFeishuComment = {
           comment_id: commentId,

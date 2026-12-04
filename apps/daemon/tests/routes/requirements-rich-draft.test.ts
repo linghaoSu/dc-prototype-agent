@@ -71,7 +71,10 @@ describe('requirements rich draft & metadata routes', () => {
     const status1 = (await req('GET', `/api/projects/${id}/requirements/approval`)).body as RequirementsStatusResponse;
     expect(status1.status).toBe('draft');
     expect(status1.contentSha256).toBe(createdSummary.contentSha256);
-    expect(status1.sections[0]).toMatchObject({ title: '业务目标', sha: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(status1.sections).toEqual([
+      expect.objectContaining({ id: 'intro', title: '' }),
+      expect.objectContaining({ title: '业务目标', sha: expect.stringMatching(/^[0-9a-f]{64}$/) }),
+    ]);
     expect(status1.draftSections).toEqual(sectionsV1);
 
     // 3. PUT .../draft enforces expectedContentSha256 and returns updated SHA + status

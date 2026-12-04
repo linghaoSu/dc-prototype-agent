@@ -13,7 +13,7 @@ import type {
   WorkbenchPinDto,
 } from '@open-design/contracts';
 
-import { closeDatabase, createProject, getProject, openDatabase } from '../../src/db.js';
+import { closeDatabase, getProject, insertProject, openDatabase } from '../../src/db.js';
 import { sendApiError } from '../../src/http/api-errors.js';
 import { registerProjectWorkbenchRoutes } from '../../src/routes/project/workbench.js';
 import { registerShareRoutes } from '../../src/routes/share.js';
@@ -42,7 +42,7 @@ async function setupHarness(opts: {
 
   const db = openDatabase(dataDir, { dataDir });
   const projectId = `proj-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  createProject(db, { id: projectId, name: 'Workbench Test Project', createdAt: Date.now(), updatedAt: Date.now() });
+  insertProject(db, { id: projectId, name: 'Workbench Test Project', createdAt: Date.now(), updatedAt: Date.now() });
   const projectDir = path.join(projectsRoot, projectId);
   await mkdir(path.join(projectDir, 'pages'), { recursive: true });
   await writeFile(path.join(projectDir, 'pages', 'orders.html'), '<html><body>Orders</body></html>');
@@ -369,7 +369,7 @@ describe('workbench routes & persistence', () => {
     const { db, projectId, requirementsDoc, reqJson } = await setupHarness();
     const otherProjectId = `${projectId}-second`;
     const timestamp = Date.now();
-    createProject(db, { id: otherProjectId, name: 'Second project', createdAt: timestamp, updatedAt: timestamp });
+    insertProject(db, { id: otherProjectId, name: 'Second project', createdAt: timestamp, updatedAt: timestamp });
 
     const group = { id: 'orders-group', name: { zh: '订单', en: 'Orders' }, order: 0 };
     const pin = {
@@ -445,14 +445,15 @@ describe('workbench routes & persistence', () => {
     expect(expired.status).toBe(410);
     expect(expired.body.error.code).toBe('SHARE_LINK_EXPIRED');
 
-    // Public share link resolves anonymously without secrets
+    // Public metadata is resolvable without accessing the creator's working tree.
     const pubResolved = await reqJson<ShareLinkResolveResponse>('GET', `/api/share/${publicRes.body.shareLink.token}`);
     expect(pubResolved.status).toBe(200);
     expect(pubResolved.headers.get('cache-control')).toBe('no-store');
     expect(pubResolved.body.project).toEqual({ id: projectId, name: 'Workbench Test Project' });
-    expect(pubResolved.body.status?.reqId).toBe('orders');
-    expect(pubResolved.body.previewUrl).toBe(`/api/projects/${projectId}/preview/scope1/pages/orders.html`);
-    expect(pubResolved.body.pages).toEqual(['pages/orders.html']);
+    expect(pubResolved.body.requirement).toBeNull();
+    expect(pubResolved.body.status).toBeNull();
+    expect(pubResolved.body.previewUrl).toBeNull();
+    expect(pubResolved.body.pages).toEqual([]);
 
     // Team share link requires principal + project read authorization
     const teamAnon = await reqJson('GET', `/api/share/${teamRes.body.shareLink.token}`);
@@ -470,6 +471,9 @@ describe('workbench routes & persistence', () => {
     );
     expect(teamAllowed.status).toBe(200);
     expect(teamAllowed.body.shareLink.id).toBe(teamRes.body.shareLink.id);
+    expect(teamAllowed.body.status?.reqId).toBe('orders');
+    expect(teamAllowed.body.previewUrl).toBe(`/api/projects/${projectId}/preview/scope1/pages/orders.html`);
+    expect(teamAllowed.body.pages).toEqual(['pages/orders.html']);
 
     const listLinks = await reqJson<{ shareLinks: ShareLinkDto[] }>('GET', `/api/projects/${projectId}/share-links`);
     expect(listLinks.status).toBe(200);

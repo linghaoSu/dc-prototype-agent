@@ -69,10 +69,10 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       actor = ctx.runActorForRequest(req);
     }
 
+    const canReadWorkingTree = !ctx.multiUser || actor !== null;
     let requirement: RequirementSummary | null = null;
     let status: RequirementsStatusResponse | null = null;
-    try {
-      if (ctx.multiUser && !actor) throw new Error("no authenticated preview actor");
+    if (canReadWorkingTree) {
       const reqCtx = {
         projectId: project.id,
         metadata: project.metadata ?? null,
@@ -80,15 +80,14 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
         workspace: null,
         reqId: shareLink.reqId,
       };
-      status = await ctx.requirementsDoc.status(reqCtx);
-      requirement = await ctx.requirementsDoc.summary(reqCtx, shareLink.reqId).catch(() => null);
-    } catch {
-      requirement = null;
-      status = null;
+      status = await ctx.requirementsDoc.status(reqCtx).catch(() => null);
+      if (status) {
+        requirement = await ctx.requirementsDoc.summary(reqCtx, shareLink.reqId).catch(() => null);
+      }
     }
 
     let pages: string[] = [];
-    if (ctx.listProjectPages && (!ctx.multiUser || actor)) {
+    if (canReadWorkingTree && ctx.listProjectPages) {
       try {
         pages = await ctx.listProjectPages(project, actor);
       } catch {

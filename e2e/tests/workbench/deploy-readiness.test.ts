@@ -472,14 +472,9 @@ describe('[F18] Final next CI verification & design-loom-next deployment gate', 
     expect(serverTs).toContain('RUNTIME_DATA_DIR');
   });
 
-  it('[Tier 2][P1] keeps unmerged r1-*..r4-* suites decoupled from validate:daemon-tests before M1-M6 merge', () => {
-    const daemonLane = gitlabCi.slice(
-      gitlabCi.indexOf('validate:daemon-tests:'),
-      gitlabCi.indexOf('validate:hub-tests:'),
-    );
-    expect(daemonLane).not.toContain('tests/workbench/r1-requirements-persistence.test.ts');
-    expect(daemonLane).not.toContain('tests/workbench/r2-prototype-and-pins.test.ts');
-    expect(daemonLane).not.toContain('tests/workbench/r3-feishu-gitlab-integrations.test.ts');
-    expect(daemonLane).not.toContain('tests/workbench/r4-support-views-and-share.test.ts');
+  it('[Tier 2][P1] runs Workbench integration suites as a separate hosted job', () => {
+    const ciWorkflow = readRepo('.github/workflows/ci.yml');
+    expect(ciWorkflow).toMatch(/workbench-e2e:\s+if: inputs\.workbench_e2e == true\s+runs-on: ubuntu-24\.04/);
+    expect(ciWorkflow).toContain('vitest run -c vitest.config.ts tests/workbench');
   });
 });
