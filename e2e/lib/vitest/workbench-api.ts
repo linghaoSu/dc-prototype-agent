@@ -8,6 +8,7 @@ import {
 } from '../collab-hub-core/index.ts';
 import { startFakeGitLab, type FakeGitLab } from '../collab-hub-core/fake-gitlab.ts';
 import { createFakeAgentRuntimes, type FakeAgentId, type FakeAgentRuntime } from '../fake-agents.ts';
+import { browserLogin } from './auth-client.ts';
 import { startFakeFeishuServer, type FakeFeishuServer } from './fake-feishu-server.ts';
 import { createSmokeSuite, type SmokeSuite, type ToolsDevSuiteContext } from './suite.ts';
 
@@ -178,7 +179,7 @@ export async function withToolsDevWorkbench(
   let feishu: FakeFeishuServer | null = null;
   let gitlab: FakeGitLab | null = null;
   let agents: Record<FakeAgentId, FakeAgentRuntime> | null = null;
-  let authHeaders: Record<string, string> = {};
+  const ownerMemberId = 'mem-wb-a';
 
   try {
     if (options.withFeishu) {
@@ -195,7 +196,7 @@ export async function withToolsDevWorkbench(
     if (options.multiUser) {
       const memberA = {
         controlKey: 'odc_' + 'a'.repeat(40),
-        memberId: 'mem-wb-a',
+        memberId: ownerMemberId,
         name: 'Alice Workbench',
         role: 'owner' as const,
         userId: 'user-wb-a',
@@ -232,7 +233,6 @@ export async function withToolsDevWorkbench(
         });
       }
 
-      authHeaders = { authorization: `Bearer ${memberA.controlKey}` };
     } else if (options.withGitLab) {
       gitlab = await startFakeGitLab({
         root: join(suite.scratchDir, 'fake-gitlab'),
@@ -243,6 +243,9 @@ export async function withToolsDevWorkbench(
 
     await suite.with.toolsDev(
       async (runtimeCtx) => {
+        const signedIn = hubServer ? await browserLogin(runtimeCtx.webUrl, ownerMemberId, hubServer) : null;
+        const authHeaders: Record<string, string> = signedIn
+          ? { cookie: signedIn.jar.header(), origin: new URL(runtimeCtx.webUrl).origin } : {};
         const ctx: WorkbenchHarnessContext = {
           suite,
           runtime: runtimeCtx,

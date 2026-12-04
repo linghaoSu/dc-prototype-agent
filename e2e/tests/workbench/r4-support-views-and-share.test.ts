@@ -140,19 +140,9 @@ describe('[F7] Share Links backend & token resolve', () => {
   it('[Tier 2][P1] blocks unauthenticated access to team-only ShareLink in multi-user mode', async () => {
     await withToolsDevWorkbench(
       { name: 'f7-t2-team-auth', multiUser: true },
-      async ({ baseUrl, authHeaders, runtime }) => {
+      async ({ baseUrl, authHeaders }) => {
         const project = await createDaemonProject(baseUrl, 'F7 Team Auth', authHeaders);
-        try {
-          await createShareRequirement(baseUrl, project.id, authHeaders);
-        } catch (failure) {
-          const logs = await runtime.logs().catch(() => null);
-          if (logs) {
-            const reason = Object.values(logs).flatMap((log) => log.lines)
-              .filter((line) => line.includes('[requirements-doc] request failed:')).slice(-3);
-            if (reason.length > 0) console.error(reason.join('\n'));
-          }
-          throw failure;
-        }
+        await createShareRequirement(baseUrl, project.id, authHeaders);
         const created = await createShareLink(baseUrl, project.id, { access: 'team', ttlHours: 7 * 24 }, authHeaders);
         const anonRes = await apiRequest(baseUrl, `/api/share/${created.token}`);
         expect([401, 403]).toContain(anonRes.status);
