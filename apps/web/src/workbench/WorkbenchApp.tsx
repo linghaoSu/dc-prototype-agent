@@ -13,6 +13,7 @@ import {
 } from '@open-design/contracts';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FeishuLinkStatus } from '@open-design/contracts';
+import { I18nProvider } from '../i18n';
 import './workbench.css';
 import {
   buildIntakeProposal,
@@ -200,6 +201,9 @@ import type {
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 const AccountSection = lazy(() =>
   import('../components/settings/account/AccountSection').then((module) => ({ default: module.AccountSection })),
+);
+const AccountMemory = lazy(() =>
+  import('../components/MemorySection').then(({ MemorySection }) => ({ default: MemorySection })),
 );
 
 function mapWorkbenchCheckpoint(checkpoint: DraftCheckpointDto): DraftCheckpoint {
@@ -2632,6 +2636,13 @@ export function WorkbenchApp({
           selectedProjectId={skipRemoteHydration ? activeProject.id : memoryProjectId}
           memories={skipRemoteHydration ? memories : remoteMemories}
           busy={memoryBusy}
+          accountMemory={!skipRemoteHydration ? (
+            <I18nProvider key={locale} initial={isZh ? 'zh-CN' : 'en'}>
+              <Suspense fallback={<p className="wb-muted" role="status">{isZh ? '正在加载账户记忆…' : 'Loading account memory…'}</p>}>
+                <AccountMemory />
+              </Suspense>
+            </I18nProvider>
+          ) : undefined}
           {...(!skipRemoteHydration ? { onSelectProject: (id) => navigate({ page: 'memory', projectId: id }) } : {})}
           onAddMemory={(entry) => {
             if (!skipRemoteHydration) {

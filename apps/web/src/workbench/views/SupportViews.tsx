@@ -21,6 +21,7 @@ export interface MemoryViewProps {
   projects: ProjectSummary[];
   selectedProjectId?: string;
   memories: MemoryEntry[];
+  accountMemory?: ReactNode;
   onSelectProject?: (id: string) => void;
   busy?: boolean;
   onAddMemory: (entry: {
@@ -36,12 +37,14 @@ export function MemoryView({
   projects,
   selectedProjectId,
   memories,
+  accountMemory,
   onSelectProject,
   busy = false,
   onAddMemory,
   onDeleteMemory,
 }: MemoryViewProps) {
   const isZh = locale === 'zh';
+  const [showAccountMemory, setShowAccountMemory] = useState(false);
   const [localProjectFilter, setProjectFilter] = useState<string>(selectedProjectId ?? 'all');
   const projectFilter = onSelectProject ? selectedProjectId ?? '' : localProjectFilter;
   const [sourceFilter, setSourceFilter] = useState<'all' | 'implicit_chat' | 'manual'>(
@@ -85,6 +88,32 @@ export function MemoryView({
     }
   };
 
+  const accountVisible = showAccountMemory && Boolean(accountMemory);
+  const memoryScope = accountMemory ? (
+    <div className="wb-tabs" role="group" aria-label={isZh ? '记忆范围' : 'Memory scope'}>
+      <button type="button" className={`wb-tab${accountVisible ? '' : ' is-active'}`} aria-pressed={!accountVisible}
+        onClick={() => setShowAccountMemory(false)}>
+        {isZh ? '项目记忆' : 'Project memory'}
+      </button>
+      <button type="button" className={`wb-tab${accountVisible ? ' is-active' : ''}`} aria-pressed={accountVisible}
+        onClick={() => setShowAccountMemory(true)}>
+        {isZh ? '账户记忆' : 'Account memory'}
+      </button>
+    </div>
+  ) : null;
+
+  if (accountVisible) {
+    return (
+      <div className="wb-page">
+        <header className="wb-page-header">
+          <h1 className="wb-page-title">{isZh ? '账户记忆库' : 'Account Memory'}</h1>
+          {memoryScope}
+        </header>
+        {accountMemory}
+      </div>
+    );
+  }
+
   return (
     <div className="wb-page">
       <header className="wb-page-header">
@@ -101,6 +130,7 @@ export function MemoryView({
         </div>
 
         <div className="wb-header-actions">
+          {memoryScope}
           <WorkbenchDropdown
             ariaLabel={isZh ? '筛选项目记忆' : 'Filter memory by project'}
             size="sm"
