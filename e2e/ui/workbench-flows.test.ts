@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ShareLinkResponse } from '@open-design/contracts';
+import type { AutomationEvolutionProposalResponse, ShareLinkResponse } from '@open-design/contracts';
 import { expect, test } from '@/playwright/suite';
 import { T } from '@/timeouts';
 
@@ -71,7 +71,41 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
       enabled: false,
     })]),
   });
+  const proposalPath = '/api/automation-proposals';
+  const seeded = await Promise.all(['默认检查订单编号', '重复的订单检查'].map((title) =>
+    page.request.post(proposalPath, {
+      data: {
+        title,
+        summary: '自动化运行提出的可复用规则。',
+        targetKind: 'memory-node',
+        action: 'create',
+        patch: { format: 'markdown', after: '优先检查缺失的订单编号。' },
+      },
+    }),
+  ));
+  for (const response of seeded) expect(response.ok(), await response.text()).toBe(true);
+  const [acceptedProposal, rejectedProposal] = await Promise.all(seeded.map(async (response) =>
+    (await response.json() as AutomationEvolutionProposalResponse).proposal,
+  ));
+  await page.reload();
+  const proposalReview = page.getByRole('region', { name: '我的待评审提案' });
+  const acceptedRow = proposalReview.getByRole('listitem').filter({ hasText: acceptedProposal.title });
+  await acceptedRow.getByText('查看改动', { exact: true }).click();
+  await expect(acceptedRow.getByText('优先检查缺失的订单编号。', { exact: true })).toBeVisible();
   await screenshot('automation');
+  await acceptedRow.getByRole('button', { name: '应用', exact: true }).click();
+  await expect(acceptedRow).toHaveCount(0);
+  await proposalReview.getByRole('listitem').filter({ hasText: rejectedProposal.title })
+    .getByRole('button', { name: '拒绝', exact: true }).click();
+  await expect(proposalReview.getByText('暂无待评审提案。')).toBeVisible();
+  await page.reload();
+  await expect(proposalReview.getByText('暂无待评审提案。')).toBeVisible();
+  const outcomes = await Promise.all([acceptedProposal, rejectedProposal].map(async ({ id }) => {
+    const response = await page.request.get(`${proposalPath}/${id}`);
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json() as AutomationEvolutionProposalResponse).proposal.status;
+  }));
+  expect(outcomes).toEqual(['applied', 'rejected']);
 
   await page.goto(`/memory?projectId=${projectId}`);
   const memoryTitle = '订单搜索参数';

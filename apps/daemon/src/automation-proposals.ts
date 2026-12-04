@@ -27,15 +27,35 @@ const VALID_STATUSES = new Set<AutomationProposalStatus>([
   'superseded',
   'failed',
 ]);
+const mutationQueues = new Map<string, Promise<unknown>>();
 
 function storePath(dataDir: string): string {
   return path.join(dataDir, STORE_DIR, STORE_FILE);
 }
 
+async function withProposalMutation<T>(dataDir: string, mutate: () => Promise<T>): Promise<T> {
+  const key = path.resolve(dataDir);
+  const previous = mutationQueues.get(key) ?? Promise.resolve();
+  const next = previous.then(mutate, mutate);
+  mutationQueues.set(key, next);
+  try {
+    return await next;
+  } finally {
+    if (mutationQueues.get(key) === next) mutationQueues.delete(key);
+  }
+}
+
 async function writeProposals(dataDir: string, proposals: AutomationEvolutionProposal[]): Promise<void> {
   const file = storePath(dataDir);
+  const temporary = `${file}.${randomUUID()}.tmp`;
   await fsp.mkdir(path.dirname(file), { recursive: true });
-  await fsp.writeFile(file, JSON.stringify({ proposals }, null, 2));
+  try {
+    await fsp.writeFile(temporary, JSON.stringify({ proposals }, null, 2), { mode: 0o600, flag: 'wx' });
+    await fsp.rename(temporary, file);
+  } catch (error) {
+    await fsp.rm(temporary, { force: true });
+    throw error;
+  }
 }
 
 export async function listAutomationProposals(
@@ -45,8 +65,9 @@ export async function listAutomationProposals(
   let parsed: unknown;
   try {
     parsed = JSON.parse(await fsp.readFile(storePath(dataDir), 'utf8'));
-  } catch {
-    return [];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
   }
   const proposals = Array.isArray((parsed as { proposals?: unknown }).proposals)
     ? ((parsed as { proposals: AutomationEvolutionProposal[] }).proposals)
@@ -111,11 +132,13 @@ export async function createAutomationProposal(
     ...(input.compressionReport ? { compressionReport: input.compressionReport } : {}),
     ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
   };
-  const proposals = await listAutomationProposals(dataDir, { status: 'all' });
-  const next = proposals.filter((existing) => existing.id !== proposal.id);
-  next.push(proposal);
-  await writeProposals(dataDir, next);
-  return proposal;
+  return withProposalMutation(dataDir, async () => {
+    const proposals = await listAutomationProposals(dataDir, { status: 'all' });
+    const next = proposals.filter((existing) => existing.id !== proposal.id);
+    next.push(proposal);
+    await writeProposals(dataDir, next);
+    return proposal;
+  });
 }
 
 function assertReviewable(proposal: AutomationEvolutionProposal): void {
@@ -308,23 +331,25 @@ async function updateProposalStatus(
 }
 
 export async function applyAutomationProposal(dataDir: string, id: string) {
-  const proposal = await getAutomationProposal(dataDir, id);
-  if (!proposal) throw new Error('automation proposal not found');
-  assertReviewable(proposal);
-  let result;
-  if (proposal.targetKind === 'memory-node') {
-    result = await applyMemoryProposal(dataDir, proposal);
-  } else if (proposal.targetKind === 'design-system') {
-    result = await applyDesignSystemProposal(dataDir, proposal);
-  } else if (proposal.targetKind === 'skill') {
-    result = await applySkillProposal(dataDir, proposal);
-  } else if (proposal.targetKind === 'automation-template') {
-    result = await applyAutomationTemplateProposal(dataDir, proposal);
-  } else {
-    throw new Error(`proposal target ${proposal.targetKind} needs a specialized applier`);
-  }
-  const next = await updateProposalStatus(dataDir, id, 'applied', { appliedResult: result });
-  return { proposal: next, result };
+  return withProposalMutation(dataDir, async () => {
+    const proposal = await getAutomationProposal(dataDir, id);
+    if (!proposal) throw new Error('automation proposal not found');
+    assertReviewable(proposal);
+    let result;
+    if (proposal.targetKind === 'memory-node') {
+      result = await applyMemoryProposal(dataDir, proposal);
+    } else if (proposal.targetKind === 'design-system') {
+      result = await applyDesignSystemProposal(dataDir, proposal);
+    } else if (proposal.targetKind === 'skill') {
+      result = await applySkillProposal(dataDir, proposal);
+    } else if (proposal.targetKind === 'automation-template') {
+      result = await applyAutomationTemplateProposal(dataDir, proposal);
+    } else {
+      throw new Error(`proposal target ${proposal.targetKind} needs a specialized applier`);
+    }
+    const next = await updateProposalStatus(dataDir, id, 'applied', { appliedResult: result });
+    return { proposal: next, result };
+  });
 }
 
 export async function rejectAutomationProposal(
@@ -332,13 +357,15 @@ export async function rejectAutomationProposal(
   id: string,
   reason?: string,
 ) {
-  const proposal = await getAutomationProposal(dataDir, id);
-  if (!proposal) throw new Error('automation proposal not found');
-  assertReviewable(proposal);
-  return updateProposalStatus(
-    dataDir,
-    id,
-    'rejected',
-    typeof reason === 'string' && reason.trim() ? { rejectedReason: reason.trim() } : {},
-  );
+  return withProposalMutation(dataDir, async () => {
+    const proposal = await getAutomationProposal(dataDir, id);
+    if (!proposal) throw new Error('automation proposal not found');
+    assertReviewable(proposal);
+    return updateProposalStatus(
+      dataDir,
+      id,
+      'rejected',
+      typeof reason === 'string' && reason.trim() ? { rejectedReason: reason.trim() } : {},
+    );
+  });
 }

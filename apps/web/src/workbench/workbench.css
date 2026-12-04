@@ -1077,6 +1077,41 @@
   flex-wrap: wrap;
 }
 
+.wb-proposal-review {
+  display: grid;
+  gap: 8px;
+}
+
+.wb-proposal-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wb-proposal-item {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  cursor: default;
+}
+
+.wb-proposal-item h3 {
+  margin: 0;
+}
+
+.wb-proposal-preview {
+  min-width: 0;
+  color: var(--text-soft);
+  font-size: 12px;
+}
+
+.wb-proposal-preview pre {
+  max-height: 14rem;
+  margin: 4px 0 8px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* -------- Project Overview View ------------------------------ */
 .wb-page {
   width: 100%;

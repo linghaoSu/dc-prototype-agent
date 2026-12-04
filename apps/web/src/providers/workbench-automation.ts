@@ -1,4 +1,6 @@
 import type {
+  AutomationEvolutionProposalListResponse,
+  AutomationEvolutionProposalResponse,
   CreateRoutineRequest,
   RoutineResponse,
   RoutineRunResponse,
@@ -7,6 +9,7 @@ import type {
 } from '@open-design/contracts';
 
 const routinesPath = '/api/routines';
+const proposalsPath = '/api/automation-proposals';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { cache: 'no-store', ...init });
@@ -49,4 +52,14 @@ export function runWorkbenchRoutine(id: string): Promise<RoutineRunResponse> {
 
 export function deleteWorkbenchRoutine(id: string): Promise<void> {
   return request(routinePath(id), { method: 'DELETE' });
+}
+
+export function loadWorkbenchProposals(signal: AbortSignal): Promise<AutomationEvolutionProposalListResponse> {
+  return request(`${proposalsPath}?status=pending-review`, { signal });
+}
+
+export function reviewWorkbenchProposal(id: string, action: 'apply' | 'reject'): Promise<AutomationEvolutionProposalResponse> {
+  return request(`${proposalsPath}/${encodeURIComponent(id)}/${action}`, {
+    method: 'POST',
+  });
 }

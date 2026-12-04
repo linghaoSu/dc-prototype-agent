@@ -76,6 +76,7 @@ import { ContextPanel, type PendingPinDraft } from './components/ContextPanel';
 import { WorkbenchDropdown } from './components/WorkbenchDropdown';
 import { HandoffExportModal, ShareLinkModal, SketchEditorModal, type SketchSavePayload } from './components/WorkbenchTools';
 import { LiveShareLinkModal } from './components/LiveShareLinkModal';
+import { AutomationProposalReview } from './components/AutomationProposalReview';
 import { WorkbenchHomeView, type WorkbenchComposerAttachment } from './views/WorkbenchHomeView';
 import { ProjectOverviewView } from './views/ProjectOverviewView';
 import {
@@ -118,7 +119,7 @@ import {
   loadWorkbenchRoutines,
   runWorkbenchRoutine,
   updateWorkbenchRoutine,
-} from '../providers/workbench-routines';
+} from '../providers/workbench-automation';
 import { fetchAgents } from '../providers/registry';
 import { createWorkbenchMemory, deleteWorkbenchMemory, loadWorkbenchMemories } from '../providers/workbench-memory';
 import {
@@ -2539,7 +2540,9 @@ export function WorkbenchApp({
             }
             setRules((prev) => prev.filter((r) => r.id !== id));
           }}
-        />
+        >
+          {!skipRemoteHydration && <AutomationProposalReview locale={locale} />}
+        </AutomationView>
       ) : null}
 
       {route.page === 'settings' ? (

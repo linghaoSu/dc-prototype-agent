@@ -2,6 +2,8 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type {
+  AutomationEvolutionProposalListResponse,
+  AutomationEvolutionProposalResponse,
   CreateRoutineRequest,
   EffectiveRunPreferencesResponse,
   RoutineResponse,
@@ -377,10 +379,37 @@ describe('[F16] R4 Intake, /memory, /automation, Review/Lock & /share/:token bac
     );
   });
 
-  it('[Tier 1][P1] fetches automation proposals via /api/automation-proposals', async () => {
+  it('[Tier 1][P1] lists simultaneous proposals and records only one review outcome', async () => {
     await withToolsDevWorkbench({ name: 'f16-t1-proposals' }, async ({ baseUrl }) => {
-      const res = await apiRequest(baseUrl, '/api/automation-proposals');
-      expect(res.status).toBe(200);
+      const collection = '/api/automation-proposals';
+      const pendingUrl = `${collection}?status=pending-review`;
+      const created = await Promise.all(['Order summary rule', 'Weekly prototype check'].map((title) =>
+        apiRequest<AutomationEvolutionProposalResponse>(baseUrl, collection, {
+          body: {
+            title,
+            summary: 'Keep a decision from an automation run.',
+            targetKind: 'memory-node',
+            action: 'create',
+            patch: { format: 'markdown', after: `# ${title}\n\nKeep this for future runs.` },
+          },
+        }),
+      ));
+      for (const response of created) expect(response.status, response.text).toBe(200);
+      const ids = created.map(({ json }) => json!.proposal.id);
+      const pending = await apiRequest<AutomationEvolutionProposalListResponse>(baseUrl, pendingUrl);
+      expect(pending.status, pending.text).toBe(200);
+      expect(pending.json?.proposals.map(({ id }) => id).sort()).toEqual([...ids].sort());
+
+      const proposalUrl = `${collection}/${ids[0]}`;
+      const results = await Promise.all(['apply', 'reject'].map((action) =>
+        apiRequest<AutomationEvolutionProposalResponse>(baseUrl, `${proposalUrl}/${action}`, { method: 'POST' }),
+      ));
+      expect(results.map(({ status }) => status).sort()).toEqual([200, 400]);
+      const reviewed = await apiRequest<AutomationEvolutionProposalResponse>(baseUrl, proposalUrl);
+      expect(reviewed.status, reviewed.text).toBe(200);
+      expect(reviewed.json).toMatchObject({ proposal: { status: results.find((result) => result.ok)!.json!.proposal.status } });
+      const remaining = await apiRequest<AutomationEvolutionProposalListResponse>(baseUrl, pendingUrl);
+      expect(remaining.json?.proposals.map(({ id }) => id)).toEqual([ids[1]]);
     });
   });
 

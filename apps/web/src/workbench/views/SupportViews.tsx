@@ -249,6 +249,7 @@ export interface AutomationViewProps {
   onToggleRule: (id: string) => void;
   onRunRule?: (id: string) => void;
   onDeleteRule?: (id: string) => void;
+  children?: ReactNode;
 }
 
 export function AutomationView({
@@ -262,6 +263,7 @@ export function AutomationView({
   onToggleRule,
   onRunRule,
   onDeleteRule,
+  children,
 }: AutomationViewProps) {
   const isZh = locale === 'zh';
   const [promptInput, setPromptInput] = useState('');
@@ -437,6 +439,7 @@ export function AutomationView({
           })
         )}
       </div>
+      {children}
     </div>
   );
 }
