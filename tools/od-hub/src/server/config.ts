@@ -87,6 +87,8 @@ export interface FeishuConfig {
   onboard: boolean;
   /** Optional second method: the deployment's self-built app (authorization code + PKCE). */
   oauth: FeishuOAuthApp | null;
+  /** Optional event callback for the same deployment app. These values stay in the Hub. */
+  intakeEvents?: FeishuIntakeEventsConfig;
   /** Feishu accounts host (`FEISHU_ACCOUNTS_URL`, default `https://accounts.feishu.cn`). */
   accountsUrl: string;
   /** Lark accounts host, used when the scanner's tenant is Lark (`FEISHU_LARK_ACCOUNTS_URL`). */
@@ -122,6 +124,11 @@ export interface FeishuOAuthApp {
   appSecret: string;
   /** Exact redirect URL registered in the Feishu console (the daemon's `/api/user/feishu/callback`). */
   redirectUri: string;
+}
+
+export interface FeishuIntakeEventsConfig {
+  encryptKey: string;
+  verificationToken: string;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -276,6 +283,11 @@ export function parseFeishuConfig(env: NodeJS.ProcessEnv): FeishuConfig {
     if (!redirectUri) throw new Error('FEISHU_REDIRECT_URI is required when FEISHU_APP_ID is set (the exact redirect URL registered in the Feishu console)');
     oauth = { appId, appSecret, redirectUri };
   }
+  const encryptKey = trimmed(env.FEISHU_EVENT_ENCRYPT_KEY);
+  const verificationToken = trimmed(env.FEISHU_EVENT_VERIFICATION_TOKEN);
+  if ((encryptKey || verificationToken) && (!encryptKey || !verificationToken || !oauth)) {
+    throw new Error('Feishu intake callbacks require FEISHU_EVENT_ENCRYPT_KEY, FEISHU_EVENT_VERIFICATION_TOKEN and a deployment Feishu app');
+  }
   const accountsUrl = stripSlash(parseHttpOrigin(trimmed(env.FEISHU_ACCOUNTS_URL), 'FEISHU_ACCOUNTS_URL')) ?? 'https://accounts.feishu.cn';
   const larkAccountsUrl = stripSlash(parseHttpOrigin(trimmed(env.FEISHU_LARK_ACCOUNTS_URL), 'FEISHU_LARK_ACCOUNTS_URL')) ?? 'https://accounts.larksuite.com';
   const openUrl = stripSlash(parseHttpOrigin(trimmed(env.FEISHU_OPEN_URL), 'FEISHU_OPEN_URL')) ?? 'https://open.feishu.cn';
@@ -309,6 +321,7 @@ export function parseFeishuConfig(env: NodeJS.ProcessEnv): FeishuConfig {
   return {
     onboard: setupIssue ? false : onboard,
     oauth: setupIssue ? null : oauth,
+    ...(!setupIssue && encryptKey && verificationToken ? { intakeEvents: { encryptKey, verificationToken } } : {}),
     accountsUrl,
     larkAccountsUrl,
     openUrl,

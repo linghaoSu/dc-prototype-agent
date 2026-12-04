@@ -144,6 +144,7 @@ function extractMessageText(msgType: string, contentRaw: string): string {
 export class FeishuBotService {
   private readonly http: FeishuHttp;
   private readonly tenantTokens = new Map<string, { token: string; expiresAtMs: number }>();
+  private deploymentBotIdentity: Promise<string> | null = null;
 
   constructor(private readonly deps: FeishuBotServiceDeps) {
     this.http = deps.http ?? createFeishuHttp(deps.config.httpsProxy, deps.config.proxyToken);
@@ -189,7 +190,30 @@ export class FeishuBotService {
     else if ((creds.kind === 'not_app_link' || creds.kind === 'not_linked') && this.deps.config.oauth) {
       app = this.deps.config.oauth;
     }
-    if (!app) return null;
+    return app ? this.appTenantToken(app, openUrl) : null;
+  }
+
+  deploymentBotOpenId(): Promise<string> {
+    this.deploymentBotIdentity ??= this.loadDeploymentBotOpenId().catch((error: unknown) => {
+      this.deploymentBotIdentity = null;
+      throw error;
+    });
+    return this.deploymentBotIdentity;
+  }
+
+  private async loadDeploymentBotOpenId(): Promise<string> {
+    this.assertEgressReady();
+    const { oauth, openUrl } = this.deps.config;
+    if (!oauth) throw new FeishuBotError('feishu_not_configured');
+    const token = await this.appTenantToken(oauth, openUrl);
+    if (!token) throw new FeishuBotError('feishu_unavailable');
+    const result = await this.callOpenApi(openUrl, token, 'GET', '/open-apis/bot/v3/info', { scopeMode: 'bot' });
+    const id = str(asRecord(result.bot)?.open_id);
+    if (!id || !/^ou_[A-Za-z0-9_-]{1,128}$/u.test(id)) throw new FeishuBotError('feishu_unavailable');
+    return id;
+  }
+
+  private async appTenantToken(app: { appId: string; appSecret: string }, openUrl: string): Promise<string | null> {
     const cached = this.tenantTokens.get(app.appId);
     if (cached && cached.expiresAtMs - this.deps.now().getTime() > 5 * 60_000) return cached.token;
     try {

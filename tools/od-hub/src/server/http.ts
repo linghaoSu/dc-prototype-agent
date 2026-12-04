@@ -67,6 +67,7 @@ import { FeishuAuthorizeRateLimitedError, FeishuAuthorizeService, FeishuAuthoriz
 import { FeishuDocError, FeishuDocService } from './feishu-docs.js';
 import { FEISHU_DOC_OPS, parseAllowEntry, parseProjectKey, runFeishuDocOp } from './feishu-doc-ops.js';
 import { FeishuBotError, FeishuBotService } from './feishu-bot.js';
+import { FEISHU_INTAKE_CHAT_ID, FeishuEventVerificationError, readFeishuGroupIntake, verifyFeishuCallback } from './feishu-intake-events.js';
 import { validateUserSettingsDoc } from './user-settings.js';
 import { effectiveSettings, validatePut as validateWorkspaceSettingsPut, WorkspaceSettingsService } from './workspace-settings-service.js';
 import { WorkspaceMemberService, WorkspaceMemberServiceError } from './workspace-member-service.js';
@@ -139,7 +140,7 @@ interface Route {
   method: string;
   pattern: RegExp;
   keys: string[];
-  auth: boolean;
+  auth: boolean | 'without-renewal';
   handler: Handler;
 }
 
@@ -580,6 +581,9 @@ export function createHubServer(options: HubServerOptions): HubServer {
     log,
     ...(options.feishuHttp ? { http: options.feishuHttp } : {}),
   });
+  const intake = config.feishu.intakeEvents && config.feishu.oauth && store.feishuIntake
+    ? { config: config.feishu.intakeEvents, appId: config.feishu.oauth.appId, store: store.feishuIntake }
+    : null;
   // Daily keep-alive: a user token unused for 7 days would otherwise need a new scan.
   let keepAliveTimer: ReturnType<typeof setTimeout> | null = null;
   let closing = false;
@@ -588,6 +592,11 @@ export function createHubServer(options: HubServerOptions): HubServer {
     if (!feishuUserTokens || period <= 0 || closing) return;
     const delay = period + Math.floor(Math.random() * Math.min(period, 3600_000));
     keepAliveTimer = setTimeout(() => {
+      try {
+        intake?.store.prune(now());
+      } catch {
+        log('could not prune expired Feishu intake events');
+      }
       void feishuUserTokens.keepAlive().catch(() => undefined).finally(scheduleKeepAlive);
     }, delay);
     keepAliveTimer.unref?.();
@@ -652,7 +661,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
   };
   const routes: Route[] = [];
 
-  const route = (method: string, path: string, authRequired: boolean, handler: Handler) => {
+  const route = (method: string, path: string, authRequired: Route['auth'], handler: Handler) => {
     const { pattern, keys } = compile(path);
     routes.push({ method, pattern, keys, auth: authRequired, handler });
   };
@@ -1535,6 +1544,47 @@ export function createHubServer(options: HubServerOptions): HubServer {
     }
     throw error;
   };
+
+  // Provider callbacks authenticate against the exact body and application
+  // secrets. Hub keys are used only on the sender's separate inbox routes.
+  route('POST', '/api/v1/feishu/events', false, async ({ req, res }) => {
+    if (!intake) {
+      req.resume();
+      return json(res, 404, { error: 'feishu_not_configured' });
+    }
+    const raw = await drainBody(req, 64 * 1024);
+    const receivedAt = now();
+    try {
+      const callback = verifyFeishuCallback(raw, req.headers, intake.config, intake.appId, receivedAt);
+      if ('challenge' in callback) return json(res, 200, callback);
+      const message = await readFeishuGroupIntake(callback.event, receivedAt, () => feishuBot.deploymentBotOpenId());
+      if (message) intake.store.accept(message, receivedAt);
+      return json(res, 200, { code: 0 });
+    } catch (error) {
+      if (error instanceof FeishuEventVerificationError) return json(res, 401, { error: 'feishu_event_invalid' });
+      if (error instanceof FeishuBotError) return json(res, 503, { error: 'feishu_unavailable' });
+      throw error;
+    }
+  });
+
+  route('GET', '/api/v1/me/feishu/intake', 'without-renewal', (ctx) => {
+    if (!controlKeyOr403(ctx)) return;
+    if (!intake) return json(ctx.res, 404, { error: 'feishu_not_configured' });
+    const chatId = ctx.url.searchParams.get('chat_id') ?? '';
+    if (!FEISHU_INTAKE_CHAT_ID.test(chatId)) return json(ctx.res, 400, { error: 'feishu_invalid_request' });
+    const entries = intake.store.pending(ctx.principal!.user.id, intake.appId, chatId, now());
+    return json(ctx.res, 200, { entries });
+  });
+
+  route('POST', '/api/v1/me/feishu/intake/:id/ack', 'without-renewal', (ctx) => {
+    ctx.req.resume();
+    if (!controlKeyOr403(ctx)) return;
+    if (!intake) return json(ctx.res, 404, { error: 'feishu_not_configured' });
+    const id = ctx.params.id ?? '';
+    if (!/^[0-9a-f]{64}$/u.test(id)) return json(ctx.res, 400, { error: 'feishu_invalid_request' });
+    intake.store.acknowledge(ctx.principal!.user.id, intake.appId, id, now());
+    return json(ctx.res, 200, { ok: true });
+  });
 
   route('POST', '/api/v1/me/feishu/bot/notify', true, async (ctx) => {
     if (!controlKeyOr403(ctx)) {
@@ -2972,7 +3022,8 @@ export function createHubServer(options: HubServerOptions): HubServer {
       // CSRF invariant (I7): /api/* authenticates by Bearer only; cookies are never consulted.
       const bearer = bearerToken(req);
       if (matched.auth) {
-        principal = await store.authenticate(bearer, now(), { slidingTtlMs: config.controlKeyTtlMs });
+        const options = matched.auth === true ? { slidingTtlMs: config.controlKeyTtlMs } : undefined;
+        principal = await store.authenticate(bearer, now(), options);
         if (!principal) return unauthorized(res);
       }
       const values = matched.pattern.exec(url.pathname) ?? [];

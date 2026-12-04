@@ -155,7 +155,7 @@ describe('fresh v2 GitLab grant schema (sqlite)', () => {
   it('contains scope and username columns without historical row backfill', () => {
     const migrationsDir = resolveMigrationsDir();
     const db = new Database(':memory:');
-    expect(applyMigrations(db, migrationsDir)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(applyMigrations(db, migrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     db.prepare('INSERT INTO users (id, gitlab_id, gitlab_username, email, name, avatar_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run('101', 101, null, 'a@example.test', 'A', null, 'x', 'x');
     db.prepare('INSERT INTO oauth_grants (user_id, access_token_enc, refresh_token_enc, key_id, access_expires_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
