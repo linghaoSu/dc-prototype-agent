@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Design Loom 工作台使用、接入与实践指南。">
+  <title>Design Loom 工作台指南</title>
+  <link rel="alternate" hreflang="en" href="../">
+  <link rel="stylesheet" href="../guide.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="site-name" href="./">Design Loom</a>
+    <a href="../" lang="en" hreflang="en">English</a>
+  </header>
+  <main>
+    <header class="intro">
+      <h1>工作台指南</h1>
+      <p>接入项目，把需求变成可交互原型，再邀请团队评审。</p>
+    </header>
+    <nav aria-label="本页目录">
+      <a href="#start">快速开始</a>
+      <a href="#integrate">接入服务</a>
+      <a href="#practice">最佳实践</a>
+    </nav>
+
+    <section id="start">
+      <h2>快速开始</h2>
+      <ol>
+        <li>打开团队的 Design Loom 地址。多用户部署使用 GitLab 登录，请选择自己有编辑权限的工作区。</li>
+        <li>打开已有项目，或选择<strong>新建项目</strong>。提交前检查<strong>目标项目</strong>。</li>
+        <li>描述目标、受影响的页面和验收标准。用<strong>附加文件</strong>、<strong>上传图片</strong>或<strong>附带草图</strong>添加参考资料，并保留一段简短说明供分组匹配。</li>
+        <li>核对推荐分组和目标需求，确认归位后保存草稿。可用的代理生成原型时会收到上传的参考文件。</li>
+        <li>在<strong>原型工作区</strong>切换业务页面。确认版本或创建分享链接前，对照检查需求和原型。</li>
+      </ol>
+      <figure>
+        <img src="../images/workbench-zh.png" width="1440" height="900" loading="lazy" alt="工作台首页，显示目标项目、需求输入框、附件入口和开始梳理按钮。">
+        <figcaption>先确认目标项目，再添加参考资料。指南截图使用测试项目。</figcaption>
+      </figure>
+    </section>
+
+    <section id="integrate">
+      <h2>接入服务</h2>
+      <h3>GitLab 与已有原型</h3>
+      <p>用获授权的账号，在项目的 GitLab 入口连接仓库。导入页面时把入口 HTML、CSS、脚本和资源一起保留。邀请评审前，在项目概览核对业务页面数量，并实际打开 <code>index.html</code>。</p>
+      <h3>设计系统</h3>
+      <p>打开<strong>设置 → 设计体系 → 管理与导入</strong>。导入获授权的设计系统包，例如 DCE6，发布到设计体系库后在项目中选择。需要让新项目继承时，可在<strong>设置 → 设计体系</strong>里设置工作区默认值。组件预览应跟随设计系统包维护。</p>
+      <figure>
+        <img src="../images/design-system-zh.png" width="1440" height="900" loading="lazy" alt="工作台设置的设计体系标签页，右侧可见管理与导入链接。">
+        <figcaption>设计体系的导入与管理入口在工作台设置。</figcaption>
+      </figure>
+      <h3>AI 代理与飞书</h3>
+      <p>进入<strong>设置 → AI 代理</strong>，为自己的账号连接可用的代理。先用一条小的草稿改动验证连接，再生成完整原型。需要飞书同步时，先在<strong>飞书授权与机器人</strong>绑定账号，再回项目选择可写的同步目录。保存前核对目标位置。</p>
+      <p>自托管环境需要配置 Hub 地址、获授权的 GitLab OAuth 回调、飞书回调及应用权限。凭据应通过部署环境的 Secret 管理。详见<a href="https://github.com/linghaoSu/dc-prototype-agent/blob/main/docs/deployment/self-hosted-hub.md">自托管 Hub 指南</a>和<a href="https://github.com/linghaoSu/dc-prototype-agent/blob/main/docs/deployment/multi-user.md">多用户部署指南</a>。</p>
+    </section>
+
+    <section id="practice">
+      <h2>最佳实践</h2>
+      <ul>
+        <li>每条验收标准描述一个可观察的行为，写清起始页面、用户角色和预期结果。</li>
+        <li>把能独立交付的流程拆成不同需求。用项目分组管理同一批交付的需求。</li>
+        <li>先在草稿中核对改动，再确认版本用于评审和飞书同步。批注放在受影响的业务页面。</li>
+        <li>团队评审优先使用团队链接。对外创建公开快照前，检查需求版本、选中的页面和有效期。</li>
+        <li>先在测试项目设置自动化，核对执行时间和时区，并检查首次运行结果，再投入日常使用。</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>
