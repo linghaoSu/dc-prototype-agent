@@ -176,7 +176,7 @@ clusterTest('persists Workbench settings and previews an imported project throug
         });
         expect(updatedFile.ok(), await updatedFile.text()).toBeTruthy();
         await expect(canvas.getByText('2 页面 · 1 流转', { exact: true })).toBeVisible({ timeout: T.long });
-        const from = canvas.getByRole('article').filter({ has: canvas.getByRole('button', { name: 'index.html', exact: true }) });
+        const from = canvas.getByRole('article').filter({ has: page.getByRole('button', { name: 'index.html', exact: true }) });
         await expect(from.getByText('查看服务详情', { exact: true })).toBeVisible();
         await expect(from.getByRole('button', { name: 'details.html', exact: true })).toBeVisible();
       });
@@ -779,7 +779,9 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   const anchoredPins = await page.request.get(`${projectPath}/pins?reqId=orders`);
   expect(anchoredPins.ok(), await anchoredPins.text()).toBeTruthy();
   expect(await anchoredPins.json()).toMatchObject({
-    pins: expect.arrayContaining([expect.objectContaining({ uiState: { anchor: expect.objectContaining({ elementId: 'order-query' }) } })]),
+    pins: expect.arrayContaining([expect.objectContaining({
+      uiState: expect.objectContaining({ anchor: expect.objectContaining({ elementId: 'order-query' }) }),
+    })]),
   });
   await previewHeading.evaluate((heading) => heading.ownerDocument.defaultView?.scrollTo(0, 250));
   await expect(marker).toHaveCount(0);

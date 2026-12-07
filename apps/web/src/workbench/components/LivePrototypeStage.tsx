@@ -152,11 +152,15 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
 
   function place(event: MouseEvent<HTMLButtonElement>) {
     if (!annotations) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    const point = event.detail === 0 ? keyboardPoint : {
-      x: ((event.clientX - rect.left) / rect.width) * 100,
-      y: ((event.clientY - rect.top) / rect.height) * 100,
-    };
+    let point = keyboardPoint;
+    if (event.detail !== 0) {
+      const rect = geometry.frame.current?.getBoundingClientRect();
+      if (!rect?.width || !rect.height) return;
+      point = {
+        x: ((event.clientX - rect.left) / rect.width) * 100,
+        y: ((event.clientY - rect.top) / rect.height) * 100,
+      };
+    }
     setPlacementError(false);
     geometry.place(point, (anchor) => {
       if (anchor) annotations.onPlacePin(point.x, point.y, anchor);

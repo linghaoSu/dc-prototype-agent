@@ -4485,6 +4485,10 @@ dialog.wb-modal--share::backdrop {
 .wb-live-prototype-placement {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
   border: 0;
   background: transparent;
   cursor: crosshair;

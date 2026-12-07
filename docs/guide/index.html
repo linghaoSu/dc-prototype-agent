@@ -37,6 +37,10 @@
         <img src="images/workbench-en.png" width="1440" height="900" loading="lazy" alt="Workbench home showing the target project, requirement text area, attachment controls, and Start Intake button.">
         <figcaption>Start with the target project and add references before proposing placement. The screenshots in this guide use test projects.</figcaption>
       </figure>
+      <figure>
+        <img src="images/intake-en.png" width="1440" height="900" loading="lazy" alt="Conversational Intake with GitLab and Feishu import controls and the placement panel to the right.">
+        <figcaption>Use the intake panel to describe the requirement, import context, and review the placement suggestion.</figcaption>
+      </figure>
     </section>
 
     <section id="integrate">
@@ -51,6 +55,7 @@
       </figure>
       <h3>AI agents and Feishu</h3>
       <p>Use <strong>Settings → AI Agents</strong> to connect an available runtime to your account. Try a small draft change before running a full generation. To sync to Feishu, bind your account in <strong>Feishu &amp; Bot</strong>, then choose a writable project sync folder. Confirm the selected destination in the project before saving.</p>
+      <p>Feishu authorization returns the browser to your deployment's OAuth callback. If you enable incoming bot events, configure an event endpoint reachable from Feishu. Document writeback sends requests from the Hub to the Feishu API.</p>
       <p>For a self-hosted installation, configure the deployment’s Hub URL, approved GitLab OAuth redirect, and Feishu callbacks and scopes. Store credentials in the deployment’s secret store. The repository includes the <a href="https://github.com/linghaoSu/dc-prototype-agent/blob/main/docs/deployment/self-hosted-hub.md">Hub setup guide</a> and <a href="https://github.com/linghaoSu/dc-prototype-agent/blob/main/docs/deployment/multi-user.md">multi-user deployment guide</a>.</p>
     </section>
 
