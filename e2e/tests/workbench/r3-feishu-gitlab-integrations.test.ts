@@ -295,12 +295,14 @@ describe('[F9] GitLab & Feishu dev ticket creation & sync', () => {
     await withGitLabTickets('f9-t1-import', async ({ baseUrl, authHeaders, seedIssue }) => {
       const issue = await seedIssue('Monitor warm workers', 'Expose the number of warm inference workers.');
       const project = await createDaemonProject(baseUrl, 'F9 Import', authHeaders);
-      const result = await apiRequest<DevTicketImportResponse>(baseUrl, `/api/projects/${project.id}/dev-tickets/import`, {
-        headers: authHeaders,
-        body: { sourceKind: 'gitlab_issue', issueRefOrUrl: issue.web_url },
-      });
-      expect(result.status, result.text).toBe(200);
-      expect(result.json).toMatchObject({ title: 'Monitor warm workers', fetchedFromRemote: true, sourceUrl: issue.web_url });
+      for (const issueRefOrUrl of [issue.web_url, issue.web_url.replace('/-/issues/', '/-/work_items/')]) {
+        const result = await apiRequest<DevTicketImportResponse>(baseUrl, `/api/projects/${project.id}/dev-tickets/import`, {
+          headers: authHeaders,
+          body: { sourceKind: 'gitlab_issue', issueRefOrUrl },
+        });
+        expect(result.status, result.text).toBe(200);
+        expect(result.json).toMatchObject({ title: 'Monitor warm workers', fetchedFromRemote: true, sourceUrl: issue.web_url });
+      }
     });
   });
 
