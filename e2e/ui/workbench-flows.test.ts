@@ -805,7 +805,9 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   expect(draft.status(), await draft.text()).toBe(201);
 
   const file = await page.request.post(`${projectPath}/files`, {
-    data: { name: 'index.html', content: `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><body><main style="min-height:180vh"><h1 id="order-query">${previewText}</h1><p>输入订单编号查询</p></main></body></html>` },
+    data: { name: 'index.html', content: `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+      <style>@media (max-width: 500px) { main { padding-top: 160px; } }</style>
+      <body><main style="min-height:180vh"><h1 id="order-query">${previewText}</h1><p>输入订单编号查询</p></main></body></html>` },
   });
   expect(file.ok(), await file.text()).toBeTruthy();
 
