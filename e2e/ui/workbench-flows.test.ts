@@ -837,12 +837,9 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await expect(placePin).toBeFocused();
   await expect(pinPreviewSize).toBeDisabled();
   await expect(page.getByRole('button', { name: /重新加载预览|Reload preview/ })).toBeDisabled();
-  const placementArea = await placePin.boundingBox();
   const targetHeading = await previewHeading.boundingBox();
-  if (!placementArea || !targetHeading) throw new Error('The element pin placement area is unavailable');
-  await placePin.click({
-    position: { x: targetHeading.x - placementArea.x + 20, y: targetHeading.y - placementArea.y + 12 },
-  });
+  if (!targetHeading) throw new Error('The element pin placement area is unavailable');
+  await page.mouse.click(targetHeading.x + 20, targetHeading.y + targetHeading.height / 2);
   await page.getByPlaceholder(/输入针对该原型层级的修改批注|Write pin feedback/).fill(pinText);
   await page.getByRole('button', { name: /保存标点|Save Pin/ }).click();
   const marker = page.getByRole('button', { name: /图钉 #1|Pin #1/ });

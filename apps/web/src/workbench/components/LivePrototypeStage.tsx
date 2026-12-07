@@ -227,7 +227,7 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
             {aligning ? (isZh ? '正在对齐…' : 'Aligning…') : (isZh ? '对齐需求' : 'Align')}
           </Button>}
           {annotations && (
-            <button ref={placementToggle} type="button" className="wb-btn wb-btn-sm" disabled={!geometry.ready} aria-pressed={placing}
+            <button ref={placementToggle} type="button" className="wb-btn wb-btn-sm" disabled={!geometry.ready && !placing} aria-pressed={placing}
               onClick={() => {
                 geometry.cancelPendingPlacement();
                 setKeyboardPoint({ x: 50, y: 50 });
