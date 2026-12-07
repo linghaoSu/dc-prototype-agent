@@ -3657,6 +3657,8 @@ function WorkbenchSurface({
             && (route.page === 'requirement' && route.screenId === activeScreen.id
               || activeLinkedScreens.some((screen) => screen.id === activeScreen.id)) ? activeScreen.id : undefined}
           screens={projectScreens}
+          screenStatus={prototypeListResult?.projectId === currentDetail.item.projectId
+            ? prototypeListResult.status : 'loading'}
           title={currentDetail.item.title[locale]}
           locale={locale}
           refreshKey={shareRefresh}

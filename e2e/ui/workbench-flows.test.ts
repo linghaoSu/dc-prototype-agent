@@ -34,6 +34,7 @@ test.use({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', colorScheme:
 
 async function preferChinese(page: Page) {
   await page.addInitScript(() => {
+    if (window.top !== window) return;
     const key = 'od.workbench.prefs.v1';
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ locale: 'zh' }));
   });

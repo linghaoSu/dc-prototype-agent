@@ -10,6 +10,7 @@ interface LiveShareLinkModalProps {
   reqId: string;
   screenId: string | undefined;
   screens: readonly Pick<PrototypeScreen, 'id' | 'name'>[];
+  screenStatus: 'loading' | 'ready' | 'error';
   title: string;
   locale: WorkbenchLocale;
   refreshKey: number;
@@ -18,7 +19,7 @@ interface LiveShareLinkModalProps {
 
 const ALL_PAGES = '__all_pages__';
 
-export function LiveShareLinkModal({ projectId, reqId, screenId, screens, title, locale, refreshKey, onClose }: LiveShareLinkModalProps) {
+export function LiveShareLinkModal({ projectId, reqId, screenId, screens, screenStatus, title, locale, refreshKey, onClose }: LiveShareLinkModalProps) {
   const isZh = locale === 'zh';
   const [links, setLinks] = useState<ShareLinkDto[] | null>(null);
   const [access, setAccess] = useState<ShareLinkAccess>('team');
@@ -38,7 +39,8 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, title,
   const accessLabel = isZh ? '访问权限' : 'Access';
   const expiryLabel = isZh ? '链接有效期' : 'Link expiry';
   const linksLabel = isZh ? '已创建的链接' : 'Existing links';
-  const scopeSelected = screens.length === 0 || Boolean(selectedScreen);
+  const scopeSelected = screenStatus === 'ready'
+    && (screens.length === 0 || selectedScreen === ALL_PAGES || screens.some((screen) => screen.id === selectedScreen));
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -109,7 +111,12 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, title,
           </div>
           <button type="button" className="wb-btn wb-btn--ghost" onClick={onClose}>{isZh ? '关闭' : 'Close'}</button>
         </header>
-        {screens.length > 0 && (
+        {screenStatus !== 'ready' && <p role="status" className="wb-modal-hint">
+          {screenStatus === 'loading'
+            ? isZh ? '正在读取原型页面…' : 'Loading prototype pages…'
+            : isZh ? '无法核对分享范围，请刷新重试。' : 'Could not verify the share scope. Reload to retry.'}
+        </p>}
+        {screenStatus === 'ready' && screens.length > 0 && (
           <div className="wb-modal-field">
             <span>{screenLabel}</span>
             <WorkbenchDropdown ariaLabel={screenLabel} value={selectedScreen} onChange={setSelectedScreen} disabled={pending}
