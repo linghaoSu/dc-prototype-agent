@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../../src/i18n';
 import { FeishuLinkBlock } from '../../../src/components/settings/account/FeishuLinkBlock';
 import { FeishuQrCode } from '../../../src/components/settings/account/FeishuQrCode';
+import { parseWorkbenchRoute } from '../../../src/workbench/workbench-router';
 
 const UNLINKED = {
   configured: true, methods: ['qr'], method: null, tenantBrand: null, appId: null, canConfigure: false, setupIssue: null, linked: false, status: null,
@@ -191,6 +192,30 @@ describe('FeishuLinkBlock', () => {
     expect(calls.filter((call) => call.method === 'POST')).toEqual([
       { method: 'POST', url: '/api/user/feishu/link', body: {} },
     ]);
+  });
+
+  it('keeps the project-scoped Settings route after consuming the OAuth result', async () => {
+    const before = window.location.href;
+    handler = (method) => ({ body: method === 'GET' ? { ...UNLINKED, methods: OAUTH_METHODS } : OAUTH_CONSENT });
+    const navigate = vi.fn();
+    const { unmount } = render(<I18nProvider initial="en"><FeishuLinkBlock navigate={navigate} returnProjectId="team-project" /></I18nProvider>);
+    fireEvent.click(await screen.findByTestId('feishu-link-oauth'));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(OAUTH_CONSENT.authorizeUrl));
+    expect(calls.find((call) => call.method === 'POST')?.body).toEqual({ returnProjectId: 'team-project' });
+    unmount();
+
+    try {
+      handler = () => ({ body: OAUTH_LINKED });
+      window.history.replaceState(null, '', '/settings?feishu=linked&section=feishu&projectId=team-project');
+      renderBlock();
+      expect((await screen.findByTestId('feishu-link-result')).textContent).toBe('Feishu account linked.');
+      expect(window.location.search).toBe('?section=feishu&projectId=team-project');
+      expect(parseWorkbenchRoute(window.location.pathname, window.location.search)).toEqual({
+        page: 'settings', section: 'feishu', projectId: 'team-project',
+      });
+    } finally {
+      window.history.replaceState(null, '', before);
+    }
   });
 
   it('shows the group information grant after shared OAuth consent', async () => {

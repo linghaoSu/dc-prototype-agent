@@ -217,6 +217,9 @@ browser (web, signed in)            daemon                         hub          
   victim's browser complete a link into the attacker's account.
 - The state is single use: unknown, expired, replayed or foreign states all
   answer the same `feishu_state_invalid`.
+- Project-scoped Workbench Settings returns to the originating project after
+  OAuth in the same signed-in browser session. The returned project selection
+  is subject to the normal Workbench project access checks.
 - `od feishu link` (headless) prints the same authorize URL; it must be opened
   in a browser that is signed in to the web app as the same user.
 

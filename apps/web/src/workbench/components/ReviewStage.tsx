@@ -654,6 +654,7 @@ export function ReviewStage({
               className="wb-review-note-input"
               rows={3}
               value={currentNote}
+              disabled={confirmation !== null}
               onChange={(event) => setNoteValue(event.target.value)}
               placeholder={
                 locale === 'en'
@@ -668,6 +669,7 @@ export function ReviewStage({
               <input
                 type="checkbox"
                 checked={currentMrReview}
+                disabled={confirmation !== null}
                 onChange={(event) => setMrReviewValue(event.target.checked)}
               />
               <span>

@@ -44,7 +44,6 @@ export function LiveRequirementConfirm({ projectId, reqId, workspaceContext, mod
   const [review, setReview] = useState<{ preview: RequirementsConfirmPreview; document: ConfirmationDocument } | null>(null);
   const [includeOtherChanges, setIncludeOtherChanges] = useState(false);
   const [error, setError] = useState('');
-  const [alreadySubmittedSha, setAlreadySubmittedSha] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const isZh = locale === 'zh';
 
@@ -67,7 +66,8 @@ export function LiveRequirementConfirm({ projectId, reqId, workspaceContext, mod
         document = { markdown: draft.markdown, contentSha256: status.contentSha256, revision: null, source: 'draft' };
       }
       const alreadySubmitted = status.versions.some((version) => version.contentSha256 === document.contentSha256
-        && (version.state === 'current' || (version.state === 'pending' && version.request === mode)));
+        && ((version.state === 'current' && version.version === status.current)
+          || (version.state === 'pending' && version.version === status.pending && version.request === mode)));
       return { ...document, alreadySubmitted };
     }
     void Promise.all([fetchRequirementsConfirmPreview(projectId, workspaceContext, reqId, signal), readDocument()]).then(
@@ -78,8 +78,7 @@ export function LiveRequirementConfirm({ projectId, reqId, workspaceContext, mod
   }, [mode, projectId, reqId, retries, workspaceContext]);
 
   const otherChanges = review?.preview.otherChanges ?? [];
-  const alreadySubmitted = review?.document.alreadySubmitted === true
-    || (alreadySubmittedSha !== null && review?.document.contentSha256 === alreadySubmittedSha);
+  const alreadySubmitted = review?.document.alreadySubmitted === true;
   const canSubmit = review?.preview.permissions.canConfirm === true
     && review.preview.teamAhead === null && Boolean(review.document.contentSha256 && review.document.markdown.trim())
     && !alreadySubmitted && (otherChanges.length === 0 || includeOtherChanges);
@@ -110,7 +109,6 @@ export function LiveRequirementConfirm({ projectId, reqId, workspaceContext, mod
         if (failure.code === 'REQ_DOC_CHANGED') {
           message = isZh ? '文档在预览后已更新，请重新读取并核对。' : 'The document has changed. Reload the preview and review it again.';
         }
-        if (failure.code === 'REQ_DOC_ALREADY_CONFIRMED') setAlreadySubmittedSha(expectedContentSha256);
       }
       setError(message);
     } finally {

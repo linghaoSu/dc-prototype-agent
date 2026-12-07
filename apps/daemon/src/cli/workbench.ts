@@ -25,7 +25,7 @@ const HELP = `Usage
 Options
   --request-file <path|->     Read the endpoint's JSON object from a file or stdin.
                               Required for create, replace, update, reply, add,
-                              import, sync, set, and notify. Optional for rollback.
+                              import, sync, set, notify, and rollback.
   --workspace <id>            Select a workspace with --workspace-member <id>.
   --daemon-url <url>          Override the daemon HTTP base.
   --json                      Emit the route response as compact JSON.
@@ -33,6 +33,7 @@ Options
 For a share link, set reqId and access ("team" or "public") in the request
 object. Set publishPreview to true to include a public snapshot.
 Set resolved to true or false in the pin update request to resolve or reopen it.
+A rollback requires expectedContentSha256 from the reviewed draft status.
 
 Exit codes
   0 success, 2 usage, 6 access refused or resource unavailable, 1 other failure.`;
@@ -55,7 +56,7 @@ const QUERY_FLAGS = ['requirement', 'screen', 'limit'] as const;
 interface Operation {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   path: string;
-  body?: 'required' | 'optional';
+  body?: 'required' | 'draft-precondition';
   query?: Partial<Record<typeof QUERY_FLAGS[number], string>>;
 }
 
@@ -76,7 +77,7 @@ const OPERATIONS = new Map<string, Operation>([
   ['feature-groups delete', { method: 'DELETE', path: `${FEATURE_GROUPS}/:id` }],
   ['checkpoints list', { method: 'GET', path: CHECKPOINTS }],
   ['checkpoints create', { method: 'POST', path: CHECKPOINTS, body: 'required' }],
-  ['checkpoints rollback', { method: 'POST', path: `${CHECKPOINTS}/:id/rollback`, body: 'optional' }],
+  ['checkpoints rollback', { method: 'POST', path: `${CHECKPOINTS}/:id/rollback`, body: 'draft-precondition' }],
   ['pins list', { method: 'GET', path: PINS, query: { requirement: 'reqId', screen: 'screenId' } }],
   ['pins create', { method: 'POST', path: PINS, body: 'required' }],
   ['pins update', { method: 'PATCH', path: `${PINS}/:id`, body: 'required' }],
@@ -181,14 +182,19 @@ export async function runWorkbenchCli(args: string[], deps: WorkbenchCliDeps): P
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
         return usage('--request-file must contain a JSON object.');
       }
+      if (operation.body === 'draft-precondition') {
+        const { expectedContentSha256 } = payload as { expectedContentSha256?: unknown };
+        if (expectedContentSha256 !== null
+          && (typeof expectedContentSha256 !== 'string' || !/^[0-9a-f]{64}$/u.test(expectedContentSha256))) {
+          return usage('Rollback requires expectedContentSha256 (a SHA-256 or null) from the reviewed draft status.');
+        }
+      }
       body = contents;
     } catch {
       return usage('Could not read --request-file as JSON.');
     }
-  } else if (operation.body === 'required') {
+  } else if (operation.body) {
     return usage('This operation requires --request-file <path|->.');
-  } else if (operation.body === 'optional') {
-    body = '{}';
   }
   if (body !== undefined) headers['content-type'] = 'application/json';
 

@@ -41,9 +41,10 @@ const MIN_POLL_MS = 2_000;
  * caller's own Feishu account. Feishu is not a sign-in method; an email that
  * differs from GitLab's is a warning only. Same routes as `od feishu …`.
  */
-export function FeishuLinkBlock({ navigate, onStatusChange }: {
+export function FeishuLinkBlock({ navigate, onStatusChange, returnProjectId }: {
   navigate?: (url: string) => void;
   onStatusChange?: (status: FeishuLinkStatus) => void;
+  returnProjectId?: string;
 }) {
   const { t, locale } = useI18n();
   const [status, setStatus] = useState<FeishuLinkStatus | null>(null);
@@ -145,7 +146,7 @@ export function FeishuLinkBlock({ navigate, onStatusChange }: {
     setBusy(true);
     setActionFailed(false);
     try {
-      const { authorizeUrl } = await startFeishuLink(input);
+      const { authorizeUrl } = await startFeishuLink({ ...input, ...(returnProjectId ? { returnProjectId } : {}) });
       go(authorizeUrl);
     } catch {
       setActionFailed(true);

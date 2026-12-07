@@ -85,9 +85,11 @@ export function pickFeishuUserAuthStatus(raw: unknown): FeishuUserAuthStatus {
   };
 }
 
-/** `POST /api/user/feishu/link` body. Slice 1 knows only the `base` group. */
+/** `POST /api/user/feishu/link` body. */
 export interface FeishuLinkStartRequest {
   scopeGroups?: string[];
+  /** Project selection to restore in Settings after the same browser session completes OAuth. */
+  returnProjectId?: string;
 }
 
 export interface FeishuLinkStartResponse {

@@ -4,7 +4,7 @@ import { runWorkbenchCli, type WorkbenchCliDeps } from '../../src/cli/workbench.
 const PROJECT = '/api/projects/project-1';
 const WORKSPACE = ['--workspace', 'team-1', '--workspace-member', 'member-1'];
 
-function harness(responseBody: unknown = { ok: true }, status = 200) {
+function harness(responseBody: unknown = { ok: true }, status = 200, requestBody = '{"example":"request body"}') {
   const calls: Array<{ path: string; method: string; headers: Headers; body: unknown }> = [];
   const files: string[] = [];
   const stdout: string[] = [];
@@ -13,7 +13,7 @@ function harness(responseBody: unknown = { ok: true }, status = 200) {
     baseUrl: async () => 'https://daemon.example.test/',
     readRequestFile: (file) => {
       files.push(file);
-      return file === 'invalid.json' ? '[' : '{"example":"request body"}';
+      return file === 'invalid.json' ? '[' : requestBody;
     },
     fetch: async (url, options) => {
       const endpoint = new URL(String(url));
@@ -41,7 +41,6 @@ describe('od workbench', () => {
     { args: ['feature-groups', 'delete', 'group-1'], method: 'DELETE', path: '/feature-groups/group-1' },
     { args: ['checkpoints', 'list', '--requirement', 'orders'], method: 'GET', path: '/requirements/orders/checkpoints' },
     { args: ['checkpoints', 'create', '--requirement', 'orders'], method: 'POST', path: '/requirements/orders/checkpoints', body: true },
-    { args: ['checkpoints', 'rollback', 'chk-1', '--requirement', 'orders'], method: 'POST', path: '/requirements/orders/checkpoints/chk-1/rollback', body: true },
     { args: ['pins', 'list', '--requirement', 'orders', '--screen', 'page 1.html'], method: 'GET', path: '/pins?reqId=orders&screenId=page+1.html' },
     { args: ['pins', 'create'], method: 'POST', path: '/pins', body: true },
     { args: ['pins', 'update', 'pin-1'], method: 'PATCH', path: '/pins/pin-1', body: true },
@@ -82,11 +81,18 @@ describe('od workbench', () => {
     expect(JSON.parse(h.stdout[0]!)).toEqual(result);
   });
 
-  it('allows bodyless checkpoint rollback and relays its structured conflict', async () => {
+  it('requires a reviewed draft SHA for checkpoint rollback and relays a stale-draft conflict', async () => {
+    const args = ['checkpoints', 'rollback', 'chk-1', '--project', 'project-1', '--requirement', 'orders', '--json'];
+    const missing = harness();
+    expect(await missing.run(args)).toBe(2);
+    expect(await missing.run([...args, '--request-file', '-'])).toBe(2);
+    expect(missing.calls).toEqual([]);
+
+    const requestBody = { expectedContentSha256: 'a'.repeat(64) };
     const error = { error: { code: 'REQ_DOC_CHANGED', message: 'The draft changed.' }, contentSha256: 'current' };
-    const h = harness(error, 409);
-    expect(await h.run(['checkpoints', 'rollback', 'chk-1', '--project', 'project-1', '--requirement', 'orders', '--json'])).toBe(1);
-    expect(h.calls[0]).toMatchObject({ method: 'POST', body: {} });
+    const h = harness(error, 409, JSON.stringify(requestBody));
+    expect(await h.run([...args, '--request-file', '-'])).toBe(1);
+    expect(h.calls[0]).toMatchObject({ method: 'POST', path: PROJECT + '/requirements/orders/checkpoints/chk-1/rollback', body: requestBody });
     expect(JSON.parse(h.stdout[0]!)).toEqual(error);
   });
 

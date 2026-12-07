@@ -495,6 +495,7 @@ export interface FeishuBotToggleConfig {
 interface FeishuBotSettingsProps {
   projects: readonly ProjectSummary[];
   projectId?: string;
+  returnProjectId?: string;
   projectNotice?: ReactNode;
   config: FeishuBotConfigDto | null;
   busy: boolean;
@@ -871,7 +872,9 @@ export function SettingsView({
       {section === 'feishu' ? (
         <section className="wb-settings-grid">
           {liveBot ? (
-            <div className="wb-feishu-steps"><FeishuLinkBlock onStatusChange={onFeishuStatusChange} /></div>
+            <div className="wb-feishu-steps">
+              <FeishuLinkBlock onStatusChange={onFeishuStatusChange} returnProjectId={liveBot.returnProjectId} />
+            </div>
           ) : <div className="wb-feishu-steps">
             <div className="wb-card">
               <div className="wb-section-head">

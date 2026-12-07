@@ -339,6 +339,8 @@ describe('Wave 4A persistence & daemon hydration', () => {
     fireEvent.click(await screen.findByRole('button', { name: '确认需求版本' }));
     const preview = within(await screen.findByRole('region', { name: '确认预览' }));
     expect(await preview.findByText('pages/order-list.html')).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: /开启 MR 评审模式/ })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: /锁定备注/ })).toBeDisabled();
     const submit = preview.getByRole('button', { name: '提交确认' });
     expect(submit).toBeDisabled();
     expect(confirmations).toHaveLength(0);
@@ -356,10 +358,10 @@ describe('Wave 4A persistence & daemon hydration', () => {
     const personal = workspaceContextFixture({ workspaceId: 'u-feishu', workspaceMemberId: 'feishu-reviewer', workspaceType: 'personal' });
     const reqApi = `/api/projects/${projectId}/requirements/${reqId}`;
     const feishu = { spaceId: 'sp-orders', nodeToken: 'node-orders', docToken: 'doc-orders', title: '订单需求', url: null, versions: [] };
-    const readDocument = workbenchDocument(projectId, reqId, '订单需求', feishu);
+    const readDocument = workbenchDocument(projectId, reqId, '订单需求', feishu, { team: true });
     let markdown = '# 飞书中的最新需求\n\n## 验收标准\n可按日期筛选订单。\n';
     let revision = 4;
-    let alreadyConfirmedSha: string | null = null;
+    let pendingSha: string | null = null;
     const firstSha = requirementsContentSha(markdown);
     const submissions: RequirementsConfirmRequest[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -371,12 +373,22 @@ describe('Wave 4A persistence & daemon hydration', () => {
         projects: [{ project: { id: projectId, name: '订单中心' }, workspaceId: personal.workspaceId, visibility: 'personal' }],
       });
       if (pathname === '/api/user/feishu/gate') return Response.json({ allowed: true });
+      if (pathname === reqApi && pendingSha) {
+        return workbenchDocument(projectId, reqId, '订单需求', feishu, {
+          team: true, status: 'in-review', pending: 1, versions: [{
+            version: 1, path: 'docs/requirements/orders/v1.md', state: 'pending', confirmed: null,
+            contentSha256: pendingSha, request: 'direct', basedOn: null, sections: [],
+            submittedBy: { id: 'feishu-reviewer', name: 'Reviewer' }, submittedAt: '2026-11-16T00:00:00Z',
+            openAnnotations: 0,
+          }],
+        })(pathname, init);
+      }
       if (pathname === `${reqApi}/feishu/doc`) return Response.json({
         feishu, doc: { title: feishu.title }, revision, markdown, contentSha256: requirementsContentSha(markdown),
         drift: { checked: false, drifted: false, confirmedVersion: null, changedSections: [] }, snapshotDrift: null,
       });
       if (pathname === `${reqApi}/confirm-preview`) return Response.json({
-        version: 1, replacesPending: null, team: false, teamAhead: null, openAnnotations: 0,
+        version: 1, replacesPending: pendingSha ? 1 : null, team: true, teamAhead: null, openAnnotations: 0,
         otherChanges: [], permissions: { canConfirm: true, reason: null },
       });
       if (pathname === `${reqApi}/confirm` && init?.method === 'POST') {
@@ -385,7 +397,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
         if (body.expectedContentSha256 !== requirementsContentSha(markdown)) {
           return Response.json({ error: { code: 'REQ_DOC_CHANGED', message: 'Feishu changed' } }, { status: 409 });
         }
-        if (body.expectedContentSha256 === alreadyConfirmedSha) {
+        if (body.expectedContentSha256 === pendingSha) {
           return Response.json({ error: { code: 'REQ_DOC_ALREADY_CONFIRMED', message: 'Already confirmed' } }, { status: 409 });
         }
         return Response.json({ outcome: 'confirmed', version: 1 });
@@ -409,22 +421,23 @@ describe('Wave 4A persistence & daemon hydration', () => {
     fireEvent.click(reload);
     expect(await preview.findByText(/可按日期和状态筛选订单/)).toBeTruthy();
     expect(preview.getByText(/修订 5/)).toBeTruthy();
-    alreadyConfirmedSha = requirementsContentSha(markdown);
+    const reviewedSha = requirementsContentSha(markdown);
+    pendingSha = reviewedSha;
     fireEvent.click(preview.getByRole('button', { name: '提交确认' }));
     fireEvent.click(await preview.findByRole('button', { name: '重新读取预览' }));
     expect(await preview.findByText('此文档内容已确认或提交。')).toBeTruthy();
     expect(preview.getByRole('button', { name: '提交确认' })).toBeDisabled();
 
-    markdown = '# 飞书中的最新需求\n\n## 验收标准\n可导出筛选后的订单。\n';
-    revision += 1;
+    // Another tab withdraws the pending version. The same document can be submitted again.
+    pendingSha = null;
     fireEvent.click(preview.getByRole('button', { name: '重新读取预览' }));
-    expect(await preview.findByText(/可导出筛选后的订单/)).toBeTruthy();
+    expect(await preview.findByText(/可按日期和状态筛选订单/)).toBeTruthy();
     fireEvent.click(preview.getByRole('button', { name: '提交确认' }));
     expect(await screen.findByText('需求 v1 已确认')).toBeTruthy();
     expect(submissions).toEqual([
       { mode: 'direct', expectedContentSha256: firstSha },
-      { mode: 'direct', expectedContentSha256: alreadyConfirmedSha },
-      { mode: 'direct', expectedContentSha256: requirementsContentSha(markdown) },
+      { mode: 'direct', expectedContentSha256: reviewedSha },
+      { mode: 'direct', expectedContentSha256: reviewedSha },
     ]);
   });
 

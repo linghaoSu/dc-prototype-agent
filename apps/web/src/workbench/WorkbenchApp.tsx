@@ -2942,6 +2942,7 @@ function WorkbenchSurface({
           }}
           {...(!skipRemoteHydration ? { liveBot: {
             projects: botProjects, ...(botProjectId ? { projectId: botProjectId } : {}), config: currentBot?.config ?? null,
+            ...(settingsProjectId ? { returnProjectId: settingsProjectId } : {}),
             busy: isBotBusy,
             ...(settingsProjectId && !botProjectId ? { projectNotice: (
               <>
