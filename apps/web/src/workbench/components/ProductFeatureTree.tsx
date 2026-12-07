@@ -73,6 +73,76 @@ interface ScreenTreeNode {
   children: ScreenTreeNode[];
 }
 
+interface ProjectPrototypeInventoryProps {
+  locale: WorkbenchLocale;
+  groups: readonly FeatureGroup[];
+  requirements: readonly RequirementItem[];
+  screens: readonly PrototypeScreen[];
+  selectedScreenId: string | null;
+  onSelectScreen: (screenId: string) => void;
+}
+
+export function ProjectPrototypeInventory({
+  locale,
+  groups,
+  requirements,
+  screens,
+  selectedScreenId,
+  onSelectScreen,
+}: ProjectPrototypeInventoryProps) {
+  const groupByRequirement = new Map(requirements.map((item) => [item.id, item.groupId]));
+  const knownGroups = new Set(groups.map((group) => group.id));
+  const screensByGroup = new Map<string | undefined, PrototypeScreen[]>();
+  for (const screen of screens) {
+    const groupId = [screen.reqId, ...screen.dependencies.map((ref) => ref.reqId)]
+      .map((reqId) => groupByRequirement.get(reqId))
+      .find((id) => id !== undefined && knownGroups.has(id));
+    const grouped = screensByGroup.get(groupId) ?? [];
+    grouped.push(screen);
+    screensByGroup.set(groupId, grouped);
+  }
+
+  const renderScreen = ({ screen, children }: ScreenTreeNode): ReactElement => (
+    <li key={screen.id}>
+      <button
+        type="button"
+        className="wb-project-inventory-page"
+        aria-current={screen.id === selectedScreenId ? 'page' : undefined}
+        onClick={() => onSelectScreen(screen.id)}
+      >
+        {screen.name[locale]}
+      </button>
+      {children.length > 0 && <ul>{children.map(renderScreen)}</ul>}
+    </li>
+  );
+  const ungrouped = screensByGroup.get(undefined);
+  const sections = groups.flatMap((group) => {
+    const entries = screensByGroup.get(group.id);
+    return entries ? [{ id: group.id, name: group.name[locale], entries }] : [];
+  });
+
+  return (
+    <nav className="wb-tree-col wb-project-inventory" aria-label={locale === 'zh' ? '原型页面目录' : 'Prototype pages'}>
+      {sections.map(({ id, name, entries }) => (
+        <details key={id} open>
+          <summary className="wb-tree-group-summary">{name}</summary>
+          <ul>{buildScreenHierarchy(entries).map(renderScreen)}</ul>
+        </details>
+      ))}
+      {ungrouped && (
+        <details open>
+          <summary className="wb-tree-group-summary">
+            {sections.length === 0
+              ? (locale === 'zh' ? '项目页面' : 'Project pages')
+              : (locale === 'zh' ? '未分组页面' : 'Ungrouped pages')}
+          </summary>
+          <ul>{buildScreenHierarchy(ungrouped).map(renderScreen)}</ul>
+        </details>
+      )}
+    </nav>
+  );
+}
+
 function buildScreenHierarchy(reqScreens: readonly PrototypeScreen[]): ScreenTreeNode[] {
   const byId = new Map<string, PrototypeScreen>();
   for (const screen of reqScreens) {
@@ -106,7 +176,11 @@ function buildScreenHierarchy(reqScreens: readonly PrototypeScreen[]): ScreenTre
     return { screen, children: childNodes };
   };
 
-  return roots.map(toNode);
+  const nodes = roots.map(toNode);
+  for (const screen of reqScreens) {
+    if (!visited.has(screen.id)) nodes.push(toNode(screen));
+  }
+  return nodes;
 }
 
 /**

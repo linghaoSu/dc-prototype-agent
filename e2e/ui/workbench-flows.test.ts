@@ -624,11 +624,14 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
   await expect(page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: files[1][1] })).toBeVisible({ timeout: T.long });
   await expect(page.getByRole('button', { name: /放置图钉|Place a pin/ })).toHaveCount(0);
 
-  await page.getByRole('button', { name: /切换原型页面|Select prototype page/ }).click();
-  await expect(page.getByRole('option', { name: /design-system\/preview/ })).toHaveCount(0);
-  await page.getByRole('option', { name: 'details.html' }).click();
+  const inventory = page.getByRole('navigation', { name: /原型页面目录|Prototype pages/ });
+  await expect(inventory.getByRole('button', { name: /design-system\/preview/ })).toHaveCount(0);
+  await expect(inventory.getByRole('button', { name: 'index.html' })).toHaveAttribute('aria-current', 'page');
+  const detailsPage = inventory.getByRole('button', { name: 'details.html' });
+  await detailsPage.click();
   await expect(page).toHaveURL(new URL(`${projectPage}?view=prototype&screen=details.html`, page.url()).href);
   await page.reload();
+  await expect(detailsPage).toHaveAttribute('aria-current', 'page');
   const detail = page.frameLocator('iframe[title="details.html"]');
   await expect(detail.getByRole('heading', { name: files[0][1] })).toBeVisible({ timeout: T.long });
   const updated = await page.request.post(`${projectApi}/files`, {
@@ -646,6 +649,9 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
   const desktop = page.viewportSize();
   try {
     await page.setViewportSize({ width: 390, height: 844 });
+    await inventory.getByRole('button', { name: 'index.html' }).click();
+    await expect(page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: files[1][1] })).toBeVisible();
+    await expect.poll(async () => (await indexFrame.boundingBox())?.width ?? 0).toBeGreaterThan(250);
     await page.goto(`${projectPage}/new`);
     const editor = page.locator('main textarea').first();
     await expect(editor).toBeVisible({ timeout: T.long });

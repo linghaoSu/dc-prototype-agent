@@ -67,7 +67,7 @@ import { useWorkbenchFeishuComments } from './use-feishu-comments';
 import { LivePrototypeStage } from './components/LivePrototypeStage';
 import { LiveWorkbenchDesignSystems } from './components/LiveWorkbenchSettings';
 import { WorkbenchShell, type WorkbenchBreadcrumb } from './components/WorkbenchShell';
-import { ProductFeatureTree, type FeatureTreeFilter } from './components/ProductFeatureTree';
+import { ProductFeatureTree, ProjectPrototypeInventory, type FeatureTreeFilter } from './components/ProductFeatureTree';
 import { DocumentStage, type PrdCheckKey } from './components/DocumentStage';
 import { CompareStage } from './components/CompareStage';
 import { LiveRequirementFeishuDrift } from './components/LiveRequirementFeishuDrift';
@@ -1476,6 +1476,7 @@ function WorkbenchSurface({
   }
   const projectPreviewStatus = skipRemoteHydration || activeScreen ? 'ready'
     : prototypeListResult?.projectId === activeProjectId ? prototypeListResult.status : 'loading';
+  const showProjectInventory = projectPreviewStatus === 'ready' && projectScreens.length > 0;
 
   const boundPrototypeDataForVersion = useMemo(() => {
     if (activeVersion === 'draft') {
@@ -2709,31 +2710,37 @@ function WorkbenchSurface({
       ) : null}
 
       {route.page === 'project' && route.view === 'prototype' && canOpenProject ? (
-        <section className="wb-stage-col wb-project-preview" aria-label={isZh ? '原型工作区' : 'Prototype Workspace'}>
-          {projectPreviewStatus === 'loading' ? (
-            <p role="status">{isZh ? '正在读取项目原型…' : 'Loading project prototypes…'}</p>
-          ) : null}
-          {projectPreviewStatus === 'error' ? (
-            <button className="wb-btn" type="button" onClick={() => {
-              setPrototypeListResult(null);
-              refreshLivePrototypes(prototypeProjectId);
-            }}>{isZh ? '重试读取原型' : 'Retry loading prototypes'}</button>
-          ) : null}
-          {projectPreviewStatus === 'ready' ? (
-            <LivePrototypeStage
-              screen={activeScreen}
-              locale={locale}
-              {...(!skipRemoteHydration ? { onShare: () => setShareModalOpen(true) } : {})}
-              pagePicker={projectScreens.length > 1 ? (
-                <WorkbenchDropdown
-                  value={activeScreen?.id ?? ''}
-                  options={projectScreens.map((screen) => ({ value: screen.id, label: screen.name[locale] }))}
-                  onChange={(screenId) => navigate({ ...route, screenId })}
-                  ariaLabel={isZh ? '切换原型页面' : 'Select prototype page'}
+        <section className="wb-project-preview" aria-label={isZh ? '原型工作区' : 'Prototype Workspace'}>
+          <div className={showProjectInventory ? 'wb-3col wb-3col--no-context' : undefined}>
+            {showProjectInventory && (
+              <ProjectPrototypeInventory
+                locale={locale}
+                groups={projectGroups}
+                requirements={projectRequirements}
+                screens={projectScreens}
+                selectedScreenId={activeScreen?.id ?? null}
+                onSelectScreen={(screenId) => navigate({ ...route, screenId })}
+              />
+            )}
+            <div className="wb-stage-col">
+              {projectPreviewStatus === 'loading' && (
+                <p role="status">{isZh ? '正在读取项目原型…' : 'Loading project prototypes…'}</p>
+              )}
+              {projectPreviewStatus === 'error' && (
+                <button className="wb-btn" type="button" onClick={() => {
+                  setPrototypeListResult(null);
+                  refreshLivePrototypes(prototypeProjectId);
+                }}>{isZh ? '重试读取原型' : 'Retry loading prototypes'}</button>
+              )}
+              {projectPreviewStatus === 'ready' && (
+                <LivePrototypeStage
+                  screen={activeScreen}
+                  locale={locale}
+                  {...(!skipRemoteHydration ? { onShare: () => setShareModalOpen(true) } : {})}
                 />
-              ) : null}
-            />
-          ) : null}
+              )}
+            </div>
+          </div>
         </section>
       ) : null}
 
