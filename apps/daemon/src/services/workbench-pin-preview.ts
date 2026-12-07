@@ -12,6 +12,16 @@ const PIN_PREVIEW_BRIDGE = String.raw`
   const tag = element => element.tagName.toLowerCase();
   const bound = number => Math.max(0, Math.min(1, number));
 
+  function signature(element) {
+    const label = element.getAttribute('aria-label') || Array.from(element.childNodes)
+      .filter(node => node.nodeType === 3).map(node => node.textContent).join(' ');
+    let hash = 2166136261;
+    for (const char of label.trim().replace(/\s+/g, ' ').slice(0, 128)) {
+      hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+    }
+    return (hash >>> 0).toString(16);
+  }
+
   function bounds(element) {
     const rect = element.getBoundingClientRect();
     return element === document.documentElement
@@ -31,7 +41,7 @@ const PIN_PREVIEW_BRIDGE = String.raw`
     }
     const id = element.id;
     return { path, tag: tag(element), x: bound((x - rect.left) / rect.width), y: bound((y - rect.top) / rect.height),
-      ...(id && id.length <= 128 && document.getElementById(id) === element ? { elementId: id } : {}) };
+      ...(id && id.length <= 128 && document.getElementById(id) === element ? { elementId: id } : { signature: signature(element) }) };
   }
 
   function position(anchor) {
@@ -41,7 +51,7 @@ const PIN_PREVIEW_BRIDGE = String.raw`
       element = document.documentElement;
       for (const index of anchor.path) element = element?.children.item(index);
     }
-    if (!element || tag(element) !== anchor.tag) return null;
+    if (!element || tag(element) !== anchor.tag || (anchor.signature && signature(element) !== anchor.signature)) return null;
     const rect = bounds(element);
     if (!rect.width || !rect.height) return null;
     const x = (rect.left + rect.width * anchor.x) / innerWidth * 100;

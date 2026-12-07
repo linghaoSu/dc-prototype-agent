@@ -632,9 +632,9 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
   expect(content.ok(), await content.text()).toBeTruthy();
   expect(await content.body()).toEqual(attachment.buffer);
   await expect(page.getByText(attachment.name, { exact: true }).first()).toBeVisible({ timeout: T.long });
+  await expect(page).toHaveURL(/attachmentDraft=/u);
   await page.reload();
-  await expect(page.getByText(/请重新选择附件|Select your attachments again/)).toBeVisible({ timeout: T.long });
-  await expect(page.getByRole('button', { name: /生成归位方案|Propose Placement/ }).first()).toBeDisabled();
+  await expect(page.getByText(attachment.name, { exact: true }).first()).toBeVisible({ timeout: T.long });
   return projectPage;
 }
 

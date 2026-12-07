@@ -2793,6 +2793,7 @@ function WorkbenchSurface({
           initialPrompt={route.initialPrompt}
           initialFiles={route.initialFiles}
           expectsFiles={route.expectsFiles}
+          attachmentScope={liveIntakeProjectId ? workspaceIdentityCacheKey(projectWorkspaceContext) : undefined}
           {...(liveIntakeProjectId ? { onStageAttachment: async (file: File) => {
             const result = await uploadProjectFiles(
               liveIntakeProjectId, prepareChatAttachmentFiles([file]), CHAT_ATTACHMENTS_DIR, projectWorkspaceContext,

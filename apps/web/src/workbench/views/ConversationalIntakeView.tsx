@@ -5,6 +5,7 @@ import {
   parseGitLabIssueImport,
 } from '../wave2-engines';
 import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
+import { readIntakeAttachmentDraft, rememberIntakeAttachmentDraft } from '../intake-attachment-draft';
 import type {
   FeatureGroup,
   FeishuGateSummary,
@@ -41,6 +42,7 @@ export interface ConversationalIntakeViewProps {
   initialFiles?: readonly File[];
   expectsFiles?: boolean;
   onStageAttachment?: (file: File) => Promise<string>;
+  attachmentScope?: string;
   proposal?: IntakeProposal | null;
   feishuGate?: FeishuGateSummary;
   onGenerateProposal?: (
@@ -207,6 +209,7 @@ export function ConversationalIntakeView({
   initialFiles,
   expectsFiles,
   onStageAttachment,
+  attachmentScope,
   proposal: externalProposal,
   feishuGate,
   onGenerateProposal,
@@ -222,6 +225,9 @@ export function ConversationalIntakeView({
   const sketchInputRef = useRef<HTMLInputElement | null>(null);
   const autoSubmittedPromptRef = useRef<string | null>(null);
   const stagedFiles = useRef(new Map<File, string>());
+  const draftFiles = useRef(new Map<string, string>());
+  const restoreAttempted = useRef(false);
+  const mounted = useRef(true);
   const generating = useRef(false);
 
   const defaultFolder =
@@ -251,6 +257,11 @@ export function ConversationalIntakeView({
   const [localProposal, setLocalProposal] = useState<IntakeProposal | null>(
     externalProposal ?? null,
   );
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const activeProposal = externalProposal ?? localProposal;
 
@@ -308,10 +319,10 @@ export function ConversationalIntakeView({
     [isZh],
   );
 
-  const submitIdea = async (rawPrompt: string, files = attachments, sourceLabel?: string) => {
+  const submitIdea = async (rawPrompt: string, files = attachments, sourceLabel?: string, restoring = false) => {
     const trimmed = rawPrompt.trim();
-    if (generating.current || (reattachOnReload && files.length === 0) || (!trimmed && files.length === 0)) return;
-    const attachedNames = files.map((file) => file.name);
+    if (generating.current || (reattachOnReload && files.length === 0 && !restoring) || (!trimmed && files.length === 0)) return;
+    const attachedNames = restoring ? [...draftFiles.current.values()] : files.map((file) => file.name);
     if (sourceLabel) attachedNames.push(sourceLabel);
 
     const effectivePrompt =
@@ -328,19 +339,20 @@ export function ConversationalIntakeView({
     };
 
     generating.current = true;
+    const intakePath = window.location.pathname;
     setIsGenerating(true);
     setProposalError(null);
 
     try {
-      const paths: string[] = [];
       if (onStageAttachment) {
         for (const file of files) {
           let path = stagedFiles.current.get(file);
           if (!path) {
             path = await onStageAttachment(file);
+            if (!mounted.current || window.location.pathname !== intakePath) return;
             stagedFiles.current.set(file, path);
           }
-          paths.push(path);
+          draftFiles.current.set(path, file.name);
         }
       }
       const nextProposal = onGenerateProposal
@@ -354,8 +366,13 @@ export function ConversationalIntakeView({
             isZh,
           );
 
+      if (!mounted.current || window.location.pathname !== intakePath) return;
       setLocalProposal(nextProposal);
-      setAttachmentPaths((previous) => [...new Set([...previous, ...paths])]);
+      const savedFiles = [...draftFiles.current].map(([path, name]) => ({ path, name }));
+      setAttachmentPaths(savedFiles.map(({ path }) => path));
+      if (attachmentScope && !restoring) {
+        rememberIntakeAttachmentDraft(attachmentScope, project.id, { prompt: effectivePrompt, files: savedFiles });
+      }
       setReattachOnReload(false);
       setPromptInput('');
       setAttachments([]);
@@ -377,6 +394,18 @@ export function ConversationalIntakeView({
       setIsGenerating(false);
     }
   };
+
+  useEffect(() => {
+    if (!expectsFiles || initialFiles?.length || !attachmentScope || restoreAttempted.current) return;
+    restoreAttempted.current = true;
+    const restored = readIntakeAttachmentDraft(attachmentScope, project.id);
+    if (!restored) return;
+    draftFiles.current = new Map(restored.files.map(({ path, name }) => [path, name]));
+    autoSubmittedPromptRef.current = initialPrompt ?? null;
+    void submitIdea(restored.prompt, [], undefined, true);
+    // The route's initial attachment consumes the saved selection only once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attachmentScope, expectsFiles, initialFiles, initialPrompt, project.id]);
 
   useEffect(() => {
     if (
