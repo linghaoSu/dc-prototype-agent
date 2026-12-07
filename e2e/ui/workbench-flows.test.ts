@@ -166,7 +166,7 @@ clusterTest('persists Workbench settings and previews an imported project throug
       });
       await clusterTest.step('read real prototype links in the project flow', async () => {
         const canvas = page.getByTestId('wb-userflow-canvas');
-        await expect(canvas.getByText('2 页面 · 0 流转', { exact: true })).toBeVisible({ timeout: T.long });
+        await expect(canvas.getByText('3 页面 · 0 流转', { exact: true })).toBeVisible({ timeout: T.long });
         const updatedFile = await page.request.post(`/api${projectPage}/files`, {
           headers: workspaceHeaders,
           data: {
@@ -175,7 +175,7 @@ clusterTest('persists Workbench settings and previews an imported project throug
           },
         });
         expect(updatedFile.ok(), await updatedFile.text()).toBeTruthy();
-        await expect(canvas.getByText('2 页面 · 1 流转', { exact: true })).toBeVisible({ timeout: T.long });
+        await expect(canvas.getByText('3 页面 · 1 流转', { exact: true })).toBeVisible({ timeout: T.long });
         const from = canvas.getByRole('article').filter({ has: page.getByRole('button', { name: 'index.html', exact: true }) });
         await expect(from.getByText('查看服务详情', { exact: true })).toBeVisible();
         await expect(from.getByRole('button', { name: 'details.html', exact: true })).toBeVisible();
