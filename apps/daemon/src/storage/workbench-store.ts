@@ -22,7 +22,7 @@ import type {
   WorkbenchPinUpdateRequest,
   WorkbenchRequirementSectionDto,
 } from '@open-design/contracts';
-import type { PublicWorkbenchSnapshot } from '../services/workbench-public-share.js';
+import type { WorkbenchShareSnapshot } from '../services/workbench-public-share.js';
 
 type SqliteDb = Database.Database;
 type DbRow = Record<string, unknown>;
@@ -631,7 +631,7 @@ export function listShareLinks(db: SqliteDb, projectId: string): ShareLinkDto[] 
 export function createShareLink(
   db: SqliteDb,
   projectId: string,
-  input: ShareLinkCreateRequest & { createdBy?: string | null; snapshot?: PublicWorkbenchSnapshot },
+  input: ShareLinkCreateRequest & { createdBy?: string | null; snapshot?: WorkbenchShareSnapshot },
   now = Date.now(),
 ): ShareLinkDto {
   const id = `shr-${randomUUID()}`;
@@ -655,7 +655,7 @@ export function createShareLink(
       db.prepare(`DELETE FROM workbench_share_snapshots WHERE link_id IN (SELECT id FROM share_links WHERE expires_at <= ?)`)
         .run(now);
       db.prepare(`INSERT INTO workbench_share_snapshots (link_id, version, title, markdown, pages_json) VALUES (?, ?, ?, ?, ?)`)
-        .run(id, version, title, markdown, JSON.stringify(pages));
+        .run(id, version ?? 0, title, markdown, JSON.stringify(pages));
       const insertFile = db.prepare(`INSERT INTO workbench_share_snapshot_files (link_id, name, mime, bytes) VALUES (?, ?, ?, ?)`);
       for (const file of files) insertFile.run(id, file.name, file.mime, file.bytes);
     }
@@ -681,11 +681,14 @@ export function deleteShareLink(db: SqliteDb, projectId: string, linkId: string)
   return Number(result.changes ?? 0) > 0;
 }
 
-export function getShareSnapshot(db: SqliteDb, linkId: string): Omit<PublicWorkbenchSnapshot, 'files'> | null {
+export function getShareSnapshot(db: SqliteDb, linkId: string): Omit<WorkbenchShareSnapshot, 'files'> | null {
   const row = db.prepare(`SELECT version, title, markdown, pages_json FROM workbench_share_snapshots WHERE link_id = ?`)
     .get(linkId) as DbRow | undefined;
   return row ? {
-    version: Number(row.version), title: String(row.title), markdown: String(row.markdown), pages: parseJson<string[]>(row.pages_json, []),
+    version: Number(row.version) || null,
+    title: String(row.title),
+    markdown: String(row.markdown),
+    pages: parseJson<string[]>(row.pages_json, []),
   } : null;
 }
 

@@ -3,6 +3,7 @@ import { FeishuLinkBlock } from '../../components/settings/account/FeishuLinkBlo
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AgentIcon } from '../../components/AgentIcon';
 import { SettingsSelectPresentation } from '../../components/settings/SettingsSelect';
+import { I18nProvider } from '../../i18n';
 import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
 import type {
   AgentConnectionStatus,
@@ -494,6 +495,7 @@ export interface FeishuBotToggleConfig {
 interface FeishuBotSettingsProps {
   projects: readonly ProjectSummary[];
   projectId?: string;
+  projectNotice?: ReactNode;
   config: FeishuBotConfigDto | null;
   busy: boolean;
   onSelectProject: (id: string) => void;
@@ -992,9 +994,13 @@ export function SettingsView({
                 <WorkbenchDropdown
                   ariaLabel={isZh ? '机器人所属项目' : 'Bot project'}
                   value={liveBot.projectId ?? ''}
-                  options={liveBot.projects.map((project) => ({ value: project.id, label: project.name[locale] }))}
+                  options={[
+                    ...(!liveBot.projectId ? [{ value: '', label: isZh ? '选择项目' : 'Select a project', disabled: true }] : []),
+                    ...liveBot.projects.map((project) => ({ value: project.id, label: project.name[locale] })),
+                  ]}
                   onChange={liveBot.onSelectProject}
                 />
+                {liveBot.projectNotice}
                 {liveBot.config ? (
                   <>
                     <div className="wb-toggle-row">
@@ -1258,5 +1264,9 @@ export function SettingsView({
     </div>
   );
 
-  return <SettingsSelectPresentation.Provider value={WorkbenchDropdown}>{content}</SettingsSelectPresentation.Provider>;
+  return (
+    <I18nProvider localeOverride={isZh ? 'zh-CN' : 'en'}>
+      <SettingsSelectPresentation.Provider value={WorkbenchDropdown}>{content}</SettingsSelectPresentation.Provider>
+    </I18nProvider>
+  );
 }

@@ -1093,7 +1093,7 @@ import { createSpecSnapshotService, SpecSnapshotError } from './services/spec-sn
 import { createTerminalService } from './terminals.js';
 import { createBrowserSessionService } from './browser-sessions.js';
 import { registerSocialShareRoutes } from './routes/social-share.js';
-import { PUBLIC_SHARE_API_PATH_RE, PUBLIC_SHARE_FILE_API_PATH_RE, registerShareRoutes } from './routes/share.js';
+import { PUBLIC_SHARE_API_PATH_RE, PUBLIC_SHARE_FILE_API_PATH_RE, registerShareRoutes, teamShareProjectId } from './routes/share.js';
 import { registerOpenDesignPublicMetadataRoutes } from './routes/open-design-public-metadata.js';
 import { registerWhatsNewRoutes } from './routes/whats-new.js';
 import { registerMemoryRoutes } from './routes/memory.js';
@@ -3088,7 +3088,8 @@ export async function startServer({
       // because the authority registry is built further down.
       app.use('/api', (req, res, next) => {
         if (req.method === 'GET' && (PUBLIC_GITLAB_API_READ_PATH_RE.test(req.path) || PUBLIC_SHARE_FILE_API_PATH_RE.test(req.path))) return next();
-        if (req.method === 'GET' && PUBLIC_SHARE_API_PATH_RE.test(req.path) && !req.principal) return next();
+        if (req.method === 'GET' && PUBLIC_SHARE_API_PATH_RE.test(req.path)
+          && (!req.principal || !teamShareProjectId(db, req.path))) return next();
         return workspaceSelectorMiddleware!(req, res, next);
       });
 
@@ -5475,6 +5476,7 @@ export async function startServer({
     awaitGitLabCloneReady: (req, project) => gitlabWarm.ready(req, project),
     multiUser,
     publicOriginForRequest: (req) => principalAuth?.publicOrigin ?? getPublicBaseUrl(req),
+    previewHolderAccess,
     isTeamAuthRequired: (req) =>
       apiTokenAuthEnabled
       && !isLoopbackPeerAddress(req.socket?.remoteAddress)

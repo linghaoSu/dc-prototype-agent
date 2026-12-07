@@ -319,7 +319,7 @@ describe('Feishu Step 3: preview-before-write, write, confirm freeze + snapshot,
     expect(h.hubCalls[3]!.body).toEqual({
       doc: 'wikcn_orders',
       state: 'draft',
-      confirmUrl: 'https://app.test/requirements/confirm?project=p1&req=orders',
+      confirmUrl: 'https://app.test/projects/p1/req/orders?mode=compare&version=draft',
     });
 
     // Verify requirement.json.feishu persisted cleanly (no sensitive fields) and git draft untouched!

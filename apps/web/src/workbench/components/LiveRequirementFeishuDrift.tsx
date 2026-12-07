@@ -3,6 +3,7 @@ import type {
   FeishuRequirementDrift,
   FeishuRequirementDriftSection,
   FeishuRequirementSnapshotDrift,
+  WorkspaceCollabContext,
 } from '@open-design/contracts';
 import { checkRequirementFeishuDrift, fetchRequirementFeishuDoc } from '../../providers/feishu-workbench';
 import type { WorkbenchLocale } from '../types';
@@ -32,10 +33,11 @@ function summarizeSnapshot(snapshot: FeishuRequirementSnapshotDrift, isZh: boole
   return isZh ? `${version} 的飞书锁定副本与已确认版本一致。` : `The locked Feishu copy matches confirmed ${version}.`;
 }
 
-export function LiveRequirementFeishuDrift({ projectId, reqId, locale }: {
+export function LiveRequirementFeishuDrift({ projectId, reqId, locale, workspaceContext = null }: {
   projectId: string;
   reqId: string;
   locale: WorkbenchLocale;
+  workspaceContext?: WorkspaceCollabContext | null;
 }) {
   const [reload, setReload] = useState(0);
   const [check, setCheck] = useState<DriftCheck>({ status: 'checking' });
@@ -47,7 +49,7 @@ export function LiveRequirementFeishuDrift({ projectId, reqId, locale }: {
     const { signal } = controller;
     async function checkForChanges() {
       setCheck({ status: 'checking' });
-      const doc = await fetchRequirementFeishuDoc(projectId, reqId, null, signal).catch(() => null);
+      const doc = await fetchRequirementFeishuDoc(projectId, reqId, workspaceContext, signal).catch(() => null);
       if (signal.aborted) return;
       if (!doc) {
         setCheck({ status: 'error' });
@@ -59,7 +61,7 @@ export function LiveRequirementFeishuDrift({ projectId, reqId, locale }: {
       setCheck({ ...result, impact: changedSectionIds.length ? { status: 'checking' } : null });
       if (changedSectionIds.length === 0) return;
 
-      const report = await checkRequirementFeishuDrift(projectId, reqId, { changedSectionIds }, null, signal)
+      const report = await checkRequirementFeishuDrift(projectId, reqId, { changedSectionIds }, workspaceContext, signal)
         .catch(() => null);
       if (!signal.aborted) {
         setCheck({ ...result, impact: report ? { status: 'ready', pages: report.affectedPages } : { status: 'error' } });
@@ -67,7 +69,7 @@ export function LiveRequirementFeishuDrift({ projectId, reqId, locale }: {
     }
     void checkForChanges();
     return () => controller.abort();
-  }, [projectId, reqId, reload]);
+  }, [projectId, reqId, reload, workspaceContext]);
 
   const parentMatched = check.status === 'ready' && check.drift.checked === true && !check.drift.drifted;
   const impact = check.status === 'ready' ? check.impact : null;

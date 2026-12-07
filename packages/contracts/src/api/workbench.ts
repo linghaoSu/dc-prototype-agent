@@ -281,6 +281,8 @@ export interface ShareLinkResolveResponse {
   pins?: WorkbenchPinDto[];
   /** A frozen public requirement document. The live status and discussion are excluded. */
   publicRequirement?: { title: string; version: number; markdown: string };
+  /** The saved document a team member chose to share. A null version is a saved draft. */
+  teamRequirement?: { title: string; version: number | null; markdown: string };
 }
 
 // ---- Workbench SSE Events (multiplexed onto /api/projects/:id/events) ----

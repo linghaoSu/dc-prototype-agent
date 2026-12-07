@@ -44,6 +44,7 @@ export class FakeFeishu {
   /** Every request, for "no token in the URL" checks and call counts. */
   requests: Array<{ method: string; path: string; auth: string | null }> = [];
   deviceAnswers: Answer[] = [];
+  oauthCode: string | null = null;
   /** Per-call overrides for the refresh grant; empty → rotate normally. */
   refreshAnswers: Answer[] = [];
   refreshCalls = 0;
@@ -247,6 +248,14 @@ export class FakeFeishu {
       return this.send(res, 200, {});
     }
     // ---- identity ----
+    if (p === '/oauth/v3/token' && req.method === 'POST' && this.oauthCode !== null) {
+      const grant = form();
+      if (grant.grant_type !== 'authorization_code' || grant.code !== this.oauthCode) {
+        return this.send(res, 400, { code: 20003, error: 'invalid_grant' });
+      }
+      this.oauthCode = null;
+      return this.send(res, 200, this.issue(this.scanner));
+    }
     if (p === '/open-apis/authen/v2/oauth/token') {
       const body = json();
       if (body.grant_type === 'urn:ietf:params:oauth:grant-type:device_code') {

@@ -27,23 +27,47 @@ export function resolvePrototypeResource(from: string, input: string): string | 
   return parts.length ? parts.join('/') : null;
 }
 
-function cssResources(text: string): string[] {
-  const result: string[] = [];
-  const urls = (value: string) => {
-    const pattern = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s)]*))\s*\)/gi;
-    for (const match of value.matchAll(pattern)) result.push(match[1] ?? match[2] ?? match[3] ?? '');
-  };
+function cssResourceString(value: string): string {
+  return '"' + value.replace(/["\\]/gu, '\\$&') + '"';
+}
+
+export function mapPrototypeCssUrls(text: string, mapUrl: (url: string) => string): string {
+  // Match comments and quoted strings before URL functions so literal CSS values stay intact.
+  const token = /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|(?<![-\w\u0080-\u{10ffff}])url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s)]*))\s*\)/giu;
+  const urls = (value: string) => value.replace(
+    token,
+    (match, doubleQuoted: string | undefined, singleQuoted: string | undefined, unquoted: string | undefined) => {
+      const url = doubleQuoted ?? singleQuoted ?? unquoted;
+      if (url === undefined) return match;
+      const mapped = mapUrl(url);
+      return mapped === url ? match : 'url(' + cssResourceString(mapped) + ')';
+    },
+  );
   try {
     const css = parseCss(text);
-    css.walkDecls(declaration => { urls(declaration.value); });
+    css.walkDecls(declaration => { declaration.value = urls(declaration.value); });
     css.walkAtRules(rule => {
-      urls(rule.params);
+      rule.params = urls(rule.params);
       if (rule.name.toLowerCase() === 'import') {
-        const quoted = /^\s*["']([^"']+)["']/.exec(rule.params);
-        if (quoted) result.push(quoted[1]!);
+        rule.params = rule.params.replace(/^(\s*)(["'])([^"']+)\2/u, (match, space: string, _quote: string, url: string) => {
+          const mapped = mapUrl(url);
+          return mapped === url ? match : space + cssResourceString(mapped);
+        });
       }
     });
-  } catch { urls(text); }
+    return css.toString();
+  } catch {
+    urls(text);
+    return text;
+  }
+}
+
+function cssResources(text: string): string[] {
+  const result: string[] = [];
+  mapPrototypeCssUrls(text, (url) => {
+    result.push(url);
+    return url;
+  });
   return result;
 }
 

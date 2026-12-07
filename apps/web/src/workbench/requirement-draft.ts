@@ -4,6 +4,7 @@ import {
   requirementsContentSha,
   type RequirementsStatusResponse,
   type RequirementsVersionResponse,
+  type WorkspaceCollabContext,
 } from '@open-design/contracts';
 import { fetchProjectFileText } from '../providers/registry';
 import type { RequirementItem, RequirementSection } from './types';
@@ -23,11 +24,13 @@ export async function readWorkbenchRequirementDraft(
   projectId: string,
   status: RequirementsStatusResponse,
   signal?: AbortSignal,
+  workspaceContext?: WorkspaceCollabContext | null,
 ): Promise<{ markdown: string; sections: RequirementSection[] }> {
   if (!status.contentSha256) return { markdown: '', sections: status.draftSections ?? [] };
   const markdown = await fetchProjectFileText(projectId, status.path, {
     cache: 'no-store',
     ...(signal ? { signal } : {}),
+    ...(workspaceContext ? { workspaceContext } : {}),
   });
   if (markdown === null || requirementsContentSha(markdown) !== status.contentSha256) {
     throw new Error('The requirements draft changed or could not be read. Reload the requirement and try again.');

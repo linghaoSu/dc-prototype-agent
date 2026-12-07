@@ -31,7 +31,7 @@ export type WorkbenchRoute =
     }
   | { page: 'memory'; projectId?: string }
   | { page: 'automation'; projectId?: string }
-  | { page: 'settings'; section?: 'agents' | 'feishu' | 'design-system' };
+  | { page: 'settings'; section?: 'agents' | 'feishu' | 'design-system'; projectId?: string };
 
 export interface LocalizedText {
   zh: string;

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { parseRequirementSections, requirementsContentSha, type RequirementsStatusResponse } from '@open-design/contracts';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { parseRequirementSections, requirementsContentSha, type FeishuBotConfigDto, type RequirementsConfirmRequest, type RequirementsStatusResponse } from '@open-design/contracts';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resetWorkspaceContextCache } from '../../src/collab/useWorkspaceContext';
 import { WorkbenchApp } from '../../src/workbench/WorkbenchApp';
 import { mapDaemonAgentsToWorkbench } from '../../src/workbench/daemon-bridge';
 import {
@@ -11,8 +12,15 @@ import {
   mergeRemoteFeishuComments,
 } from '../../src/workbench/persistence';
 import { INITIAL_COMMENTS, INITIAL_PROJECTS } from '../../src/workbench/seed';
+import { workspaceContextFixture, workspaceDirectoryFixture } from '../helpers/workspace-context';
 
-function workbenchDocument(projectId: string, reqId: string, title: string, feishu?: RequirementsStatusResponse['feishu']) {
+function workbenchDocument(
+  projectId: string,
+  reqId: string,
+  title: string,
+  feishu?: RequirementsStatusResponse['feishu'],
+  overrides: Partial<RequirementsStatusResponse> = {},
+) {
   const markdown = `# ${title}\n\n## 验收标准\n从后台读取的真实草稿。\n`;
   const status: RequirementsStatusResponse = {
     reqId,
@@ -31,6 +39,7 @@ function workbenchDocument(projectId: string, reqId: string, title: string, feis
     teamAhead: null,
     permissions: { canConfirm: true, reason: null },
     ...(feishu ? { feishu } : {}),
+    ...overrides,
   };
   const base = `/api/projects/${projectId}`;
   return (url: string, init?: RequestInit): Response | null => {
@@ -49,6 +58,7 @@ function workbenchDocument(projectId: string, reqId: string, title: string, feis
 
 afterEach(() => {
   cleanup();
+  resetWorkspaceContextCache();
   vi.restoreAllMocks();
   window.localStorage?.clear?.();
 });
@@ -278,6 +288,179 @@ describe('Wave 4A persistence & daemon hydration', () => {
     expect(writeAttempts).toBe(2);
   });
 
+  it('opens an authorized team requirement with Personal selected and asks before publishing other files', async () => {
+    const projectId = 'linked-team-project';
+    const reqId = 'orders';
+    const personal = workspaceContextFixture({ workspaceId: 'u-reviewer', workspaceMemberId: 'personal-reviewer', workspaceType: 'personal' });
+    const team = workspaceContextFixture({ workspaceId: 'g-orders', workspaceMemberId: 'team-reviewer' });
+    const project = { id: projectId, name: '团队订单中心', workspaceId: team.workspaceId };
+    const projectApi = `/api/projects/${projectId}`;
+    const reqApi = `${projectApi}/requirements/${reqId}`;
+    const readDocument = workbenchDocument(projectId, reqId, '团队订单需求', undefined, { team: true });
+    const scopeRequests: Array<string | null> = [];
+    const confirmations: RequirementsConfirmRequest[] = [];
+    const workspaceRequests: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = new URL(String(input), 'http://localhost');
+      const workspace = new Headers(init?.headers).get('x-od-workspace-id');
+      if (pathname === '/api/auth/me') return Response.json({ mode: 'multi-user', principal: { kind: 'user', hubUserId: 'reviewer' } });
+      if (pathname === '/api/workspace/directory') {
+        return Response.json({ ...workspaceDirectoryFixture([personal, team]), activeWorkspaceId: personal.workspaceId });
+      }
+      if (pathname === '/api/workspace/context') return Response.json({ context: personal });
+      if (pathname === `/api/workspaces/${personal.workspaceId}/projects`) return Response.json({ projects: [] });
+      if (pathname === `${projectApi}/workspace-scope`) {
+        scopeRequests.push(workspace);
+        if (scopeRequests.length === 1) return Response.json({}, { status: 503 });
+        if (workspace !== null && workspace !== team.workspaceId) return Response.json({}, { status: 403 });
+        return Response.json({ scope: { kind: 'team', projectId, workspaceId: team.workspaceId, context: team, visibility: 'team' } });
+      }
+      if (pathname === projectApi && workspace === team.workspaceId) return Response.json({ project });
+      if (pathname.startsWith(`${projectApi}/raw/`) && workspace !== team.workspaceId) return Response.json({}, { status: 403 });
+      if (pathname === reqApi || pathname === `${reqApi}/confirm-preview` || pathname === `${reqApi}/confirm`) {
+        if (workspace !== team.workspaceId) return Response.json({}, { status: 403 });
+        workspaceRequests.push(pathname);
+      }
+      if (pathname === `${reqApi}/confirm-preview`) return Response.json({
+        version: 2, replacesPending: null, team: true, teamAhead: null, openAnnotations: 0,
+        otherChanges: ['pages/order-list.html'], permissions: { canConfirm: true, reason: null },
+      });
+      if (pathname === `${reqApi}/confirm` && init?.method === 'POST') {
+        confirmations.push(JSON.parse(String(init.body)) as RequirementsConfirmRequest);
+        return Response.json({ outcome: 'confirmed', version: 2 });
+      }
+      return readDocument(pathname, init) ?? Response.json({}, { status: 404 });
+    }));
+
+    render(<WorkbenchApp disablePersistence initialRoute={{
+      page: 'requirement', projectId, reqId, mode: 'review', version: 'draft', contextTab: 'ai',
+    }} />);
+    fireEvent.click(await screen.findByRole('button', { name: '重试读取项目' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认需求版本' }));
+    const preview = within(await screen.findByRole('region', { name: '确认预览' }));
+    expect(await preview.findByText('pages/order-list.html')).toBeTruthy();
+    const submit = preview.getByRole('button', { name: '提交确认' });
+    expect(submit).toBeDisabled();
+    expect(confirmations).toHaveLength(0);
+    fireEvent.click(preview.getByRole('checkbox', { name: '同时发布其他变更' }));
+    fireEvent.click(submit);
+    expect(await screen.findByText('需求 v2 已确认')).toBeTruthy();
+    expect(scopeRequests).toEqual([null, null, team.workspaceId]);
+    expect(workspaceRequests).toEqual(expect.arrayContaining([reqApi, `${reqApi}/confirm-preview`, `${reqApi}/confirm`]));
+    expect(confirmations).toEqual([{ mode: 'direct', expectedContentSha256: expect.any(String), includeOtherChanges: true }]);
+  });
+
+  it('submits the displayed Feishu revision and requires a fresh preview when Feishu changes', async () => {
+    const projectId = 'feishu-confirm-project';
+    const reqId = 'orders';
+    const personal = workspaceContextFixture({ workspaceId: 'u-feishu', workspaceMemberId: 'feishu-reviewer', workspaceType: 'personal' });
+    const reqApi = `/api/projects/${projectId}/requirements/${reqId}`;
+    const feishu = { spaceId: 'sp-orders', nodeToken: 'node-orders', docToken: 'doc-orders', title: '订单需求', url: null, versions: [] };
+    const readDocument = workbenchDocument(projectId, reqId, '订单需求', feishu);
+    let markdown = '# 飞书中的最新需求\n\n## 验收标准\n可按日期筛选订单。\n';
+    let revision = 4;
+    let alreadyConfirmedSha: string | null = null;
+    const firstSha = requirementsContentSha(markdown);
+    const submissions: RequirementsConfirmRequest[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = new URL(String(input), 'http://localhost');
+      if (pathname === '/api/auth/me') return Response.json({ mode: 'multi-user', principal: { kind: 'user', hubUserId: 'feishu-reviewer' } });
+      if (pathname === '/api/workspace/directory') return Response.json(workspaceDirectoryFixture([personal]));
+      if (pathname === '/api/workspace/context') return Response.json({ context: personal });
+      if (pathname === `/api/workspaces/${personal.workspaceId}/projects`) return Response.json({
+        projects: [{ project: { id: projectId, name: '订单中心' }, workspaceId: personal.workspaceId, visibility: 'personal' }],
+      });
+      if (pathname === '/api/user/feishu/gate') return Response.json({ allowed: true });
+      if (pathname === `${reqApi}/feishu/doc`) return Response.json({
+        feishu, doc: { title: feishu.title }, revision, markdown, contentSha256: requirementsContentSha(markdown),
+        drift: { checked: false, drifted: false, confirmedVersion: null, changedSections: [] }, snapshotDrift: null,
+      });
+      if (pathname === `${reqApi}/confirm-preview`) return Response.json({
+        version: 1, replacesPending: null, team: false, teamAhead: null, openAnnotations: 0,
+        otherChanges: [], permissions: { canConfirm: true, reason: null },
+      });
+      if (pathname === `${reqApi}/confirm` && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as RequirementsConfirmRequest;
+        submissions.push(body);
+        if (body.expectedContentSha256 !== requirementsContentSha(markdown)) {
+          return Response.json({ error: { code: 'REQ_DOC_CHANGED', message: 'Feishu changed' } }, { status: 409 });
+        }
+        if (body.expectedContentSha256 === alreadyConfirmedSha) {
+          return Response.json({ error: { code: 'REQ_DOC_ALREADY_CONFIRMED', message: 'Already confirmed' } }, { status: 409 });
+        }
+        return Response.json({ outcome: 'confirmed', version: 1 });
+      }
+      return readDocument(pathname, init) ?? Response.json({}, { status: 404 });
+    }));
+
+    render(<WorkbenchApp disablePersistence initialRoute={{
+      page: 'requirement', projectId, reqId, mode: 'review', version: 'draft', contextTab: 'ai',
+    }} />);
+    fireEvent.click(await screen.findByRole('button', { name: '确认需求版本' }));
+    const preview = within(await screen.findByRole('region', { name: '确认预览' }));
+    expect(await preview.findByText(/可按日期筛选订单/)).toBeTruthy();
+    expect(preview.getByText(/修订 4/)).toBeTruthy();
+    markdown = '# 飞书中的最新需求\n\n## 验收标准\n可按日期和状态筛选订单。\n';
+    revision += 1;
+    fireEvent.click(preview.getByRole('button', { name: '提交确认' }));
+    const reload = await preview.findByRole('button', { name: '重新读取预览' });
+    expect(submissions).toEqual([{ mode: 'direct', expectedContentSha256: firstSha }]);
+    expect(preview.getByRole('button', { name: '提交确认' })).toBeDisabled();
+    fireEvent.click(reload);
+    expect(await preview.findByText(/可按日期和状态筛选订单/)).toBeTruthy();
+    expect(preview.getByText(/修订 5/)).toBeTruthy();
+    alreadyConfirmedSha = requirementsContentSha(markdown);
+    fireEvent.click(preview.getByRole('button', { name: '提交确认' }));
+    fireEvent.click(await preview.findByRole('button', { name: '重新读取预览' }));
+    expect(await preview.findByText('此文档内容已确认或提交。')).toBeTruthy();
+    expect(preview.getByRole('button', { name: '提交确认' })).toBeDisabled();
+
+    markdown = '# 飞书中的最新需求\n\n## 验收标准\n可导出筛选后的订单。\n';
+    revision += 1;
+    fireEvent.click(preview.getByRole('button', { name: '重新读取预览' }));
+    expect(await preview.findByText(/可导出筛选后的订单/)).toBeTruthy();
+    fireEvent.click(preview.getByRole('button', { name: '提交确认' }));
+    expect(await screen.findByText('需求 v1 已确认')).toBeTruthy();
+    expect(submissions).toEqual([
+      { mode: 'direct', expectedContentSha256: firstSha },
+      { mode: 'direct', expectedContentSha256: alreadyConfirmedSha },
+      { mode: 'direct', expectedContentSha256: requirementsContentSha(markdown) },
+    ]);
+  });
+
+  it('opens and updates the originating project’s Feishu settings in the selected Workbench language', async () => {
+    const projects = [{ id: 'first-bot-project', name: '默认项目' }, { id: 'second-bot-project', name: '账单项目' }];
+    const writes: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = new URL(String(input), 'http://localhost');
+      if (pathname === '/api/projects') return Response.json({ projects });
+      if (pathname === '/api/user/feishu') return Response.json({ configured: true, methods: ['qr'], linked: false });
+      if (pathname.endsWith('/feishu-bot/notifications')) return Response.json({ notifications: [] });
+      const bot = /^\/api\/projects\/([^/]+)\/feishu-bot$/u.exec(pathname);
+      if (!bot) return Response.json({}, { status: 404 });
+      const projectId = bot[1]!;
+      const enabled = init?.method === 'PUT';
+      if (enabled) writes.push(projectId);
+      return Response.json({
+        projectId, enabled, configured: true, webhookUrl: null, webhookSecretSet: false,
+        chatId: 'oc_fixture', events: [], notifyOnReviewReady: false, notifyOnPrototypeOutdated: false,
+        notifyOnCommentMention: false, enableBotChatCommand: false, updatedAt: null,
+      } satisfies FeishuBotConfigDto);
+    }));
+    render(<WorkbenchApp disablePersistence initialRoute={{ page: 'project', projectId: 'second-bot-project' }} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '需完成飞书授权' }));
+    expect(window.location.search).toBe('?section=feishu&projectId=second-bot-project');
+    expect(await screen.findByRole('button', { name: '机器人所属项目' })).toHaveTextContent('账单项目');
+    expect(await screen.findByRole('button', { name: '绑定飞书' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '切换语言' }));
+    expect(await screen.findByRole('button', { name: 'Link Feishu' })).toBeVisible();
+    const enable = await screen.findByRole('button', { name: 'Enable bot' });
+    fireEvent.click(enable);
+    expect(await screen.findByRole('button', { name: 'Disable bot' })).toBeVisible();
+    expect(writes).toEqual(['second-bot-project']);
+  });
+
   it('places pins via inline floating canvas popover and opens floating thread popover on pin click', async () => {
     render(
       <WorkbenchApp
@@ -361,10 +544,17 @@ describe('Wave 4A persistence & daemon hydration', () => {
     expect(deptTrigger.getAttribute('aria-expanded')).toBe('true');
 
     const listbox = await screen.findByRole('listbox', { name: '部门筛选' });
-    expect(listbox).toBeTruthy();
+    const selected = within(listbox).getByRole('option', { selected: true });
+    expect(selected).toHaveFocus();
 
-    fireEvent.click(screen.getByRole('option', { name: '云原生 AI 平台部' }));
+    fireEvent.keyDown(selected, { key: 'ArrowDown' });
+    const activeChoice = within(listbox).getByRole('option', { name: '云原生 AI 平台部' });
+    expect(activeChoice).toHaveFocus();
+    fireEvent.keyDown(activeChoice, { key: 'Enter' });
+
     expect(deptTrigger.textContent).toContain('云原生 AI 平台部');
+    expect(deptTrigger).toHaveAccessibleDescription('云原生 AI 平台部');
+    expect(deptTrigger).toHaveFocus();
     expect(screen.queryByRole('listbox', { name: '部门筛选' })).toBeNull();
 
     fireEvent.click(deptTrigger);
@@ -408,28 +598,49 @@ describe('Wave 4A persistence & daemon hydration', () => {
     expect(mapped[2]?.status).toBe('unconnected');
   });
 
-  it('loads a scoped project preview and saves a positioned pin through the daemon', async () => {
+  it('aligns the stored prototype path and keeps unsent pins and replies on the originating project', async () => {
     const projectId = 'live-preview-project';
+    const secondProjectId = 'second-preview-project';
     const reqId = 'orders';
     const file = 'pages/orders.html';
     const base = `/api/projects/${projectId}`;
-    const readDocument = workbenchDocument(projectId, reqId, '订单页');
+    const secondBase = `/api/projects/${secondProjectId}`;
+    const readDocument = workbenchDocument(projectId, reqId, '订单页', undefined, { current: 1 });
+    const readOtherDocument = workbenchDocument(secondProjectId, reqId, '第二项目订单页');
+    const pinWrites: unknown[] = [];
     let pinPayload: unknown;
+    let alignedFile: string | undefined;
+    let rereadAlignedPages = false;
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      const document = readDocument(url, init);
+      const document = readDocument(url, init) ?? readOtherDocument(url, init);
       if (document) return document;
       if (url === '/api/projects') return Response.json({
-        projects: [{ id: projectId, name: '订单中心', createdAt: 1733000000000, updatedAt: 1733100000000 }],
+        projects: [{ id: projectId, name: '订单中心' }, { id: secondProjectId, name: '第二项目' }],
       });
-      if (url === `${base}/files`) return Response.json({
+      if (url === `${base}/files` || url === `${secondBase}/files`) return Response.json({
         files: [{ name: file, type: 'file', kind: 'html', size: 84, mtime: 1733100000000 }],
       });
-      if (url === `${base}/requirements/pages`) return Response.json({ pages: [], stale: 0 });
-      if (url.startsWith(`${base}/preview-url?`)) return Response.json({ url: `${base}/preview/test-scope/${file}` });
-      if (url === `${base}/pins`) {
+      if (url === `${base}/requirements/pages`) {
+        if (alignedFile) rereadAlignedPages = true;
+        return Response.json({ pages: [], stale: 0 });
+      }
+      if (url === `${secondBase}/requirements/pages`) return Response.json({ pages: [], stale: 0 });
+      if (url.startsWith(`${base}/preview-url?`) || url.startsWith(`${secondBase}/preview-url?`)) {
+        return Response.json({ url: `${url.split('/preview-url?')[0]}/preview/test-scope/${file}` });
+      }
+      if (url === `${base}/requirements/${reqId}/pages/align` && init?.method === 'POST') {
+        alignedFile = (JSON.parse(String(init.body)) as { file: string }).file;
+        return Response.json({ file: alignedFile, reqId, state: 'current' });
+      }
+      if (url === `${base}/pins/pin-stored/replies`) {
+        return Response.json({ error: { message: '暂时无法保存回复' } }, { status: 503 });
+      }
+      if (url === `${base}/pins` || url === `${secondBase}/pins`) {
         if (init?.method !== 'POST') return Response.json({ pins: [] });
         const body = JSON.parse(String(init.body));
+        pinWrites.push({ url, body });
+        if (pinWrites.length === 1) return Response.json({ error: { message: '暂时无法保存图钉' } }, { status: 503 });
         pinPayload = body;
         return Response.json({
           pin: { ...body, id: 'pin-stored', projectId, pinNumber: 3, author: 'Reviewer', createdAt: '2026-12-04', resolved: false, replies: [] },
@@ -444,12 +655,40 @@ describe('Wave 4A persistence & daemon hydration', () => {
     const frame = await screen.findByTitle(file);
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
     expect(frame.getAttribute('src')).toContain(`${base}/preview/test-scope/${file}`);
+    fireEvent.click(screen.getByRole('button', { name: '对齐需求' }));
+    expect(await screen.findByText('原型页面已标记对齐')).toBeTruthy();
+    expect(alignedFile).toBe(file);
+    await waitFor(() => expect(rereadAlignedPages).toBe(true));
+
+    const pinBodyPlaceholder = '输入针对该原型层级的修改批注…';
     fireEvent.click(screen.getByRole('button', { name: '放置图钉' }));
     fireEvent.click(screen.getByRole('button', { name: '在此处放置图钉' }));
-    fireEvent.change(screen.getByPlaceholderText('输入针对该原型层级的修改批注…'), { target: { value: '检查订单筛选器' } });
+    fireEvent.change(screen.getByPlaceholderText(pinBodyPlaceholder), { target: { value: '检查订单筛选器' } });
     fireEvent.click(screen.getByRole('button', { name: '保存标点' }));
+    expect(await screen.findByText(/暂时无法保存图钉/)).toBeTruthy();
+    expect(screen.getByPlaceholderText(pinBodyPlaceholder)).toHaveValue('检查订单筛选器');
+    const savePin = screen.getByRole('button', { name: '保存标点' });
+    await waitFor(() => expect(savePin).toBeEnabled());
+    fireEvent.click(savePin);
     expect(await screen.findByRole('button', { name: '图钉 #3' })).toBeTruthy();
     expect(pinPayload).toMatchObject({ reqId, screenId: file, xPct: 50, yPct: 50, body: '检查订单筛选器' });
+
+    fireEvent.click(screen.getByRole('button', { name: '图钉 #3' }));
+    const reply = screen.getByRole('textbox', { name: '图钉回复' });
+    fireEvent.change(reply, { target: { value: '这个筛选器需要日期范围' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送回复' }));
+    expect(await screen.findByText(/暂时无法保存回复/)).toBeTruthy();
+    expect(reply).toHaveValue('这个筛选器需要日期范围');
+
+    fireEvent.click(screen.getByRole('button', { name: '放置图钉' }));
+    fireEvent.click(screen.getByRole('button', { name: '在此处放置图钉' }));
+    fireEvent.change(screen.getByPlaceholderText(pinBodyPlaceholder), { target: { value: '只属于第一个项目的图钉' } });
+    window.history.pushState(null, '', `/projects/${secondProjectId}/req/${reqId}?mode=prototype&screen=${encodeURIComponent(file)}&tab=annotations`);
+    fireEvent(window, new PopStateEvent('popstate'));
+    await waitFor(() => expect(screen.getByTitle(file).getAttribute('src')).toContain(secondBase));
+    expect(screen.queryByPlaceholderText(pinBodyPlaceholder)).toBeNull();
+    expect(screen.queryByRole('textbox', { name: '图钉回复' })).toBeNull();
+    expect(pinWrites).toHaveLength(2);
   });
 
   it('streams real AI responses via POST /api/runs SSE and surfaces errors cleanly', async () => {

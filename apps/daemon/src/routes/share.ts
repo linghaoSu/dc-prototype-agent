@@ -5,14 +5,16 @@ import type { RequirementSummary, RequirementsStatusResponse, ShareLinkResolveRe
 import type { RunActor } from '../auth/principal.js';
 import type { AuthorizeProjectRequest } from '../collab/project-request-authority.js';
 import { workspaceResourceContextFromRequest } from '../collab/workspace-resource-mutation.js';
+import { isGitLabBacked } from '../projects.js';
 import type { RouteDeps } from '../server-context.js';
+import { createProjectPreviewScopeRegistry, isPreviewDocumentLoad, type PreviewHolderAccessCheck } from '../services/project-preview-scopes.js';
 import type { RequirementsDocService } from '../services/requirements-doc/index.js';
-import { rewritePublicWorkbenchHtml } from '../services/workbench-public-share.js';
+import { rewritePublicWorkbenchHtml, rewriteWorkbenchSnapshotCss } from '../services/workbench-public-share.js';
 import { getShareLinkByToken, getShareSnapshot, getShareSnapshotFile, listWorkbenchPins } from '../storage/workbench-store.js';
 
 export const SHARE_TOKEN_PARAM_RE = /^[A-Za-z0-9_-]{8,128}$/u;
 export const PUBLIC_SHARE_API_PATH_RE = /^\/share\/([A-Za-z0-9_-]{8,128})$/u;
-export const PUBLIC_SHARE_FILE_API_PATH_RE = /^\/share\/[A-Za-z0-9_-]{8,128}\/files\/.+$/u;
+export const PUBLIC_SHARE_FILE_API_PATH_RE = /^\/share\/[A-Za-z0-9_-]{8,128}(?:\/view\/[A-Za-z0-9_-]{8,128})?\/files\/.+$/u;
 
 export function teamShareProjectId(db: Database.Database, pathname: string): string | null {
   const token = PUBLIC_SHARE_API_PATH_RE.exec(pathname)?.[1];
@@ -31,11 +33,13 @@ export interface RegisterShareRoutesDeps extends RouteDeps<'db' | 'http' | 'proj
   multiUser?: boolean;
   publicOriginForRequest?: (req: Request) => string;
   isTeamAuthRequired?: (req: Request) => boolean;
+  previewHolderAccess?: PreviewHolderAccessCheck;
 }
 
 export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps): void {
   const { sendApiError } = ctx.http;
   const db = ctx.db as Database.Database;
+  const teamSnapshotScopes = createProjectPreviewScopeRegistry();
 
   function activeLink(req: Request, res: Response) {
     res.setHeader('Cache-Control', 'no-store');
@@ -68,16 +72,38 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
     return { token, shareLink, project };
   }
 
-  const fileRoot = (token: string) => `/api/share/${token}/files/`;
+  const fileRoot = (token: string, scope?: string) => `/api/share/${token}${scope ? `/view/${scope}` : ''}/files/`;
 
-  app.get('/api/share/:token/files/*file', (req: Request, res: Response) => {
+  async function sendSnapshotFile(req: Request, res: Response) {
     const link = activeLink(req, res);
     if (!link) return;
     const parameter = req.params.file;
     const name = Array.isArray(parameter) ? parameter.join('/') : String(parameter ?? '');
-    const file = link.shareLink.access === 'public' ? getShareSnapshotFile(db, link.shareLink.id, name) : null;
+    const scopeId = req.params.scope === undefined ? undefined : String(req.params.scope);
+    if (link.shareLink.access === 'team') {
+      const view = scopeId ? teamSnapshotScopes.describe(link.shareLink.id, scopeId) : undefined;
+      if (!scopeId || !view || view.holder.kind !== 'user') {
+        return sendApiError(res, 404, 'FILE_NOT_FOUND', 'this preview scope is unavailable');
+      }
+      if (isPreviewDocumentLoad(req.get('sec-fetch-dest'), name) || view.holderVerifiedUntil <= Date.now()) {
+        const decision = await ctx.previewHolderAccess?.({
+          holder: view.holder, workspace: view.workspace, projectId: link.project.id,
+        });
+        if (decision === 'unavailable') {
+          return sendApiError(res, 503, 'WORKSPACE_AUTHORITY_UNAVAILABLE', 'workspace membership is temporarily unavailable', { retryable: true });
+        }
+        if (decision !== 'allowed') {
+          teamSnapshotScopes.revoke(scopeId);
+          return sendApiError(res, 404, 'FILE_NOT_FOUND', 'this preview scope is unavailable');
+        }
+        teamSnapshotScopes.noteHolderVerified(link.shareLink.id, scopeId);
+      }
+    } else if (scopeId !== undefined) {
+      return sendApiError(res, 404, 'FILE_NOT_FOUND', 'this preview scope is unavailable');
+    }
+    const file = getShareSnapshotFile(db, link.shareLink.id, name);
     if (!file) return sendApiError(res, 404, 'FILE_NOT_FOUND', 'this preview file was not published');
-    const rootPath = fileRoot(link.token);
+    const rootPath = fileRoot(link.token, scopeId);
     const publicOrigin = ctx.publicOriginForRequest?.(req);
     const parsedOrigin = publicOrigin && URL.canParse(publicOrigin) ? new URL(publicOrigin) : null;
     const source = parsedOrigin && (parsedOrigin.protocol === 'https:' || parsedOrigin.protocol === 'http:')
@@ -93,40 +119,23 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       "form-action 'none'", "base-uri 'none'", "frame-ancestors 'self'",
     ].join('; '));
     res.setHeader('Content-Type', file.mime);
-    return res.send(file.mime.startsWith('text/html')
-      ? rewritePublicWorkbenchHtml(file.bytes.toString('utf8'), name, rootPath)
-      : file.bytes);
-  });
+    if (file.mime.startsWith('text/html')) {
+      return res.send(rewritePublicWorkbenchHtml(file.bytes.toString('utf8'), name, rootPath));
+    }
+    if (file.mime.startsWith('text/css')) {
+      return res.send(rewriteWorkbenchSnapshotCss(file.bytes.toString('utf8'), name, rootPath));
+    }
+    return res.send(file.bytes);
+  }
+  app.get('/api/share/:token/files/*file', sendSnapshotFile);
+  app.get('/api/share/:token/view/:scope/files/*file', sendSnapshotFile);
 
   app.get('/api/share/:token', async (req: Request, res: Response) => {
     const link = activeLink(req, res);
     if (!link) return;
     const { shareLink, project, token } = link;
-    const snapshot = shareLink.access === 'public' ? getShareSnapshot(db, shareLink.id) : null;
-    if (snapshot) {
-      const { pages, ...publicRequirement } = snapshot;
-      const requested = req.query.screen;
-      if (requested !== undefined && (typeof requested !== 'string' || !pages.includes(requested))) {
-        return sendApiError(res, 404, 'FILE_NOT_FOUND', 'the page is unavailable for this share link');
-      }
-      const selectedPage = requested ?? pages.find((page) => page === 'index.html') ?? pages[0];
-      const publicLink = { ...shareLink };
-      delete publicLink.createdBy;
-      const payload: ShareLinkResolveResponse = {
-        shareLink: publicLink,
-        project: { id: project.id, name: project.name },
-        requirement: null,
-        status: null,
-        pages,
-        publicRequirement,
-        ...(selectedPage ? { selectedPage } : {}),
-        previewUrl: selectedPage ? fileRoot(token) + selectedPage.split('/').map(encodeURIComponent).join('/') : null,
-      };
-      return res.json(payload);
-    }
-
     const isTeamLink = shareLink.access === 'team';
-    let actor: RunActor | null = null;
+    const snapshot = getShareSnapshot(db, shareLink.id);
     if (isTeamLink) {
       if (ctx.multiUser) {
         if (req.principal?.kind !== 'user') {
@@ -143,6 +152,50 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       }
       if (!(await ctx.authorizeProjectRequest(req, res, project.id, { mode: 'read', allowNavigationQuery: true }))) {
         return;
+      }
+    }
+
+    if (snapshot) {
+      const { pages, ...document } = snapshot;
+      const requested = req.query.screen;
+      if (requested !== undefined && (typeof requested !== 'string' || !pages.includes(requested))) {
+        return sendApiError(res, 404, 'FILE_NOT_FOUND', 'the page is unavailable for this share link');
+      }
+      const selectedPage = requested ?? pages.find((page) => page === 'index.html') ?? pages[0];
+      let scopeId: string | undefined;
+      if (isTeamLink && selectedPage) {
+        const principal = req.principal;
+        const workspace = workspaceResourceContextFromRequest(req);
+        if (principal?.kind !== 'user' || !workspace || workspace === 'missing') {
+          return sendApiError(res, 403, 'WORKSPACE_PROJECT_PERMISSION_DENIED', 'previewing this team link requires a verified project member');
+        }
+        scopeId = teamSnapshotScopes.acquire(shareLink.id, {
+          workspaceId: workspace.workspaceId, workspaceMemberId: workspace.workspaceMemberId,
+        }, { holder: { kind: 'user', hubUserId: principal.hubUserId, principal } });
+        teamSnapshotScopes.noteHolderVerified(shareLink.id, scopeId, principal);
+      }
+      const exposedLink = { ...shareLink };
+      if (!isTeamLink) delete exposedLink.createdBy;
+      const payload: ShareLinkResolveResponse = {
+        shareLink: exposedLink,
+        project: { id: project.id, name: project.name },
+        requirement: null,
+        status: null,
+        pages,
+        ...(isTeamLink ? { teamRequirement: document } : document.version !== null
+          ? { publicRequirement: { ...document, version: document.version } } : {}),
+        ...(selectedPage ? { selectedPage } : {}),
+        previewUrl: selectedPage ? fileRoot(token, scopeId) + selectedPage.split('/').map(encodeURIComponent).join('/') : null,
+        ...(isTeamLink && selectedPage
+          ? { pins: listWorkbenchPins(db, project.id, { reqId: shareLink.reqId, screenId: selectedPage }) } : {}),
+      };
+      return res.json(payload);
+    }
+
+    let actor: RunActor | null = null;
+    if (isTeamLink) {
+      if (ctx.multiUser && isGitLabBacked(project.metadata)) {
+        return sendApiError(res, 409, 'CONFLICT', 'Create a new team share link from the saved project version.');
       }
       actor = ctx.runActorForRequest(req);
       await ctx.awaitGitLabCloneReady?.(req, project);

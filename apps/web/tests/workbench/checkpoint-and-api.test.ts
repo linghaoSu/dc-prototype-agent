@@ -465,6 +465,7 @@ describe('workbench-router: parseWorkbenchRoute & buildWorkbenchPath', () => {
       { page: 'memory', projectId: 'proj-alpha' },
       { page: 'automation', projectId: 'proj-alpha' },
       { page: 'settings', section: 'feishu' },
+      { page: 'settings', section: 'feishu', projectId: 'team project' },
     ];
 
     for (const route of cases) {

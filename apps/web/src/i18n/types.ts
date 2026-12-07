@@ -5460,6 +5460,9 @@ export interface Dict {
   'settings.feishu.scopesLabel': string;
   'settings.feishu.scope.offlineAccess': string;
   'settings.feishu.scope.email': string;
+  'settings.feishu.scope.chat': string;
+  'settings.feishu.groupNotifications.authorize': string;
+  'settings.feishu.groupNotifications.hint': string;
   'settings.feishu.emailMismatch': string;
   'settings.feishu.unlinkConfirmTitle': string;
   'settings.feishu.unlinkConfirmBody': string;

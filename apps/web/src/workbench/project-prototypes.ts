@@ -1,14 +1,15 @@
-import type { RequirementsProjectPagesResponse, WorkbenchPinDto } from '@open-design/contracts';
+import type { RequirementsProjectPagesResponse, WorkbenchPinDto, WorkspaceCollabContext } from '@open-design/contracts';
+import { workspaceProjectHeaders } from '../collab/workspace-identity';
 import { fetchProjectFiles } from '../providers/registry';
 import type { LayerPinAnnotation, LocalizedText, PrototypeScreen } from './types';
 
 const both = (text: string): LocalizedText => ({ zh: text, en: text });
 
-export async function listLivePrototypeScreens(projectId: string, signal: AbortSignal): Promise<PrototypeScreen[]> {
+export async function listLivePrototypeScreens(projectId: string, signal: AbortSignal, workspaceContext: WorkspaceCollabContext | null = null): Promise<PrototypeScreen[]> {
   const request = `/api/projects/${encodeURIComponent(projectId)}/requirements/pages`;
   const [files, pageLinks] = await Promise.all([
-    fetchProjectFiles(projectId, { signal, requireAuthoritative: true }),
-    fetch(request, { cache: 'no-store', signal }).then(async (response) => response.ok
+    fetchProjectFiles(projectId, { signal, workspaceContext, requireAuthoritative: true }),
+    fetch(request, { cache: 'no-store', signal, ...(workspaceContext ? { headers: workspaceProjectHeaders(workspaceContext) } : {}) }).then(async (response) => response.ok
       ? (await response.json() as RequirementsProjectPagesResponse).pages
       : []),
   ]);

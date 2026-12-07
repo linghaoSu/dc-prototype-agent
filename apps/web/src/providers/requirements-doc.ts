@@ -140,9 +140,9 @@ export async function rollbackWorkbenchCheckpoint(projectId: string, reqId: stri
   }));
 }
 
-export async function fetchWorkbenchRequirementStatus(projectId: string, reqId: string, signal?: AbortSignal): Promise<RequirementsStatusResponse> {
+export async function fetchWorkbenchRequirementStatus(projectId: string, reqId: string, signal?: AbortSignal, workspaceContext?: WorkspaceCollabContext | null): Promise<RequirementsStatusResponse> {
   return readJson(await fetch(base(projectId, reqId), {
-    headers: headersFor(null),
+    headers: headersFor(workspaceContext),
     cache: 'no-store',
     ...(signal ? { signal } : {}),
   }));
@@ -175,8 +175,12 @@ export async function fetchRequirementsPages(projectId: string, workspaceContext
   }
 }
 
-export async function fetchRequirementsConfirmPreview(projectId: string, workspaceContext?: WorkspaceCollabContext | null, reqId: string = 'main'): Promise<RequirementsConfirmPreview> {
-  return readJson(await fetch(workspaceResourceUrl(`${base(projectId, reqId)}/confirm-preview`, workspaceContext ?? null), { headers: headersFor(workspaceContext) }));
+export async function fetchRequirementsConfirmPreview(projectId: string, workspaceContext?: WorkspaceCollabContext | null, reqId: string = 'main', signal?: AbortSignal): Promise<RequirementsConfirmPreview> {
+  return readJson(await fetch(workspaceResourceUrl(`${base(projectId, reqId)}/confirm-preview`, workspaceContext ?? null), {
+    headers: headersFor(workspaceContext),
+    cache: 'no-store',
+    ...(signal ? { signal } : {}),
+  }));
 }
 
 export async function withdrawRequirementsVersion(projectId: string, version: number, workspaceContext?: WorkspaceCollabContext | null, reqId: string = 'main'): Promise<RequirementsStatusResponse> {
@@ -195,11 +199,12 @@ export async function alignPageWithRequirements(projectId: string, file: string,
   }));
 }
 
-export async function confirmRequirements(projectId: string, input: { mode: RequirementsConfirmMode; expectedContentSha256: string; note?: string; includeOtherChanges?: boolean }, workspaceContext?: WorkspaceCollabContext | null, reqId: string = 'main'): Promise<RequirementsConfirmResponse> {
+export async function confirmRequirements(projectId: string, input: { mode: RequirementsConfirmMode; expectedContentSha256: string; note?: string; includeOtherChanges?: boolean }, workspaceContext?: WorkspaceCollabContext | null, reqId: string = 'main', signal?: AbortSignal): Promise<RequirementsConfirmResponse> {
   return readJson(await fetch(workspaceResourceUrl(`${base(projectId, reqId)}/confirm`, workspaceContext ?? null), {
     method: 'POST',
     headers: headersFor(workspaceContext, true),
     body: JSON.stringify(input),
+    ...(signal ? { signal } : {}),
   }));
 }
 

@@ -26,6 +26,12 @@ export interface PendingPinDraft {
   yPct: number;
 }
 
+interface AnnotationReplyDraft {
+  scopeKey: string;
+  targetId: string;
+  text: string;
+}
+
 export interface ContextPanelProps {
   locale?: WorkbenchLocale;
   activeTab: ContextPanelTab;
@@ -58,7 +64,8 @@ export interface ContextPanelProps {
   pinPlacementMode: boolean;
   onTogglePinPlacementMode: () => void;
   pendingPin: PendingPinDraft | null;
-  onSavePendingPin: (body: string) => void;
+  annotationScopeKey?: string;
+  onSavePendingPin: (body: string) => void | Promise<boolean>;
   onCancelPendingPin: () => void;
   activePinId?: string | null;
   onJumpToComment: (comment: FeishuCommentItem) => void;
@@ -129,6 +136,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
   pinPlacementMode,
   onTogglePinPlacementMode,
   pendingPin,
+  annotationScopeKey = '',
   onSavePendingPin,
   onCancelPendingPin,
   activePinId = null,
@@ -141,12 +149,16 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
   onBatchSendToAi,
 }) => {
   const [composerText, setComposerText] = useState('');
-  const [pendingPinBody, setPendingPinBody] = useState('');
-  const [replyTargetId, setReplyTargetId] = useState<string | null>(null);
-  const [replyText, setReplyText] = useState('');
-  const [replyPending, setReplyPending] = useState(false);
+  const [pinInput, setPinInput] = useState<{ pin: PendingPinDraft; body: string } | null>(null);
+  const [pinInFlight, setPinInFlight] = useState<PendingPinDraft | null>(null);
+  const [storedReply, setStoredReply] = useState<AnnotationReplyDraft | null>(null);
+  const [replyInFlight, setReplyInFlight] = useState<AnnotationReplyDraft | null>(null);
   const [selectedPinIds, setSelectedPinIds] = useState<string[]>([]);
   const [selectedCommentIds, setSelectedCommentIds] = useState<string[]>([]);
+  const pendingPinBody = pinInput && pinInput.pin === pendingPin ? pinInput.body : '';
+  const pinPending = pinInFlight !== null && pinInFlight === pendingPin;
+  const replyDraft = storedReply?.scopeKey === annotationScopeKey ? storedReply : null;
+  const replyPending = replyInFlight?.scopeKey === annotationScopeKey;
 
   const checkpointById = useMemo(() => {
     const map = new Map<string, DraftCheckpoint>();
@@ -207,29 +219,46 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
     setComposerText('');
   };
 
-  const handleSavePinSubmit = (e: React.FormEvent) => {
+  const handleSavePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = pendingPinBody.trim();
-    if (!trimmed) return;
-    onSavePendingPin(trimmed);
-    setPendingPinBody('');
+    if (!pendingPin || !trimmed || pinPending) return;
+    const draft = pendingPin;
+    setPinInFlight(draft);
+    try {
+      if ((await onSavePendingPin(trimmed)) !== false) {
+        setPinInput((current) => current?.pin === draft ? null : current);
+      }
+    } catch {
+      // The mutation reports the failure. Keep the text for a retry.
+    } finally {
+      setPinInFlight((current) => current === draft ? null : current);
+    }
   };
 
+  function toggleReply(targetId: string) {
+    setStoredReply((current) => current?.scopeKey === annotationScopeKey && current.targetId === targetId
+      ? null : { scopeKey: annotationScopeKey, targetId, text: '' });
+  }
+
+  function changeReplyText(text: string) {
+    setStoredReply((current) => current?.scopeKey === annotationScopeKey ? { ...current, text } : current);
+  }
+
   const handleSubmitReply = (kind: 'comment' | 'pin', id: string) => {
-    const trimmed = replyText.trim();
-    if (!trimmed || replyPending) return;
+    if (!replyDraft || replyDraft.targetId !== `${kind}:${id}` || replyPending) return;
+    const trimmed = replyDraft.text.trim();
+    if (!trimmed) return;
+    const clearReply = () => setStoredReply((current) => current === replyDraft ? null : current);
     const submission = kind === 'comment' ? onReplyComment(id, trimmed) : onReplyPin?.(id, trimmed);
     if (submission) {
-      setReplyPending(true);
+      setReplyInFlight(replyDraft);
       void submission.then((saved) => {
-        if (!saved) return;
-        setReplyText('');
-        setReplyTargetId((current) => current === `${kind}:${id}` ? null : current);
-      }, () => {}).finally(() => setReplyPending(false));
+        if (saved) clearReply();
+      }, () => {}).finally(() => setReplyInFlight((current) => current === replyDraft ? null : current));
       return;
     }
-    setReplyText('');
-    setReplyTargetId(null);
+    clearReply();
   };
 
   return (
@@ -593,7 +622,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
           </div>
 
           {pendingPin && (
-            <form className="wb-pending-pin-card" onSubmit={handleSavePinSubmit}>
+            <form className="wb-pending-pin-card" onSubmit={(event) => void handleSavePinSubmit(event)}>
               <div className="wb-pending-pin-head">
                 <span className="wb-pending-pin-path">
                   {pendingPin.groupName ? `${tr(pendingPin.groupName, locale)} · ` : ''}
@@ -612,7 +641,8 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                 className="wb-textarea"
                 rows={3}
                 value={pendingPinBody}
-                onChange={(e) => setPendingPinBody(e.target.value)}
+                disabled={pinPending}
+                onChange={(e) => setPinInput({ pin: pendingPin, body: e.target.value })}
                 placeholder={
                   locale === 'en'
                     ? 'Write pin feedback for this prototype layer…'
@@ -623,8 +653,9 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                 <button
                   type="button"
                   className="wb-btn wb-btn--ghost wb-btn--xs"
+                  disabled={pinPending}
                   onClick={() => {
-                    setPendingPinBody('');
+                    setPinInput(null);
                     onCancelPendingPin();
                   }}
                 >
@@ -633,7 +664,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                 <button
                   type="submit"
                   className="wb-btn wb-btn--primary wb-btn--xs"
-                  disabled={!pendingPinBody.trim()}
+                  disabled={pinPending || !pendingPinBody.trim()}
                 >
                   {locale === 'en' ? 'Save Pin' : '保存标点'}
                 </button>
@@ -675,7 +706,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                 {visiblePins.map((pin) => {
                   const isActive = pin.id === activePinId;
                   const replyKey = `pin:${pin.id}`;
-                  const isReplying = replyTargetId === replyKey;
+                  const isReplying = replyDraft?.targetId === replyKey;
                   return (
                     <article
                       key={pin.id}
@@ -755,10 +786,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                             type="button"
                             className="wb-btn wb-btn--ghost wb-btn--xs"
                             disabled={replyPending}
-                            onClick={() => {
-                              setReplyTargetId(isReplying ? null : replyKey);
-                              setReplyText('');
-                            }}
+                            onClick={() => toggleReply(replyKey)}
                           >
                             {locale === 'en' ? 'Reply' : '回复'}
                           </button>
@@ -773,15 +801,15 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                           <input
                             type="text"
                             className="wb-input wb-input--sm"
-                            value={replyText}
+                            value={replyDraft?.text ?? ''}
                             disabled={replyPending}
-                            onChange={(e) => setReplyText(e.target.value)}
+                            onChange={(e) => changeReplyText(e.target.value)}
                             placeholder={locale === 'en' ? 'Write a reply…' : '输入回复内容…'}
                           />
                           <button
                             type="button"
                             className="wb-btn wb-btn--primary wb-btn--xs"
-                            disabled={replyPending || !replyText.trim()}
+                            disabled={replyPending || !replyDraft?.text.trim()}
                             onClick={() => handleSubmitReply('pin', pin.id)}
                           >
                             {locale === 'en' ? 'Send' : '发送'}
@@ -794,7 +822,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
 
                 {visibleComments.map((comment) => {
                   const replyKey = `comment:${comment.id}`;
-                  const isReplying = replyTargetId === replyKey;
+                  const isReplying = replyDraft?.targetId === replyKey;
                   return (
                     <article
                       key={comment.id}
@@ -883,10 +911,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                           type="button"
                           className="wb-btn wb-btn--ghost wb-btn--xs"
                           disabled={replyPending}
-                          onClick={() => {
-                            setReplyTargetId(isReplying ? null : replyKey);
-                            setReplyText('');
-                          }}
+                          onClick={() => toggleReply(replyKey)}
                         >
                           {locale === 'en' ? 'Reply' : '回复'}
                         </button>
@@ -900,15 +925,15 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                           <input
                             type="text"
                             className="wb-input wb-input--sm"
-                            value={replyText}
+                            value={replyDraft?.text ?? ''}
                             disabled={replyPending}
-                            onChange={(e) => setReplyText(e.target.value)}
+                            onChange={(e) => changeReplyText(e.target.value)}
                             placeholder={locale === 'en' ? 'Reply to comment…' : '输入评论回复…'}
                           />
                           <button
                             type="button"
                             className="wb-btn wb-btn--primary wb-btn--xs"
-                            disabled={replyPending || !replyText.trim()}
+                            disabled={replyPending || !replyDraft?.text.trim()}
                             onClick={() => handleSubmitReply('comment', comment.id)}
                           >
                             {locale === 'en' ? 'Send' : '发送'}

@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
+import { Button } from '@open-design/components';
 import { fetchProjectPreviewBaseHref } from '../../providers/registry';
 import type { LayerPinAnnotation, PrototypeScreen, WorkbenchLocale } from '../types';
 
 interface PrototypeAnnotations {
+  scopeKey: string;
   pins: LayerPinAnnotation[];
   placing: boolean;
   activePinId: string | null;
@@ -19,6 +21,8 @@ interface LivePrototypeStageProps {
   locale: WorkbenchLocale;
   pagePicker?: ReactNode;
   annotations?: PrototypeAnnotations;
+  aligning?: boolean;
+  onAlign?: () => void;
 }
 
 interface LivePinThreadProps {
@@ -99,7 +103,7 @@ function LivePinThread({ pin, locale, onClose, onReply, onToggleResolve }: LiveP
   );
 }
 
-export function LivePrototypeStage({ screen, locale, pagePicker, annotations }: LivePrototypeStageProps) {
+export function LivePrototypeStage({ screen, locale, pagePicker, annotations, aligning = false, onAlign }: LivePrototypeStageProps) {
   const [result, setResult] = useState<{ projectId: string; file: string; mtime: number | undefined; url: string | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const file = screen?.id;
@@ -142,12 +146,19 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations }: 
     <section className="wb-live-prototype">
       <div className="wb-live-prototype-toolbar">
         {pagePicker ?? <strong>{screen.name[locale]}</strong>}
-        {annotations ? (
-          <button type="button" className="wb-btn wb-btn-sm" disabled={!current?.url} aria-pressed={placing}
-            onClick={annotations.onTogglePinPlacement}>
-            {placing ? (isZh ? '取消放置' : 'Cancel placement') : (isZh ? '放置图钉' : 'Place a pin')}
-          </button>
-        ) : null}
+        {(annotations || onAlign) && (
+          <div className="wb-header-actions">
+            {onAlign && <Button size="sm" variant="secondary" disabled={aligning || !current?.url} onClick={onAlign}>
+              {aligning ? (isZh ? '正在对齐…' : 'Aligning…') : (isZh ? '对齐需求' : 'Align')}
+            </Button>}
+            {annotations && (
+              <button type="button" className="wb-btn wb-btn-sm" disabled={!current?.url} aria-pressed={placing}
+                onClick={annotations.onTogglePinPlacement}>
+                {placing ? (isZh ? '取消放置' : 'Cancel placement') : (isZh ? '放置图钉' : 'Place a pin')}
+              </button>
+            )}
+          </div>
+        )}
       </div>
       {!current?.url ? (
         <div className="wb-live-prototype-status" aria-live="polite">
@@ -173,7 +184,7 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations }: 
             </button>
           ))}
           {activePin && annotations ? (
-            <LivePinThread key={activePin.id} pin={activePin} locale={locale} onClose={annotations.onClosePin}
+            <LivePinThread key={`${annotations.scopeKey}/${activePin.id}`} pin={activePin} locale={locale} onClose={annotations.onClosePin}
               onReply={annotations.onReplyPin} onToggleResolve={annotations.onToggleResolvePin} />
           ) : null}
         </div>

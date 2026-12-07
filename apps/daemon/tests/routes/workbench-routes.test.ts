@@ -79,7 +79,7 @@ async function setupHarness(opts: {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
 
-  // Simulate optional principal resolution for multiUser tests via x-test-user header
+  // Supply the principal and workspace pair that the native selector would verify.
   app.use((req, _res, next) => {
     const testUser = req.get('x-test-user');
     if (testUser) {
@@ -88,13 +88,19 @@ async function setupHarness(opts: {
         hubUserId: testUser,
         user: { id: testUser, displayName: `User ${testUser}`, username: testUser },
       };
+      req.headers['x-od-workspace-id'] = 'team-test';
+      req.headers['x-od-workspace-member-id'] = `member-${testUser}`;
     }
     next();
   });
 
-  const authorizeProjectRequest = async (req: express.Request, res: express.Response, id: string, authOpts: { mode: string }) => {
+  const authorizeProjectRequest = async (req: express.Request, res: express.Response, id: string, authOpts: { mode: string; capability?: string }) => {
     if (authOpts.mode === 'read' && opts.allowProjectRead && !opts.allowProjectRead(req, id)) {
       sendApiError(res, 403, 'WORKSPACE_PROJECT_PERMISSION_DENIED', 'forbidden');
+      return false;
+    }
+    if (authOpts.capability === 'rename' && req.get('x-test-user') !== 'project-owner') {
+      sendApiError(res, 403, 'WORKSPACE_PROJECT_PERMISSION_DENIED', 'project management permission required');
       return false;
     }
     return true;
@@ -135,7 +141,7 @@ async function setupHarness(opts: {
     },
     callerUserId: (req) => {
       const p = (req as unknown as { principal?: { hubUserId?: string } }).principal;
-      return p?.hubUserId ?? 'member-1';
+      return p?.hubUserId ?? (opts.multiUser ? null : 'member-1');
     },
   });
 
@@ -373,6 +379,35 @@ describe('workbench routes & persistence', () => {
 
     const pinEvents = events.filter((e) => e.payload.type === 'pin-changed');
     expect(pinEvents.map((e) => e.payload.action)).toEqual(['created', 'created', 'created', 'replied', 'updated', 'deleted']);
+  });
+
+  it('allows project members to reply and resolve while authors and project managers can change pin content', async () => {
+    const { projectId, requirementsDoc, reqJson } = await setupHarness({ multiUser: true });
+    await requirementsDoc.create(
+      { projectId, metadata: null, actor: null, workspace: null },
+      { id: 'orders', title: 'Orders', content: '# Orders\n' },
+    );
+    const pins = `/api/projects/${projectId}/pins`;
+    const author = { 'x-test-user': 'author' };
+    const commenter = { 'x-test-user': 'commenter' };
+    const manager = { 'x-test-user': 'project-owner' };
+    const created = await reqJson<{ pin: WorkbenchPinDto }>('POST', pins, {
+      reqId: 'orders', screenId: 'pages/orders.html', layerLabel: 'Header', xPct: 20, yPct: 30,
+      body: 'Clarify the status', author: 'Display label supplied by the client',
+    }, author);
+    expect(created.status).toBe(201);
+    expect(created.body.pin).toMatchObject({ author: 'User author', authorMemberId: 'author' });
+    const target = `${pins}/${created.body.pin.id}`;
+    const reply = await reqJson('POST', `${target}/replies`, { body: 'Updated the status' }, commenter);
+    expect(reply.status).toBe(201);
+    expect(reply.body.reply).toMatchObject({ author: 'User commenter', authorMemberId: 'commenter' });
+    const resolved = await reqJson('PATCH', target, { resolved: true }, commenter);
+    expect(resolved.body.pin).toMatchObject({ resolved: true, body: 'Clarify the status' });
+    expect((await reqJson('PATCH', target, { body: 'Edited' }, commenter)).status).toBe(403);
+    expect((await reqJson('DELETE', target, undefined, commenter)).status).toBe(403);
+    const edited = await reqJson('PATCH', target, { body: 'Explain the status' }, author);
+    expect(edited.body.pin).toMatchObject({ resolved: true, body: 'Explain the status' });
+    expect((await reqJson('DELETE', target, undefined, manager)).status).toBe(200);
   });
 
   it('scopes imported group and pin IDs to their project', async () => {

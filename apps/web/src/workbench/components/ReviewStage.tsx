@@ -76,6 +76,7 @@ export interface ReviewStageProps {
   onOpenCompare?: () => void;
   onRetryFeishu?: () => void;
   onConfirmLock: (payload: ConfirmLockPayload) => void;
+  renderConfirmation?: (payload: ConfirmLockPayload, onClose: () => void) => ReactNode;
   ticketDrafts?: readonly DevTicketDraft[];
   devTickets?: readonly DevTicketItem[];
   onCreateDevTicket?: (draft: DevTicketDraft, provider: DevTicketProvider) => void;
@@ -280,6 +281,7 @@ export function ReviewStage({
   onOpenCompare,
   onRetryFeishu,
   onConfirmLock,
+  renderConfirmation,
   ticketDrafts = [],
   devTickets = [],
   onCreateDevTicket,
@@ -291,6 +293,7 @@ export function ReviewStage({
 }: ReviewStageProps): ReactElement {
   const [internalNote, setInternalNote] = useState('');
   const [internalMrReview, setInternalMrReview] = useState(false);
+  const [confirmation, setConfirmation] = useState<ConfirmLockPayload | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<DevTicketProvider>('gitlab_issue');
 
   const currentNote = note !== undefined ? note : internalNote;
@@ -687,14 +690,16 @@ export function ReviewStage({
           <button
             type="button"
             className="wb-btn-lock-primary"
-            disabled={isLocking || gateBlocked || !canLock}
-            onClick={() =>
-              onConfirmLock({
+            disabled={isLocking || gateBlocked || !canLock || confirmation !== null}
+            onClick={() => {
+              const payload = {
                 version: targetVersion,
                 note: currentNote.trim(),
                 mrReviewMode: currentMrReview,
-              })
-            }
+              };
+              if (renderConfirmation) setConfirmation(payload);
+              else onConfirmLock(payload);
+            }}
           >
             {isLocking
               ? locale === 'en'
@@ -706,6 +711,7 @@ export function ReviewStage({
                   ? `Confirm & Lock v${targetVersion} (Freeze Doc + Prototype)`
                   : `确认并锁定 v${targetVersion}（文档 + 原型共同冻结）`}
           </button>
+          {confirmation && renderConfirmation?.(confirmation, () => setConfirmation(null))}
         </section>
 
         {(ticketDrafts.length > 0 || devTickets.length > 0) && (

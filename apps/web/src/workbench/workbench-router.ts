@@ -85,9 +85,12 @@ export function parseWorkbenchRoute(pathname: string, search: string = ''): Work
 
   if (first === 'settings') {
     const rawSection = isFeishuReturnResult(params.get(FEISHU_RETURN_QUERY)) ? 'feishu' : params.get('section');
-    return isSettingsSection(rawSection)
-      ? { page: 'settings', section: rawSection }
-      : { page: 'settings' };
+    const projectId = params.get('projectId');
+    return {
+      page: 'settings',
+      ...(isSettingsSection(rawSection) ? { section: rawSection } : {}),
+      ...(projectId ? { projectId } : {}),
+    };
   }
 
   if (first === 'projects') {
@@ -187,9 +190,10 @@ export function buildWorkbenchPath(route: WorkbenchRoute): string {
     }
 
     case 'settings': {
-      if (!route.section) return '/settings';
-      const params = new URLSearchParams({ section: route.section });
-      return `/settings?${params.toString()}`;
+      const params = new URLSearchParams();
+      if (route.section) params.set('section', route.section);
+      if (route.projectId) params.set('projectId', route.projectId);
+      return params.size ? `/settings?${params.toString()}` : '/settings';
     }
   }
 }

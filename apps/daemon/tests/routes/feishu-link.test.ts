@@ -250,12 +250,29 @@ describe('od feishu', () => {
     const link = await cli(['link', '--method', 'oauth'], h.base);
     expect(link.code).toBe(0);
     expect(link.out).toContain('https://accounts.feishu.cn/authorize?s=1');
+    expect(h.calls.find((call) => call.req.path === '/link')?.req.body).toEqual({});
     const refused = await cli(['unlink'], h.base, { isTTY: false });
     expect(refused.code).toBe(2);
     expect(h.calls.filter((c) => c.req.method === 'DELETE')).toEqual([]);
     expect((await cli(['unlink', '--yes', '--json'], h.base)).code).toBe(0);
     expect(h.calls.filter((c) => c.req.method === 'DELETE')).toHaveLength(1);
     expect((await cli(['frob'], h.base)).code).toBe(2);
+  });
+
+  it('requests group-notification consent only when explicitly selected for OAuth', async () => {
+    const consent = { authorizeUrl: 'https://accounts.feishu.cn/authorize?s=1', expiresAt: '2026-11-19T00:10:00.000Z' };
+    const h = await start((req) => ({ status: 200, body: req.path === '/link' ? consent : STATUS }));
+    const status = await cli(['status'], h.base);
+    expect(status.out).toContain('feishu link --method oauth --group-notifications');
+
+    const optIn = await cli(['link', '--method', 'oauth', '--group-notifications', '--json'], h.base);
+    expect(optIn.code).toBe(0);
+    expect(JSON.parse(optIn.out)).toEqual(consent);
+    expect(h.calls[1]).toEqual({ key: CONTROL, req: { method: 'POST', path: '/link', body: { scopeGroups: ['im'] } } });
+
+    const qr = await cli(['link', '--method', 'qr', '--group-notifications'], h.base);
+    expect(qr).toMatchObject({ code: 2, err: expect.stringContaining('feishu link --method oauth') });
+    expect(h.calls).toHaveLength(2);
   });
 
   it('link (QR) prints the code, waits for the session and reports the result', async () => {

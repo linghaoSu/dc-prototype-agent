@@ -8,9 +8,11 @@ Native Hub tests, and the web tests and static build.
 
 Dispatch [Release](../../.github/workflows/release.yml) from `main`. Leave the
 version blank for a hosted image build and smoke test. Enter a new
-`vMAJOR.MINOR.PATCH` tag to publish. The workflow validates the commit, builds and
-smoke-tests the three Linux AMD64 images, and pushes them to GHCR. The published
-tag and the manifest commit identify the same source.
+`vMAJOR.MINOR.PATCH` tag to publish. The workflow runs validation, including the
+Workbench integration and browser suites, before building and smoke-testing
+the three Linux AMD64 images and pushing them to GHCR. The published tag and
+the manifest commit identify the same source. The deployed daemon reports the
+release version in `/api/health`.
 
 The `deployment-manifest.json` asset has schema version 1, repository, tag,
 source commit, platform, and digest references for `daemon`, `hub` and `agent`.

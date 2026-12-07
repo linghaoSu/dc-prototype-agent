@@ -1,4 +1,4 @@
-import type { AgentInfo, Project } from '@open-design/contracts';
+import type { AgentInfo, Project, WorkspaceCollabContext } from '@open-design/contracts';
 import { streamViaDaemon } from '../providers/daemon';
 import type { ChatMessage } from '../types';
 import type { WorkbenchAgentConfig } from './views/SupportViews';
@@ -197,6 +197,7 @@ export function buildDefaultScaffoldForDaemonProject(project: ProjectSummary): {
 
 export interface RunWorkbenchAiOptions {
   projectId: string;
+  workspaceContext?: WorkspaceCollabContext | null;
   conversationId?: string | null;
   agentProvider: AgentProviderId;
   prompt: string;
@@ -215,6 +216,7 @@ export interface RunWorkbenchAiOptions {
  */
 export async function runWorkbenchAiViaDaemon({
   projectId,
+  workspaceContext,
   conversationId,
   agentProvider,
   prompt,
@@ -252,6 +254,7 @@ export async function runWorkbenchAiViaDaemon({
   await streamViaDaemon({
     agentId: daemonAgentId,
     projectId,
+    ...(workspaceContext ? { workspaceContext } : {}),
     conversationId: conversationId ?? null,
     history,
     signal,

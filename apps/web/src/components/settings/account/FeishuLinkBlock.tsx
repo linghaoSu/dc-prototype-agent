@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@open-design/components';
-import type { FeishuLinkStatus, FeishuOnboardSession, FeishuReturnResult } from '@open-design/contracts';
+import type { FeishuLinkStartRequest, FeishuLinkStatus, FeishuOnboardSession, FeishuReturnResult } from '@open-design/contracts';
 
 import { useI18n } from '../../../i18n';
 import {
@@ -23,9 +23,12 @@ import { FeishuQrCode } from './FeishuQrCode';
 
 type Load = 'loading' | 'ready' | 'hidden' | 'failed';
 
+const GROUP_NOTIFICATION_SCOPE = 'im:chat:readonly';
+
 const KNOWN_SCOPES = {
   offline_access: 'settings.feishu.scope.offlineAccess',
   'contact:user.email:readonly': 'settings.feishu.scope.email',
+  [GROUP_NOTIFICATION_SCOPE]: 'settings.feishu.scope.chat',
 } as const;
 
 /** Never poll faster than this, whatever the server suggests. */
@@ -137,11 +140,12 @@ export function FeishuLinkBlock({ navigate, onStatusChange }: {
     if (open?.status === 'pending') await cancelFeishuOnboard(open.id).catch(() => undefined);
   }
 
-  async function startOauth() {
+  async function startOauth(input?: FeishuLinkStartRequest) {
+    if (busy) return;
     setBusy(true);
     setActionFailed(false);
     try {
-      const { authorizeUrl } = await startFeishuLink();
+      const { authorizeUrl } = await startFeishuLink(input);
       go(authorizeUrl);
     } catch {
       setActionFailed(true);
@@ -292,6 +296,19 @@ export function FeishuLinkBlock({ navigate, onStatusChange }: {
                 {t('settings.feishu.unlink')}
               </Button>
             </div>
+            {status.method === 'oauth' && oauthAvailable && !status.scopes.includes(GROUP_NOTIFICATION_SCOPE) ? (
+              <div className={`${styles.card} ${fs.card}`}>
+                <p className={fs.body}>{t('settings.feishu.groupNotifications.hint')}</p>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => void startOauth({ scopeGroups: ['im'] })}
+                >
+                  {t('settings.feishu.groupNotifications.authorize')}
+                </Button>
+              </div>
+            ) : null}
             {status.method === 'qr_app' && status.status === 'linked' ? (
               // specs/current/feishu-requirements.md §2: the second scan follows the link scan.
               <FeishuDocAccessBlock status={status} autoStart={returned === 'linked'} onChanged={refreshStatus} />

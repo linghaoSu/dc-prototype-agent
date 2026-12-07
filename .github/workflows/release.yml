@@ -46,6 +46,9 @@ jobs:
   validate:
     needs: source
     uses: ./.github/workflows/ci.yml
+    with:
+      workbench_e2e: true
+      workbench_browser: true
 
   images:
     name: Image (${{ matrix.role }})

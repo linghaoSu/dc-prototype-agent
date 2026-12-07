@@ -206,6 +206,8 @@ ENV CHROMIUM_USER_FLAGS="--no-sandbox --disable-gpu --disable-dev-shm-usage"
 USER open-design
 
 FROM multi-user-base AS multi-user
+ARG RELEASE_APP_VERSION
+ENV OD_APP_VERSION=${RELEASE_APP_VERSION}
 # Copy the payload only after runtime's SQLite smoke succeeds; OS layers stay cached.
 COPY --from=runtime --chown=open-design:open-design /app /app
 WORKDIR /app

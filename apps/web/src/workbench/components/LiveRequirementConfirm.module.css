@@ -1,0 +1,31 @@
+.root {
+  display: grid;
+  min-inline-size: 0;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+
+.root h4,
+.root p {
+  margin: 0;
+}
+
+.markdown {
+  max-block-size: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  padding: 12px;
+  background: var(--bg-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font: inherit;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 
 import type { FeishuConfig } from './config.js';
 import { createFeishuHttp, FeishuUnavailableError, type FeishuHttp, type FeishuHttpMethod } from './feishu-client.js';
-import type { FeishuLinkService } from './feishu-link-service.js';
+import { FEISHU_IM_CHAT_SCOPE, type FeishuLinkService } from './feishu-link-service.js';
 import type { FeishuTenantBrand } from './feishu-link-store.js';
 import { feishuHostsFor } from './feishu-user-auth.js';
 import type { AuditInput } from './store.js';
@@ -183,14 +183,27 @@ export class FeishuBotService {
     }
   }
 
-  private async tenantToken(userId: string, openUrl: string): Promise<string | null> {
+  private async groupNotificationToken(userId: string, chatId: string, openUrl: string): Promise<string | null> {
     const creds = await this.deps.links.appCredentials(userId);
-    let app: { appId: string; appSecret: string } | null = null;
-    if (creds.kind === 'ok') app = { appId: creds.appId, appSecret: creds.appSecret };
-    else if ((creds.kind === 'not_app_link' || creds.kind === 'not_linked') && this.deps.config.oauth) {
-      app = this.deps.config.oauth;
+    if (creds.kind === 'ok') return this.appTenantToken(creds, openUrl);
+
+    const { oauth } = this.deps.config;
+    if (!oauth || (creds.kind !== 'not_app_link' && creds.kind !== 'not_linked')) return null;
+
+    // Authorize the destination with the caller's user token before loading
+    // the shared app's tenant token.
+    const { token } = await this.userSession(userId, [FEISHU_IM_CHAT_SCOPE]);
+    const membership = await this.callOpenApi(
+      openUrl, token, 'GET', `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}/members/is_in_chat`,
+      { userIdForRefresh: userId, requireDataEnvelope: true },
+    );
+    if (membership.is_in_chat === false) {
+      throw new FeishuBotError('feishu_bot_invalid_target', { reason: 'not_group_member' });
     }
-    return app ? this.appTenantToken(app, openUrl) : null;
+    if (membership.is_in_chat !== true) {
+      throw new FeishuBotError('feishu_unavailable', { reason: 'invalid_membership_response' });
+    }
+    return this.appTenantToken(oauth, openUrl);
   }
 
   deploymentBotOpenId(): Promise<string> {
@@ -239,7 +252,13 @@ export class FeishuBotService {
     token: string,
     method: FeishuHttpMethod,
     path: string,
-    options: { query?: Record<string, string | number | undefined>; body?: unknown; userIdForRefresh?: string; scopeMode?: 'bot' | 'ticket' } = {},
+    options: {
+      query?: Record<string, string | number | undefined>;
+      body?: unknown;
+      userIdForRefresh?: string;
+      scopeMode?: 'bot' | 'ticket';
+      requireDataEnvelope?: boolean;
+    } = {},
   ): Promise<Record<string, unknown>> {
     this.assertEgressReady();
     const url = new URL(path, openUrl);
@@ -268,7 +287,11 @@ export class FeishuBotService {
     const body = asRecord(response.body);
     const code = num(body?.code);
     if (response.status >= 200 && response.status < 300 && (code === null || code === 0)) {
-      return asRecord(body?.data) ?? body ?? {};
+      const data = asRecord(body?.data);
+      if (options.requireDataEnvelope && (code !== 0 || data === null)) {
+        throw new FeishuBotError('feishu_unavailable', { reason: 'invalid_response' });
+      }
+      return data ?? body ?? {};
     }
 
     if (response.status === 429 || (code !== null && RATE_LIMIT_CODES.has(code))) {
@@ -414,7 +437,7 @@ export class FeishuBotService {
       throw new FeishuBotError('feishu_bot_invalid_target', { reason: 'invalid_chat_id' });
     }
     const openUrl = this.deps.config.openUrl;
-    const token = await this.tenantToken(userId, openUrl);
+    const token = await this.groupNotificationToken(userId, chatId, openUrl);
     if (!token) {
       throw new FeishuBotError('feishu_bot_unconfigured', { reason: 'missing_app_credentials' });
     }
@@ -438,7 +461,7 @@ export class FeishuBotService {
     userId: string,
     input: { pageSize?: number; pageToken?: string } = {},
   ): Promise<{ items: ImChatItem[]; pageToken: string | null }> {
-    const s = await this.userSession(userId, ['im:chat:readonly']);
+    const s = await this.userSession(userId, [FEISHU_IM_CHAT_SCOPE]);
     const data = await this.callOpenApi(s.openUrl, s.token, 'GET', '/open-apis/im/v1/chats', {
       query: { page_size: input.pageSize ?? 50, page_token: input.pageToken },
       userIdForRefresh: userId,

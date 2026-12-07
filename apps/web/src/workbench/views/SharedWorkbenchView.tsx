@@ -10,7 +10,7 @@ import '../workbench.css';
 
 function SharedRequirement({ share, locale }: { share: ShareLinkResolveResponse; locale: WorkbenchLocale }) {
   const status = share.status;
-  const publication = share.publicRequirement;
+  const publication = share.publicRequirement ?? share.teamRequirement;
   const isZh = locale === 'zh';
   const isTeamLink = share.shareLink.access === 'team';
   const [sections, setSections] = useState<RequirementSection[]>(() => {
@@ -137,9 +137,10 @@ export function SharedWorkbenchView({ token }: { token: string }) {
   const error = !loading && result && 'error' in result ? result.error : null;
   const missingPage = error?.code === 'FILE_NOT_FOUND';
   const isTeamLink = share?.shareLink.access === 'team';
-  const hasRequirement = Boolean(share?.status || share?.publicRequirement);
+  const hasRequirement = Boolean(share?.status || share?.publicRequirement || share?.teamRequirement);
   const previewTitle = isZh ? '切换原型页面' : 'Select prototype page';
-  const version = share?.publicRequirement?.version ?? (share?.status?.status === 'confirmed' ? share.status.current : null);
+  const version = share?.publicRequirement?.version ?? share?.teamRequirement?.version
+    ?? (share?.status?.status === 'confirmed' ? share.status.current : null);
   let message;
   switch (error?.status) {
     case 401:
@@ -147,6 +148,9 @@ export function SharedWorkbenchView({ token }: { token: string }) {
       break;
     case 403:
       message = isZh ? '你没有这个项目的访问权限。' : 'You do not have access to this project.';
+      break;
+    case 409:
+      message = isZh ? '请从已保存的项目版本重新创建团队分享链接。' : 'Create a new team share link from the saved project version.';
       break;
     case 404:
     case 410:
@@ -164,7 +168,7 @@ export function SharedWorkbenchView({ token }: { token: string }) {
         <div className="wb-shared-heading">
           <span className="wb-shared-brand">{DESIGN_LOOM_PRODUCT.name}</span>
           <h1>{share?.project.name ?? (isZh ? '工作台分享' : 'Workbench share')}</h1>
-          {(share?.publicRequirement || (isTeamLink && share?.status)) && (
+          {hasRequirement && (
             <span className="wb-chip wb-chip--subtle">{version ? `v${version}` : isZh ? '草稿' : 'Draft'}</span>
           )}
         </div>

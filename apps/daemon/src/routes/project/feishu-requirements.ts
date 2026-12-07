@@ -358,7 +358,7 @@ export function registerFeishuRequirementsRoutes(app: Express, deps: RegisterFei
   const confirmUrlFor = (projectId: string, reqId: string): string | undefined => {
     const origin = (deps.publicOrigin || deps.daemonUrl?.() || '').trim().replace(/\/$/, '');
     if (!/^https?:\/\//i.test(origin)) return undefined;
-    return `${origin}/requirements/confirm?project=${encodeURIComponent(projectId)}&req=${encodeURIComponent(reqId)}`;
+    return `${origin}/projects/${encodeURIComponent(projectId)}/req/${encodeURIComponent(reqId)}?mode=compare&version=draft`;
   };
 
   // ---- Preview before write (zero Feishu write mutations) --------------------------------

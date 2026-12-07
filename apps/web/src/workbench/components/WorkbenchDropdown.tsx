@@ -40,7 +40,9 @@ export const WorkbenchDropdown: React.FC<WorkbenchDropdownProps> = ({
   const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const listboxId = useId();
+  const valueId = `${listboxId}-value`;
 
   const selectedOption = useMemo(
     () => options.find((opt) => opt.value === value) ?? options[0] ?? null,
@@ -69,6 +71,10 @@ export const WorkbenchDropdown: React.FC<WorkbenchDropdownProps> = ({
     };
   }, [open]);
 
+  useEffect(() => {
+    if (open) optionRefs.current[highlightedIndex]?.focus();
+  }, [highlightedIndex, open]);
+
   const openMenu = () => {
     if (disabled || options.length === 0) return;
     const currentIdx = options.findIndex((opt) => opt.value === value && !opt.disabled);
@@ -96,9 +102,14 @@ export const WorkbenchDropdown: React.FC<WorkbenchDropdownProps> = ({
     }
   };
 
-  const handleTriggerKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (disabled) return;
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (event.key === 'Escape' && open) {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      triggerRef.current?.focus();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (!open) {
         openMenu();
@@ -122,12 +133,9 @@ export const WorkbenchDropdown: React.FC<WorkbenchDropdownProps> = ({
     <div
       ref={rootRef}
       className={`wb-dropdown ${className ?? ''}`.trim()}
-      onKeyDown={(event) => {
-        if (!open || event.key !== 'Escape') return;
-        event.preventDefault();
-        event.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
+      onKeyDown={handleKeyDown}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
     >
       <button
@@ -140,6 +148,7 @@ export const WorkbenchDropdown: React.FC<WorkbenchDropdownProps> = ({
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
         aria-label={ariaLabel}
+        aria-describedby={ariaLabel ? valueId : undefined}
         data-testid={testId}
         disabled={disabled}
         onClick={() => {
@@ -149,9 +158,8 @@ export const WorkbenchDropdown: React.FC<WorkbenchDropdownProps> = ({
             openMenu();
           }
         }}
-        onKeyDown={handleTriggerKeyDown}
       >
-        <span className="wb-dropdown-label">{selectedOption?.label ?? placeholder}</span>
+        <span id={valueId} className="wb-dropdown-label">{selectedOption?.label ?? placeholder}</span>
         <svg
           className="wb-dropdown-chevron"
           width="12"
@@ -183,8 +191,10 @@ export const WorkbenchDropdown: React.FC<WorkbenchDropdownProps> = ({
             return (
               <button
                 key={opt.value}
+                ref={(element) => { optionRefs.current[idx] = element; }}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={isSelected}
                 disabled={opt.disabled}
                 className={`wb-dropdown-option ${isSelected ? 'is-selected' : ''} ${

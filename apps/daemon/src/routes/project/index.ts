@@ -175,7 +175,7 @@ import { localPluginRegistryScope } from '../../plugins/local-source.js';
 import type { WorkspaceDirectoryFetchResult } from '../../collab/native-hub-workspace-context.js';
 import { requestPrincipal, type RunActor } from '../../auth/principal.js';
 import type { PreviewHolderAccessCheck, ProjectPreviewScopeHolder } from '../../services/project-preview-scopes.js';
-import { PREVIEW_HISTORY_VERSION_RE, PREVIEW_HISTORY_VERSIONS_MAX } from '../../services/project-preview-scopes.js';
+import { isPreviewDocumentLoad, PREVIEW_HISTORY_VERSION_RE, PREVIEW_HISTORY_VERSIONS_MAX } from '../../services/project-preview-scopes.js';
 import type { ProjectHistoryService } from '../../services/project-history/index.js';
 import { DAEMON_OWNED_HISTORY_FILES } from '../../services/project-history/repo.js';
 import { isProjectSpecOwnedPath } from '../../services/project-spec/paths.js';
@@ -6198,13 +6198,6 @@ export function registerProjectFileRoutes(app: Express, ctx: RegisterProjectFile
     return out;
   }
 
-  /** A load that renders a document (top-level page or frame), not a subresource. */
-  function isPreviewDocumentLoad(req: Request, relPath: string): boolean {
-    const dest = String(req.get('sec-fetch-dest') ?? '').toLowerCase();
-    if (dest === 'document' || dest === 'iframe' || dest === 'frame' || dest === 'embed' || dest === 'object') return true;
-    return /\.(?:html?|xhtml)$/iu.test(relPath);
-  }
-
   /**
    * Gate one load through a preview scope (B1). `local`/`daemon` holders keep
    * the data-plane gate against the scope's recorded workspace pair. A `user`
@@ -7451,7 +7444,7 @@ export function registerProjectFileRoutes(app: Express, ctx: RegisterProjectFile
         project.id,
         scope,
         view,
-        isPreviewDocumentLoad(req, historicalMatch ? historicalMatch[2]! : relPath),
+        isPreviewDocumentLoad(req.get('sec-fetch-dest'), historicalMatch ? historicalMatch[2]! : relPath),
       )) return;
       if (req.headers.origin === 'null') {
         res.header('Access-Control-Allow-Origin', '*');

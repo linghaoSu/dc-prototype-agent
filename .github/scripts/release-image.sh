@@ -2,8 +2,9 @@
 set -euo pipefail
 
 role=$1
+release_tag=${RELEASE_VERSION:-}
 case "$role" in
-  daemon) recipe=deploy/Dockerfile; target=(--target multi-user) ;;
+  daemon) recipe=deploy/Dockerfile; target=(--target multi-user --build-arg "RELEASE_APP_VERSION=${release_tag#v}") ;;
   hub) recipe=deploy/od-hub/Dockerfile; target=() ;;
   agent) recipe=deploy/agent-image/Dockerfile; target=() ;;
   *) echo "Unknown image role $role" >&2; exit 1 ;;

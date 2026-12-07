@@ -307,7 +307,10 @@ Settings → Account & keys → **Feishu** card (`FeishuLinkBlock`):
   "Authorize in the browser instead".
 - linked by QR → "Linked by QR · Feishu/Lark", the app id, "Unlink";
 - linked by OAuth → avatar, name, email (mismatch warning, link still works),
-  granted permissions in plain words, "Unlink";
+  granted permissions in plain words, "Unlink". Select **Authorize group
+  notifications** to add group access to an existing link. The CLI equivalent is
+  `designloom feishu link --method oauth --group-notifications`; open the
+  resulting URL and approve in Feishu.
 - needs re-authorization → explanation + "Re-authorize" (a new QR code, or
   the browser flow for OAuth links).
 
@@ -339,7 +342,7 @@ the needed `addons` rather than requesting everything now.
 | Slice | Needs | QR method | OAuth method |
 |---|---|---|---|
 | 1 link | identity | `open_id` from registration | `offline_access`, `contact:user.email:readonly` |
-| 2 notify | send to the user | the user's app: `im:message:send_as_bot` (tenant token) **[default template unverified]** | deployment app: `im:message:send_as_bot` |
+| 2 notify | send notifications | the user's app: `im:message:send_as_bot` (tenant token) **[default template unverified]** | deployment app: `im:message:send_as_bot`. Opt-in `im` group: `im:chat:readonly` (user token) to verify destination group membership. |
 | 3 read | docx, wiki, sheets, bitable, minutes as the user | user token via the CLI-style device authorization **[unverified]** | groups `docs` (`docx:document:readonly`, `wiki:wiki:readonly`), `sheets` (`sheets:spreadsheet:readonly`, `drive:drive:readonly`), `base` (`bitable:app:readonly`), `minutes` (`minutes:minutes:readonly`) |
 | 4 bot | p2p + group @ messages | the user's app: `im:message.p2p_msg:readonly`, `im:message.group_at_msg:readonly`, `im:chat:readonly`, events over long connection **[unverified for PersonalAgent]** | deployment app, same scopes |
 
@@ -374,6 +377,12 @@ tenant admin publish; create the optional Secret `design-loom-hub-feishu`
 (`FEISHU_APP_ID`, `FEISHU_APP_SECRET`); `FEISHU_REDIRECT_URI` is already in
 the overlay's hub ConfigMap. Runbook: `deploy/k8s/README-next.md` → "Feishu
 account linking".
+
+For shared-app group notifications, enable the app's bot capability and publish
+`im:message:send_as_bot` and the user permission `im:chat:readonly`. Add the bot
+to each destination group and give it permission to send messages. Each sender
+opts in through Settings or the CLI. The Hub uses their Feishu grant to verify
+group membership before sending.
 
 Configuration reference (hub env):
 

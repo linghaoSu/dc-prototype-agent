@@ -19,6 +19,13 @@ on:
         type: boolean
         default: false
   workflow_call:
+    inputs:
+      workbench_e2e:
+        type: boolean
+        default: false
+      workbench_browser:
+        type: boolean
+        default: false
 
 permissions:
   contents: read

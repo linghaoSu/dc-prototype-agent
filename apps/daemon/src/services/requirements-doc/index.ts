@@ -224,6 +224,30 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     return deps.multiUser && isGitLabBacked(ctx.metadata as never);
   }
 
+  function workLineKey(ctx: RequirementsDocContext): string {
+    return `${ctx.projectId}\u0000${hasTeam(ctx) ? ctx.actor?.hubUserId ?? 'local' : '*'}`;
+  }
+
+  // Serialize the SHA check, file writes, history, and readback for a draft.
+  // A GitLab member has a private working copy; a shared project has one queue per requirement.
+  const draftWriteTails = new Map<string, Promise<void>>();
+  function serializeDraftWrite<Args extends unknown[], Result>(
+    write: (ctx: RequirementsDocContext, ...args: Args) => Promise<Result>,
+  ) {
+    return async (ctx: RequirementsDocContext, ...args: Args): Promise<Result> => {
+      const key = `${workLineKey(ctx)}\u0000${ctx.reqId ?? REQUIREMENTS_MAIN_ID}`;
+      const previous = draftWriteTails.get(key) ?? Promise.resolve();
+      const next = previous.then(() => write(ctx, ...args));
+      const tail = next.then(() => undefined, () => undefined);
+      draftWriteTails.set(key, tail);
+      try {
+        return await next;
+      } finally {
+        if (draftWriteTails.get(key) === tail) draftWriteTails.delete(key);
+      }
+    };
+  }
+
   function teamRef(ctx: RequirementsDocContext): string {
     const g = (ctx.metadata as { gitlab?: { defaultBranch?: unknown } } | null)?.gitlab;
     return typeof g?.defaultBranch === 'string' && g.defaultBranch ? g.defaultBranch : 'main';
@@ -1018,7 +1042,7 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
       const metas = await Promise.all([...taken].filter(isValidRequirementId).map((id) => readMeta(ctx, id, view)));
       nextOrder = Math.max(0, ...metas.map((m) => m?.order ?? 0)) + 1;
     }
-    const effectiveGroup = group ?? (typeof groupId === 'string' ? groupId : undefined);
+    const effectiveGroup = groupId === null ? undefined : group ?? groupId;
     const meta: RequirementMeta = resumedMeta ?? {
       schema: 1,
       id: reqId,
@@ -1128,8 +1152,11 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     if (input.archived === true) next.archived = true;
     if (input.archived === false) delete next.archived;
     if (titleI18n !== undefined) next.titleI18n = titleI18n;
-    if (groupId !== undefined) {
-      if (groupId) next.groupId = groupId; else delete next.groupId;
+    if (groupId === null) {
+      delete next.groupId;
+      delete next.group;
+    } else if (groupId !== undefined) {
+      next.groupId = groupId;
     }
     if (sections !== undefined) next.sections = sections;
     if (draftPrototypeData !== undefined) next.draftPrototypeData = draftPrototypeData;
@@ -1201,8 +1228,11 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
           next.title = (titleI18n.zh || titleI18n.en).slice(0, REQUIREMENTS_LIMITS.maxTitleChars);
         }
       }
-      if (groupId !== undefined) {
-        if (groupId) next.groupId = groupId; else delete next.groupId;
+      if (groupId === null) {
+        delete next.groupId;
+        delete next.group;
+      } else if (groupId !== undefined) {
+        next.groupId = groupId;
       }
       if (sections !== undefined) next.sections = sections;
       if (draftPrototypeData !== undefined) next.draftPrototypeData = draftPrototypeData;
@@ -1230,11 +1260,6 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
 
   /** Work lines with a renumbering in progress (`projectId` + requester); runs there wait. */
   const renumbering = new Set<string>();
-  function renumberLockKey(ctx: RequirementsDocContext): string {
-    // Per user only where each user has their own line; a project everyone shares has one lock.
-    return `${ctx.projectId}\u0000${hasTeam(ctx) ? ctx.actor?.hubUserId ?? 'local' : '*'}`;
-  }
-
   /** At most this many files are moved by one renumbering (a requirement directory is small). */
   const REID_MAX_FILES = 2_000;
 
@@ -1391,7 +1416,7 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     if (reqId === REQUIREMENTS_MAIN_ID) throw new RequirementsDocError('REQ_INVALID_ID', 400, 'requirement main keeps its id');
     // Runs of this project's line wait while a renumbering moves files (`isRenumbering`), and a run already
     // in progress refuses it — checked again after the lock is taken, so a run that slipped in is seen.
-    const lockKey = renumberLockKey(ctx);
+    const lockKey = workLineKey(ctx);
     if (renumbering.has(lockKey)) throw new RequirementsDocError('REQ_REID_REFUSED', 409, 'another renumbering of this work is in progress', { reason: 'busy' });
     renumbering.add(lockKey);
     try {
@@ -1745,7 +1770,18 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     return clean;
   }
 
-  return { list, create, createFeishuIntakeDraft, update, saveDraft, status, version, preview, confirm, withdraw, restoreDraft, pages, projectPages, outlineFacts, digest, align, promptContext, designedFromSnapshot, loadVersions, reid, resolveRequirementId, relocations, retiredIds, feishuContext, saveFeishuBinding, isRenumbering: (ctx: RequirementsDocContext) => renumbering.has(renumberLockKey(ctx)), exists: (ctx: RequirementsDocContext, reqId: string) => (isValidRequirementId(reqId) ? exists(ctx, reqId) : Promise.resolve(false)), summary };
+  return {
+    list, create, createFeishuIntakeDraft,
+    update: serializeDraftWrite(update),
+    saveDraft: serializeDraftWrite(saveDraft),
+    restoreDraft: serializeDraftWrite(restoreDraft),
+    status, version, preview, confirm, withdraw, pages, projectPages, outlineFacts,
+    digest, align, promptContext, designedFromSnapshot, loadVersions, reid, resolveRequirementId,
+    relocations, retiredIds, feishuContext, saveFeishuBinding,
+    isRenumbering: (ctx: RequirementsDocContext) => renumbering.has(workLineKey(ctx)),
+    exists: (ctx: RequirementsDocContext, reqId: string) => (isValidRequirementId(reqId) ? exists(ctx, reqId) : Promise.resolve(false)),
+    summary,
+  };
 }
 
 export type RequirementsDocService = ReturnType<typeof createRequirementsDocService>;

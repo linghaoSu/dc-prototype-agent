@@ -38,6 +38,7 @@ clusterTest('persists Workbench settings and previews an imported project throug
   await mkdir(providerRoot, { recursive: true });
   const gitlabUserId = 4501;
   const outsiderId = 4502;
+  const reviewerId = 4503;
   const teamId = 7500;
   let browserUserId = gitlabUserId;
   const gitlab = await startFakeGitLab({
@@ -45,7 +46,7 @@ clusterTest('persists Workbench settings and previews an imported project throug
     validTokens: () => null,
     oauth: {
       browserUser: () => browserUserId,
-      users: [gitlabUserId, outsiderId].map((userId) => ({
+      users: [gitlabUserId, outsiderId, reviewerId].map((userId) => ({
         memberId: `mem-workbench-${userId}`,
         userId,
         username: `workbench-${userId}`,
@@ -57,7 +58,7 @@ clusterTest('persists Workbench settings and previews an imported project throug
   });
 
   try {
-    gitlab.addGroup({ id: teamId, fullPath: 'workbench-team', members: { [gitlabUserId]: 40 } });
+    gitlab.addGroup({ id: teamId, fullPath: 'workbench-team', members: { [gitlabUserId]: 40, [reviewerId]: 30 } });
     const runtime = await startNativeGitLabRuntime(browser, testInfo, gitlab.url, { locale: 'zh-CN' });
     try {
       const { page } = runtime;
@@ -184,7 +185,26 @@ clusterTest('persists Workbench settings and previews an imported project throug
           'x-od-workspace-id': team.workspaceId,
           'x-od-workspace-member-id': team.workspaceMemberId,
         };
-        const sharePath = await verifyTeamShare(page, testInfo, teamId, workspaceHeaders, teamHeaders);
+        const { sharePath, projectPath, linkId } = await verifyTeamShare(page, testInfo, teamId, workspaceHeaders, teamHeaders);
+        const reviewer = await browser.newContext({ baseURL: runtime.webUrl, locale: 'zh-CN' });
+        let scopedPreviewUrl: string | null = null;
+        try {
+          const reviewerPage = await reviewer.newPage();
+          browserUserId = reviewerId;
+          await reviewerPage.goto(`${AUTH_LOGIN_PATH}?next=${encodeURIComponent(sharePath)}`);
+          const reviewerSession = await reviewer.request.get('/api/auth/me');
+          expect(await reviewerSession.json()).toMatchObject({ principal: { kind: 'user', hubUserId: String(reviewerId) } });
+          const resolved = await reviewer.request.get(`/api${sharePath}`);
+          expect(resolved.ok(), await resolved.text()).toBeTruthy();
+          const shared = await resolved.json() as ShareLinkResolveResponse;
+          expect(shared).toMatchObject({ status: null, teamRequirement: { version: null, title: '模型管理' } });
+          expect(shared.teamRequirement?.markdown).toContain('按团队归属筛选模型。');
+          scopedPreviewUrl = shared.previewUrl;
+          await expect(reviewerPage.getByRole('region', { name: '需求文档' }).getByText('按团队归属筛选模型。')).toBeVisible({ timeout: T.long });
+          await expect(reviewerPage.frameLocator('iframe').getByRole('heading', { name: '模型列表' })).toBeVisible();
+        } finally {
+          await reviewer.close();
+        }
         const visitor = await browser.newContext({ baseURL: runtime.webUrl });
         try {
           const anonymous = await visitor.request.get(`/api${sharePath}`);
@@ -208,6 +228,10 @@ clusterTest('persists Workbench settings and previews an imported project throug
         } finally {
           await visitor.close();
         }
+        const revoked = await page.request.delete(`${projectPath}/share-links/${linkId}`, { headers: teamHeaders });
+        expect(revoked.ok(), await revoked.text()).toBeTruthy();
+        if (!scopedPreviewUrl) throw new Error('The team snapshot did not return a scoped preview URL');
+        expect((await page.request.get(scopedPreviewUrl)).status()).toBe(404);
       });
       expect(browserErrors).toEqual([]);
     } finally {
@@ -231,7 +255,9 @@ async function verifyPublicShare(owner: Page, visitor: Page, testInfo: TestInfo,
     expect(response.ok(), await response.text()).toBeTruthy();
   };
   await writeFile('index.html', `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/assets/share.css"><h1>${preview}</h1>`);
-  await writeFile('assets/share.css', 'h1 { font-style: italic; }');
+  await writeFile('assets/share.css', '@import "/assets/appearance/typography.css";');
+  await writeFile('assets/appearance/typography.css', 'h1 { font-style: italic; background-image: url(/assets/appearance/mark.svg); } h1::before { content: "url(/literal/example.svg)"; }');
+  await writeFile('assets/appearance/mark.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><circle cx="2" cy="2" r="1"/></svg>');
   const requirement = await owner.request.post(`${projectApi}/requirements`, { headers, data: {
     id: reqId, title, content: `# ${title}\n\n## 验收标准\n${publishedText}\n`,
   } });
@@ -261,6 +287,8 @@ async function verifyPublicShare(owner: Page, visitor: Page, testInfo: TestInfo,
   const otherPage = await visitor.request.get(`${publicApi}/files/details.html`);
   expect(otherPage.status()).toBe(404);
   await visitor.setViewportSize({ width: 1440, height: 900 });
+  const stylesheetImage = visitor.waitForResponse((response) => new URL(response.url()).pathname
+    === `${publicApi}/files/assets/appearance/mark.svg`, { timeout: T.long });
   await visitor.goto(shareLink.url);
   const doc = visitor.getByRole('region', { name: /^(需求文档|Requirement document)$/u });
   await expect(doc.getByText(publishedText)).toBeVisible({ timeout: T.long });
@@ -270,6 +298,8 @@ async function verifyPublicShare(owner: Page, visitor: Page, testInfo: TestInfo,
   const heading = frame.contentFrame().getByRole('heading', { name: preview });
   await expect(heading).toBeVisible();
   await expect(heading).toHaveCSS('font-style', 'italic');
+  expect((await stylesheetImage).ok()).toBeTruthy();
+  expect(await heading.evaluate((element) => window.getComputedStyle(element, '::before').content)).toBe('"url(/literal/example.svg)"');
   const visitorSession = await visitor.request.get('/api/auth/me');
   expect(visitorSession.ok()).toBeTruthy();
   expect(await visitorSession.json()).toMatchObject({ mode: 'multi-user', principal: null });
@@ -345,6 +375,16 @@ async function verifyTeamShare(page: Page, testInfo: TestInfo, teamId: number,
   }));
   expect(link.status(), await link.text()).toBe(201);
   const { shareLink } = await link.json() as ShareLinkResponse;
+  const edited = await withGitLabLeaseRetry(() => page.request.put(`${projectPath}/requirements/models/draft`, {
+    headers: teamHeaders,
+    data: { content: '# 模型管理\n\n分享后修改的本人草稿。\n' },
+  }));
+  expect(edited.ok(), await edited.text()).toBeTruthy();
+  const replacedPage = await withGitLabLeaseRetry(() => page.request.post(`${projectPath}/files`, {
+    headers: teamHeaders,
+    data: { name: 'index.html', content: '<!doctype html><meta charset="utf-8"><h1>分享后修改的模型列表</h1>' },
+  }));
+  expect(replacedPage.ok(), await replacedPage.text()).toBeTruthy();
   await page.goto(shareLink.url);
   const documentPane = page.getByRole('region', { name: '需求文档' });
   const prototypePane = page.getByRole('region', { name: '原型预览' });
@@ -374,7 +414,7 @@ async function verifyTeamShare(page: Page, testInfo: TestInfo, teamId: number,
   await expect(darkPreview).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(darkPreview.contentFrame().getByRole('heading', { name: '模型详情' })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('workbench-team-share-en-dark-1440x900.png'), animations: 'disabled' });
-  return shareLink.url;
+  return { sharePath: shareLink.url, projectPath, linkId: shareLink.id };
 }
 
 test('opens an imported HTML prototype from its project before a requirement exists', async ({ page }, testInfo) => {

@@ -21,13 +21,14 @@ import {
 
 import { projectCaptureRouteContext, type ProjectCaptureRouteAuthorityDeps } from '../spec-snapshots.js';
 import { workspaceResourceContextFromRequest } from '../../collab/workspace-resource-mutation.js';
+import { isGitLabBacked } from '../../projects.js';
 import { NativeWorkspaceAuthorityError } from '../../services/native-workspace-authority.js';
 import {
   RequirementsDocError,
   type RequirementsDocContext,
   type RequirementsDocService,
 } from '../../services/requirements-doc/index.js';
-import type { PublicWorkbenchSnapshot } from '../../services/workbench-public-share.js';
+import type { WorkbenchShareSnapshot } from '../../services/workbench-public-share.js';
 import {
   createFeatureGroup,
   createRequirementCheckpoint,
@@ -58,7 +59,12 @@ export interface RegisterProjectWorkbenchRoutesDeps extends ProjectCaptureRouteA
   callerDisplayName?: (req: Request) => string | null;
   callerUserId?: (req: Request) => string | null;
   awaitGitLabCloneReady?: (req: Request, project: { id: string; metadata?: unknown }) => Promise<void>;
-  captureShareSnapshot?: (context: RequirementsDocContext, project: { id: string; metadata?: Record<string, unknown> | null }, page?: string) => Promise<PublicWorkbenchSnapshot>;
+  captureShareSnapshot?: (
+    context: RequirementsDocContext,
+    project: { id: string; metadata?: Record<string, unknown> | null },
+    access: 'team' | 'public',
+    page?: string,
+  ) => Promise<WorkbenchShareSnapshot>;
 }
 
 const VALID_CHECKPOINT_TRIGGERS = new Set<DraftCheckpointTrigger>(['ai_chat', 'manual_edit', 'rollback', 'lock']);
@@ -118,6 +124,9 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
         : { mode: 'write' as const, capability: access };
       const workspace = await authorize(req, res, id, authOpts);
       if (workspace === false) return;
+      if (access === 'comment' && ctx.multiUser && (!workspace || !ctx.callerUserId?.(req))) {
+        return sendApiError(res, 403, 'FORBIDDEN', 'Commenting requires a verified project member.');
+      }
       if (project.metadata?.teamMirrorRevokedAt) {
         return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'not found');
       }
@@ -350,6 +359,13 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
 
   // ---- Pins & Reply Threads ----
 
+  const authorizePinEdit = (req: Request, res: Response, pin: { projectId: string; authorMemberId?: string }) => {
+    if (!ctx.multiUser || (pin.authorMemberId && pin.authorMemberId === ctx.callerUserId?.(req))) {
+      return true;
+    }
+    return authorize(req, res, pin.projectId, { mode: 'write', capability: 'rename' });
+  };
+
   app.get('/api/projects/:id/pins', handle('read', async (req, res, context) => {
     const reqId = typeof req.query.reqId === 'string' && req.query.reqId.trim() ? req.query.reqId.trim() : undefined;
     const screenId = typeof req.query.screenId === 'string' && req.query.screenId.trim() ? req.query.screenId.trim() : undefined;
@@ -397,8 +413,8 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     if (!(await ctx.requirementsDoc.exists(context, body.reqId))) {
       return sendApiError(res, 404, 'REQ_NOT_FOUND', 'requirement not found');
     }
-    const author = ctx.callerDisplayName?.(req)
-      ?? (typeof body.author === 'string' && body.author.trim() ? body.author.trim() : 'Local user');
+    const localAuthor = typeof body.author === 'string' && body.author.trim() ? body.author.trim() : 'Local user';
+    const author = ctx.callerDisplayName?.(req) ?? (ctx.multiUser ? 'Project member' : localAuthor);
     const authorMemberId = ctx.callerUserId?.(req) ?? null;
     const pin = createWorkbenchPin(ctx.db, context.projectId, {
       ...(typeof body.id === 'string' && body.id.trim() ? { id: body.id.trim() } : {}),
@@ -431,15 +447,13 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     const pinId = String(req.params.pinId ?? '').trim();
     if (!pinId) return sendApiError(res, 400, 'BAD_REQUEST', 'invalid pinId');
     const body = (req.body ?? {}) as Partial<WorkbenchPinUpdateRequest>;
-    if (
-      body.resolved === undefined
-      && body.body === undefined
-      && body.xPct === undefined
-      && body.yPct === undefined
-      && body.layerId === undefined
-      && body.layerLabel === undefined
-      && body.uiState === undefined
-    ) {
+    const editsContent = body.body !== undefined
+      || body.xPct !== undefined
+      || body.yPct !== undefined
+      || body.layerId !== undefined
+      || body.layerLabel !== undefined
+      || body.uiState !== undefined;
+    if (body.resolved === undefined && !editsContent) {
       return sendApiError(res, 400, 'BAD_REQUEST', 'nothing to change');
     }
     if (body.resolved !== undefined && typeof body.resolved !== 'boolean') {
@@ -463,6 +477,11 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     if (body.uiState !== undefined && typeof body.uiState !== 'string' && !isPlainRecord(body.uiState)) {
       return sendApiError(res, 400, 'BAD_REQUEST', 'uiState must be a string or object');
     }
+    if (editsContent && ctx.multiUser) {
+      const existing = getWorkbenchPin(ctx.db, context.projectId, pinId);
+      if (!existing) return sendApiError(res, 404, 'WORKBENCH_PIN_NOT_FOUND', 'pin not found');
+      if (await authorizePinEdit(req, res, existing) === false) return;
+    }
     const pin = updateWorkbenchPin(ctx.db, context.projectId, pinId, body);
     if (!pin) return sendApiError(res, 404, 'WORKBENCH_PIN_NOT_FOUND', 'pin not found');
     ctx.emitProjectEvent?.(context.projectId, {
@@ -484,8 +503,8 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     if (typeof body.body !== 'string' || !body.body.trim()) {
       return sendApiError(res, 400, 'BAD_REQUEST', 'body is required');
     }
-    const author = ctx.callerDisplayName?.(req)
-      ?? (typeof body.author === 'string' && body.author.trim() ? body.author.trim() : 'Local user');
+    const localAuthor = typeof body.author === 'string' && body.author.trim() ? body.author.trim() : 'Local user';
+    const author = ctx.callerDisplayName?.(req) ?? (ctx.multiUser ? 'Project member' : localAuthor);
     const authorMemberId = ctx.callerUserId?.(req) ?? null;
     const result = createWorkbenchPinReply(ctx.db, context.projectId, pinId, {
       body: body.body,
@@ -510,6 +529,7 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     if (!pinId) return sendApiError(res, 400, 'BAD_REQUEST', 'invalid pinId');
     const existing = getWorkbenchPin(ctx.db, context.projectId, pinId);
     if (!existing) return sendApiError(res, 404, 'WORKBENCH_PIN_NOT_FOUND', 'pin not found');
+    if (await authorizePinEdit(req, res, existing) === false) return;
     deleteWorkbenchPin(ctx.db, context.projectId, pinId);
     ctx.emitProjectEvent?.(context.projectId, {
       type: 'pin-changed',
@@ -555,19 +575,22 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     if (!(await ctx.requirementsDoc.exists(context, body.reqId))) {
       return sendApiError(res, 404, 'REQ_NOT_FOUND', 'requirement not found');
     }
-    let snapshot: PublicWorkbenchSnapshot | undefined;
+    let snapshot: WorkbenchShareSnapshot | undefined;
     if (body.publishPreview) {
       const workspace = workspaceResourceContextFromRequest(req);
       if (ctx.multiUser && (req.principal?.kind !== 'user' || !workspace || workspace === 'missing' || !workspace.canShareProjects)) {
         return sendApiError(res, 403, 'WORKSPACE_PROJECT_PERMISSION_DENIED', 'publishing a preview requires project sharing permission');
       }
-      if (!ctx.captureShareSnapshot) {
-        return sendApiError(res, 503, 'HISTORY_UNAVAILABLE', 'published project versions are unavailable');
-      }
-      snapshot = await ctx.captureShareSnapshot({ ...context, reqId: body.reqId }, project, body.screenId || undefined);
       if (body.expiresAt !== undefined && Date.parse(body.expiresAt) <= Date.now()) {
         return sendApiError(res, 400, 'BAD_REQUEST', 'a published preview must expire in the future');
       }
+    }
+    const shareSavedTeamContent = body.access === 'team' && ctx.multiUser && isGitLabBacked(project.metadata);
+    if (body.publishPreview || shareSavedTeamContent) {
+      if (!ctx.captureShareSnapshot) {
+        return sendApiError(res, 503, 'HISTORY_UNAVAILABLE', 'saved project versions are unavailable');
+      }
+      snapshot = await ctx.captureShareSnapshot({ ...context, reqId: body.reqId }, project, body.access, body.screenId || undefined);
     }
     const shareLink = createShareLink(ctx.db, context.projectId, {
       reqId: body.reqId,

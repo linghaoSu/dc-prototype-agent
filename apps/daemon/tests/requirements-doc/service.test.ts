@@ -7,6 +7,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   REQUIREMENTS_DOC_PATH,
@@ -22,7 +23,7 @@ import {
   type PublishResult,
 } from '@open-design/contracts';
 
-import { createRequirementsDocService, RequirementsDocError, type RequirementsDocContext, type RequirementsGitLabDeps } from '../../src/services/requirements-doc/index.js';
+import { createRequirementsDocService, RequirementsDocError, type RequirementsDocContext, type RequirementsDocServiceDeps, type RequirementsGitLabDeps } from '../../src/services/requirements-doc/index.js';
 import { isProjectSpecOwnedPath } from '../../src/services/project-spec/paths.js';
 
 const V1 = '# 订单审批\n\n## 背景与目标\n让主管在线审批订单。\n\n## 业务规则\n金额超过 1 万需要二级审批。\n';
@@ -46,7 +47,11 @@ const historyTitles: string[] = [];
 // The fake team version: which version files it holds (set by "merging").
 let teamFiles = new Map<string, string>();
 
-function service(opts: { team: boolean; beforeWrite?: (name: string) => void }) {
+function service(opts: {
+  team: boolean;
+  beforeWrite?: (name: string) => void;
+  files?: Pick<RequirementsDocServiceDeps, 'readProjectFile' | 'writeProjectFile'>;
+}) {
   return createRequirementsDocService({
     projectsRoot: root,
     multiUser: opts.team,
@@ -73,6 +78,7 @@ function service(opts: { team: boolean; beforeWrite?: (name: string) => void }) 
     } as never : null,
     recordHistory: async (_ctx, _paths, title) => { historyTitles.push(title); },
     openAnnotations: () => 2,
+    ...opts.files,
   });
 }
 
@@ -105,6 +111,12 @@ function fakeGitLab(level: number | null, policy: 'direct_merge' | 'requires_app
     },
   };
   return { gitlab, calls };
+}
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
 }
 
 async function writeDoc(text: string) {
@@ -158,6 +170,78 @@ describe('Feishu group intake drafts', () => {
 });
 
 describe('local project (no team version)', () => {
+  it('clears legacy feature group membership through both requirement editors', async () => {
+    const svc = service({ team: false });
+    const project = ctx(null, false);
+    const reqId = 'order-routing';
+    const requirement = { ...project, reqId };
+    await svc.create(project, { id: reqId, title: 'Order routing', group: 'orders', content: V1 });
+    expect(await svc.status(requirement)).toMatchObject({ groupId: 'orders' });
+    await svc.update(requirement, { groupId: null });
+    expect((await svc.status(requirement)).groupId).toBeUndefined();
+
+    await svc.update(requirement, { group: 'routing' });
+    expect(await svc.status(requirement)).toMatchObject({ groupId: 'routing' });
+    await svc.saveDraft(requirement, { groupId: null });
+    const { requirements } = await svc.list(project);
+    expect(requirements.find(({ id }) => id === reqId)).toBeDefined();
+    expect(requirements.find(({ id }) => id === reqId)?.groupId).toBeUndefined();
+  });
+
+  it('commits only one change when a rich draft save and PATCH share the same starting SHA', async () => {
+    // Keep main discoverable on disk while file I/O resolves in memory.
+    await writeDoc(V1);
+    const files = new Map<string, string>([[REQUIREMENTS_DOC_PATH, V1]]);
+    const writing = deferred();
+    const finishWrite = deferred();
+    let firstWrite = true;
+    const svc = service({
+      team: false,
+      files: {
+        readProjectFile: async (_root, _id, name) => {
+          const body = files.get(name);
+          if (body === undefined) throw new Error('Missing fixture file');
+          return { buffer: Buffer.from(body) };
+        },
+        writeProjectFile: async (_root, _id, name, body) => {
+          if (firstWrite) {
+            firstWrite = false;
+            writing.resolve();
+            await finishWrite.promise;
+          }
+          files.set(name, typeof body === 'string' ? body : body.toString('utf8'));
+        },
+      },
+    });
+    const context = ctx(null, false);
+    const expectedContentSha256 = requirementsContentSha(V1);
+    const save = svc.saveDraft(context, {
+      content: V2,
+      draftPrototypeData: { 'index.html': { limit: 5000 } },
+      expectedContentSha256,
+    });
+    await Promise.race([writing.promise, save]);
+    const patch = svc.update(context, {
+      content: V3,
+      draftPrototypeData: { 'index.html': { limit: 3000 } },
+      expectedContentSha256,
+    });
+    const results = Promise.allSettled([save, patch]);
+    // Let an unguarded PATCH reach its own write before the paused writer resumes.
+    await nextTurn();
+    finishWrite.resolve();
+
+    const [saved, rejected] = await results;
+    expect(saved).toMatchObject({ status: 'fulfilled', value: { contentSha256: requirementsContentSha(V2) } });
+    expect(rejected).toMatchObject({ status: 'rejected', reason: { code: 'REQ_DOC_CHANGED', status: 409 } });
+    expect(files.get(REQUIREMENTS_DOC_PATH)).toBe(V2);
+    expect(await svc.status(context)).toMatchObject({
+      contentSha256: requirementsContentSha(V2),
+      draftPrototypeData: { 'index.html': { limit: 5000 } },
+    });
+    expect(historyTitles).toEqual(['Update requirements draft']);
+  });
+
   it('authored before any page: none → draft → confirm directly → edit → v2 supersedes v1', async () => {
     const svc = service({ team: false });
     const c = ctx(null, false);
