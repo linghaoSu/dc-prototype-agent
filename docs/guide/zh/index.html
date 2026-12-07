@@ -55,8 +55,9 @@
       </figure>
       <h3>AI 代理与飞书</h3>
       <p>进入<strong>设置 → AI 代理</strong>，为自己的账号连接可用的代理。先用一条小的草稿改动验证连接，再生成完整原型。需要飞书同步时，先在<strong>飞书授权与机器人</strong>绑定账号，再回项目选择可写的同步目录。保存前核对目标位置。</p>
-      <p>飞书账号授权完成后，浏览器通过 OAuth 回调返回部署环境。启用机器人入站事件时，需要配置飞书服务器可访问的事件入口。文档写回由 Hub 主动请求飞书 API。</p>
-      <p>自托管环境需要配置 Hub 地址、获授权的 GitLab OAuth 回调、飞书回调及应用权限。凭据应通过部署环境的 Secret 管理。详见<a href="https://github.com/linghaoSu/dc-prototype-agent/blob/main/docs/deployment/self-hosted-hub.md">自托管 Hub 指南</a>和<a href="https://github.com/linghaoSu/dc-prototype-agent/blob/main/docs/deployment/multi-user.md">多用户部署指南</a>。</p>
+      <p>使用共享飞书应用时，在飞书开发者后台登记浏览器可访问、以 <code>/api/user/feishu/callback</code> 结尾的 HTTPS 地址，并将同一地址设为 <code>FEISHU_REDIRECT_URI</code>。如需接收群消息，另外配置飞书服务器可访问的 <code>/api/v1/feishu/events</code> 入口。详见<a href="https://github.com/linghaoSu/dc-prototype-agent/blob/main/docs/next/feishu.md#group-message-intake-receiver">群消息接入步骤</a>。</p>
+      <p>验证文档写回时，请 Hub 管理员将可写测试目录加入允许列表，将它选为项目同步目录，并确认试运行模式已关闭。Hub 会直接调用飞书 API。详见<a href="https://github.com/linghaoSu/dc-prototype-agent/blob/main/docs/next/feishu.md#before-first-use-writes-to-feishu">写回配置步骤</a>。验证群消息入站时，在测试群里 @ 机器人，确认草稿进入指定项目。</p>
+      <p>自托管环境需要配置 Hub 地址和获授权的 GitLab OAuth 回调。应用凭据应通过部署环境的 Secret 管理。详见<a href="https://github.com/linghaoSu/dc-prototype-agent/blob/main/docs/deployment/self-hosted-hub.md">自托管 Hub 指南</a>和<a href="https://github.com/linghaoSu/dc-prototype-agent/blob/main/docs/deployment/multi-user.md">多用户部署指南</a>。</p>
     </section>
 
     <section id="practice">
