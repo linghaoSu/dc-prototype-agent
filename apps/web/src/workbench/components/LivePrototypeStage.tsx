@@ -147,7 +147,12 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
   useEffect(() => {
     const area = previewArea.current;
     if (!hasPreview || !area) return;
-    setPreviewWidth(area.clientWidth);
+    const measure = () => setPreviewWidth(area.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
     const observer = new ResizeObserver(([entry]) => {
       if (entry) setPreviewWidth(entry.contentRect.width);
     });
