@@ -119,6 +119,7 @@ export type PrototypeScreenStatus = 'aligned' | 'outdated' | 'pending' | 'genera
 export interface PrototypeDependencyRef {
   reqId: string;
   appliedVersion: number | null;
+  appliedVersionAvailable?: boolean;
   sectionIds: string[];
 }
 

@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { APIResponse, Page, TestInfo } from '@playwright/test';
 import {
-  AUTH_LOGIN_PATH, projectFeishuTargetPath, projectRequirementFeishuCommentsPath, USER_FEISHU_PATH, USER_FEISHU_SPACES_PATH, userFeishuSpaceNodesPath,
+  AUTH_LOGIN_PATH, mergePageDesignedFrom, pageDesignedFromRecord, projectFeishuTargetPath, projectRequirementFeishuCommentsPath, USER_FEISHU_PATH, USER_FEISHU_SPACES_PATH, userFeishuSpaceNodesPath,
   WORKSPACE_DESIGN_SYSTEM_DEFAULT_PATH,
 } from '@open-design/contracts';
 import type {
@@ -1085,6 +1085,49 @@ test('shows current Feishu changes and only the affected prototype from the daem
     });
     expect(file.ok(), await file.text()).toBeTruthy();
   }
+
+  const aligned = await page.request.post(`${requirementPath}/pages/align`, {
+    data: { file: 'order-search.html' },
+  });
+  expect(aligned.ok(), await aligned.text()).toBeTruthy();
+  const prototypePath = `/projects/${projectId}?view=prototype`;
+  await page.goto(`${prototypePath}&screen=order-search.html`);
+  const dependencies = page.getByRole('navigation', { name: '关联需求' });
+  const inventory = page.getByRole('navigation', { name: '原型页面目录' });
+  const dependency = dependencies.getByRole('link', { name: '订单查询 v1' });
+  await expect(dependency).toBeVisible({ timeout: T.long });
+  await inventory.getByRole('button', { name: 'order-summary.html', exact: true }).click();
+  await expect(dependencies).toHaveCount(0);
+  await inventory.getByRole('button', { name: 'order-search.html', exact: true }).click();
+  const linkedDocument = `/projects/${projectId}/req/orders?mode=document&version=1&screen=order-search.html&tab=ai`;
+  await expect(dependency).toHaveAttribute('href', linkedDocument);
+  await dependency.click();
+  await expect(page).toHaveURL(new URL(linkedDocument, page.url()).href);
+  await expect(page.getByText('支持订单编号。', { exact: true })).toBeVisible({ timeout: T.long });
+  await page.goBack();
+  await expect(dependency).toBeVisible({ timeout: T.long });
+
+  const retired = await page.request.post(`${projectPath}/files`, {
+    data: {
+      name: 'retired-preview.html',
+      content: '<!doctype html><meta charset="utf-8"><p>订单旧原型</p>',
+      artifactManifest: {
+        kind: 'html', renderer: 'html', exports: ['html'],
+        metadata: {
+          designedFrom: mergePageDesignedFrom(undefined, [pageDesignedFromRecord({
+            reqId: 'orders', docVersion: 9, content: '# 已撤回的订单草案', at: '2026-01-01T00:00:00Z',
+          })]),
+        },
+      },
+    },
+  });
+  expect(retired.ok(), await retired.text()).toBeTruthy();
+  await page.goto(`${prototypePath}&screen=retired-preview.html`);
+  await expect(dependencies.getByRole('link', { name: /v9 不可用/ })).toHaveAttribute('href',
+    `/projects/${projectId}/req/orders?mode=document&version=1&screen=retired-preview.html&tab=ai`);
+  // Keep the synthetic retired dependency out of the Feishu impact check below.
+  const removed = await page.request.delete(`${projectPath}/files/retired-preview.html`);
+  expect(removed.ok(), await removed.text()).toBeTruthy();
 
   // The local browser runner has no Feishu credentials. Keep the prototype impact request on the daemon.
   await page.route(`**${requirementPath}`, async (route) => {

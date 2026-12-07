@@ -905,7 +905,10 @@ export interface RequirementsPagesResponse {
 export interface RequirementsProjectPage {
   file: string;
   state: RequirementsPageLinkState;
-  links: RequirementsPageLink[];
+  links: Array<RequirementsPageLink & {
+    /** For numbered dependencies, whether that visible version still has the recorded content. */
+    appliedVersionAvailable?: boolean;
+  }>;
 }
 
 /** `GET /api/projects/:id/requirements/pages[?file=]`: every linked page (or one), by page. */
