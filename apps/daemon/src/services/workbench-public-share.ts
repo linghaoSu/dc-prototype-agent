@@ -8,7 +8,7 @@ import {
 } from '@open-design/contracts';
 import { load } from 'cheerio';
 import { mimeFor } from '../projects.js';
-import type { ProjectHistoryService } from './project-history/index.js';
+import type { ProjectHistoryService, SavedProjectRevision } from './project-history/index.js';
 import type { RequirementsDocContext } from './requirements-doc/index.js';
 import { mapPrototypeCssUrls, MAX_PROTOTYPE_DEPENDENCY_BYTES, prototypeResources, resolvePrototypeResource } from './prototype-dependencies.js';
 
@@ -34,7 +34,7 @@ export class PublicWorkbenchSnapshotError extends Error {
 
 /** Capture from one immutable project version while the author is authorized. */
 export async function captureWorkbenchShareSnapshot(input: {
-  history: Pick<ProjectHistoryService, 'list' | 'files' | 'blob'>;
+  history: Pick<ProjectHistoryService, 'list' | 'files' | 'blob' | 'openSavedOwnRevision'>;
   project: { id: string; metadata?: Record<string, unknown> | null };
   context: RequirementsDocContext;
   status: RequirementsStatusResponse;
@@ -47,30 +47,39 @@ export async function captureWorkbenchShareSnapshot(input: {
     throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'Confirm a requirement version before publishing a preview.');
   }
 
-  // A team link captures the creator's saved work line. Public links select
-  // the published remote-tracking ref and can only expose confirmed content.
-  const gitlab = project.metadata?.gitlab as { defaultBranch?: string } | undefined;
-  const ref = access === 'public' && status.team ? gitlab?.defaultBranch || 'main' : null;
-  const readOptions = { actor: context.actor };
-  const line = await history.list(project, { ...readOptions, limit: 1, ...(ref ? { ref } : {}) });
-  if (access === 'team' && (!line.available || line.readOnly)) {
-    throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'The creator’s saved work line is unavailable. Open the project and retry.');
+  let revision: SavedProjectRevision;
+  if (access === 'team') {
+    const saved = await history.openSavedOwnRevision(project, context.actor);
+    if (!saved) {
+      throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'The creator’s saved work line is unavailable. Open the project and retry.');
+    }
+    revision = saved;
+  } else {
+    // Public links select the published team ref and can only expose confirmed content.
+    const gitlab = project.metadata?.gitlab as { defaultBranch?: string } | undefined;
+    const ref = status.team ? gitlab?.defaultBranch || 'main' : null;
+    const readOptions = { actor: context.actor };
+    const { current } = await history.list(project, { ...readOptions, limit: 1, ...(ref ? { ref } : {}) });
+    if (!current) throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'Save a project version before creating a preview link.');
+    const { files } = await history.files(project, current, readOptions);
+    revision = { files, blob: (name) => history.blob(project, current, name, readOptions) };
   }
-  const head = line.current;
-  if (!head) throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'Save a project version before creating a preview link.');
-  const revision = await history.files(project, head, readOptions);
   const entries = new Map(revision.files.map((file) => [file.name, file]));
-  const useDraft = access === 'team' && entries.has(status.path);
+  const useDraft = access === 'team' && status.contentSha256 !== null;
   const documentPath = useDraft ? status.path : confirmed?.path;
   const versionFile = documentPath ? entries.get(documentPath) : undefined;
   if (!versionFile || versionFile.size > MAX_SOURCE_BYTES) {
     throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'The requirement is unavailable in the saved project version.');
   }
-  const versionBlob = await history.blob(project, head, versionFile.name, readOptions);
+  const versionBlob = await revision.blob(versionFile.name);
   const source = versionBlob.buffer.toString('utf8');
   const markdown = useDraft ? normalizeRequirementsText(source)
     : confirmed ? decodeRequirementsVersionFile(source, confirmed.version, status.reqId)?.content ?? '' : '';
-  const version = confirmed && requirementsContentSha(markdown) === confirmed.contentSha256 ? confirmed.version : null;
+  const contentSha = requirementsContentSha(markdown);
+  if (useDraft && contentSha !== status.contentSha256) {
+    throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'The current draft does not match the saved work line. Save the project version and retry.');
+  }
+  const version = confirmed && contentSha === confirmed.contentSha256 ? confirmed.version : null;
   if (!markdown || (access === 'public' && version === null)) {
     throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'The saved requirement content is unavailable for this preview link.');
   }
@@ -94,7 +103,7 @@ export async function captureWorkbenchShareSnapshot(input: {
     if (files.size >= MAX_FILES || totalBytes + entry.size > MAX_PROTOTYPE_DEPENDENCY_BYTES || (text && entry.size > MAX_SOURCE_BYTES)) {
       throw new PublicWorkbenchSnapshotError(413, 'PAYLOAD_TOO_LARGE', 'The published preview exceeds the share size limit.');
     }
-    const { buffer } = await history.blob(project, head, name, readOptions);
+    const { buffer } = await revision.blob(name);
     totalBytes += buffer.length;
     files.set(name, { name, mime: /\.[cm]?js$/iu.test(name) ? 'text/javascript; charset=utf-8' : mimeFor(name), bytes: buffer });
     if (text) pending.push(...prototypeResources(name, buffer.toString('utf8')));

@@ -47,6 +47,8 @@ export interface OwnLineService {
   push(actor: RunActor, project: GitLabProjectRecord, opts: { versionId: string | null; trigger: OwnLinePushTrigger; ref?: string }): Promise<PushOutcome>;
   /** Work lines as of the last fetch; NO network. */
   listLines(actor: RunActor | null, project: GitLabProjectRecord): Promise<ProjectBranches>;
+  /** Resolve the current own ref from the actor and the daemon's recorded selection. */
+  currentBranch(actor: RunActor, projectId: string): OwnBranch;
   /** The repo handle whose `ref` is the actor's current own line (for reads/commits). */
   ownRepo(actor: RunActor, project: GitLabProjectRecord): Promise<RepoHandle>;
 }
@@ -64,14 +66,14 @@ export function createOwnLineService(deps: OwnLineDeps): OwnLineService {
     return readHead(deps.git, { ...repo, ref });
   }
 
-  function currentSlug(actor: RunActor, projectId: string): string {
+  function currentBranch(actor: RunActor, projectId: string): OwnBranch {
     const row = getProjectGitLabSync(deps.db, projectId, actor.hubUserId);
     const parsed = row?.currentRef ? parseOwnBranch(row.currentRef.replace(/^refs\/heads\//u, '')) : null;
-    return parsed && parsed.gitlabId === actor.gitlab?.id ? parsed.slug : 'main';
+    return ownBranchFor(actor, parsed && parsed.gitlabId === actor.gitlab?.id ? parsed.slug : 'main');
   }
 
   async function ensure(actor: RunActor, project: GitLabProjectRecord, slug?: string): Promise<{ ref: OwnBranch; created: boolean; repo: RepoHandle }> {
-    const own = ownBranchFor(actor, slug ?? currentSlug(actor, project.id));
+    const own = slug === undefined ? currentBranch(actor, project.id) : ownBranchFor(actor, slug);
     const clone = await deps.clones.ensureUserClone(actor, project);
     const repo: RepoHandle = { ...clone.repo, ref: own.ref, remote: { ...clone.repo.remote!, ownRef: own.ref } };
     const existing = await shaOf(repo, own.ref);
@@ -124,7 +126,7 @@ export function createOwnLineService(deps: OwnLineDeps): OwnLineService {
 
   async function push(actor: RunActor, project: GitLabProjectRecord, opts: { versionId: string | null; trigger: OwnLinePushTrigger; ref?: string }): Promise<PushOutcome> {
     await deps.verifyRepository?.(actor, project);
-    const own = opts.ref ? assertOwnBranchRef(actor, opts.ref) : ownBranchFor(actor, currentSlug(actor, project.id));
+    const own = opts.ref ? assertOwnBranchRef(actor, opts.ref) : currentBranch(actor, project.id);
     const { repo } = await ensure(actor, project, own.slug);
     const key = await lockKey(repo);
     return withRepoLock(key, async () => {
@@ -208,5 +210,5 @@ export function createOwnLineService(deps: OwnLineDeps): OwnLineService {
     return { team: { head: teamHead, updatedAt: row?.lastFetchAt ?? null }, mine, teammates };
   }
 
-  return { ensure, push, listLines, ownRepo };
+  return { ensure, push, listLines, currentBranch, ownRepo };
 }

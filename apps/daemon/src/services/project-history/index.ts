@@ -42,7 +42,7 @@ import {
   type FlowInternalAccessOptions,
 } from '../../projects.js';
 import { cloneRootFor } from '../gitlab/layout.js';
-import { GitLabRefError, isDefaultBranchName, ownBranchFor, parseOwnBranch, remoteTrackingRef } from '../gitlab/refs.js';
+import { assertOwnBranchRef, GitLabRefError, isDefaultBranchName, ownBranchFor, parseOwnBranch, remoteTrackingRef } from '../gitlab/refs.js';
 import { writeManagedProjectFileNoFollow } from '../execution-isolation/nofollow.js';
 import {
   GIT_TIMEOUTS,
@@ -239,12 +239,19 @@ export interface ProjectHistoryServiceOptions {
 export interface GitLabHistoryHooks {
   /** `metadata.gitlab.scaffold.state === 'ready'` (or a pre-F14d project with a real id). */
   isScaffoldReady: (project: HistoryProjectRecord) => boolean;
+  /** Resolve the current own ref from daemon state without opening or refreshing the clone. */
+  currentOwnRef?: (actor: RunActor, projectId: string) => string;
   /** Ensures the actor's own line locally (no network) and returns the repo handle whose `ref` is that line. */
   ownRepo: (actor: RunActor, project: HistoryProjectRecord) => Promise<RepoHandle>;
   /** Fire-and-forget push after a recorded version; failures are the hook's to report. */
   afterCommit?: (actor: RunActor, project: HistoryProjectRecord, versionId: string, trigger: 'run' | 'edit') => void;
   /** F14g §4.4: per-user clone repos for the maintenance sweep (staging-ref prune + gc). */
   externalRepos?: () => AsyncIterable<{ projectId: string; repo: RepoHandle; sweepStaging: () => Promise<string[]> }>;
+}
+
+export interface SavedProjectRevision {
+  files: ProjectFile[];
+  blob(path: string): Promise<{ buffer: Buffer; size: number }>;
 }
 
 export interface ProjectHistoryService {
@@ -274,6 +281,8 @@ export interface ProjectHistoryService {
   blob(project: HistoryProjectRecord, versionId: string, relPath: string, opts?: HistoryReadOptions): Promise<{ buffer: Buffer; size: number }>;
   /** F14e: every file of a version, shaped like the live listing (read-only views of another work line). */
   files(project: HistoryProjectRecord, versionId: string, opts?: HistoryReadOptions): Promise<ProjectVersionFilesResponse>;
+  /** Read one immutable revision from an already authorized and materialized own line. */
+  openSavedOwnRevision(project: HistoryProjectRecord, actor: RunActor | null): Promise<SavedProjectRevision | null>;
   compare(project: HistoryProjectRecord, from: string, to: string, opts?: HistoryReadOptions): Promise<ProjectHistoryCompareResponse>;
   restore(project: HistoryProjectRecord, versionId: string, opts: { path?: string | null; expectedCurrentVersionId?: string | null; actor?: RunActor | null }): Promise<RestoreProjectVersionResponse>;
   setEnabled(project: HistoryProjectRecord, enabled: boolean): Promise<{ mode: 'managed'; enabledAt: number } | null>;
@@ -1148,6 +1157,10 @@ export async function createProjectHistoryService(optionsIn: ProjectHistoryServi
     if (!(await commitExists(git, repo, versionId))) {
       throw new ProjectHistoryError('HISTORY_VERSION_NOT_FOUND', 404, 'version not found');
     }
+    return blobFromRepo(repo, versionId, rel);
+  }
+
+  async function blobFromRepo(repo: RepoHandle, versionId: string, rel: string) {
     const { buffer, entry } = await readBlob(git, repo, versionId, rel);
     return { buffer, size: entry.size };
   }
@@ -1165,6 +1178,10 @@ export async function createProjectHistoryService(optionsIn: ProjectHistoryServi
     if (!(await commitExists(git, repo, versionId))) {
       throw new ProjectHistoryError('HISTORY_VERSION_NOT_FOUND', 404, 'version not found');
     }
+    return filesFromRepo(project, repo, versionId);
+  }
+
+  async function filesFromRepo(project: HistoryProjectRecord, repo: RepoHandle, versionId: string): Promise<ProjectVersionFilesResponse> {
     const { summary } = await readCommit(readDeps, repo, versionId);
     const entries = await listTreeEntries(git, repo, versionId);
     const out: ProjectFile[] = [];
@@ -1183,6 +1200,19 @@ export async function createProjectHistoryService(optionsIn: ProjectHistoryServi
     }
     out.sort((a, b) => a.name.localeCompare(b.name));
     return { version: summary, files: out };
+  }
+
+  async function openSavedOwnRevision(project: HistoryProjectRecord, actor: RunActor | null): Promise<SavedProjectRevision | null> {
+    const hooks = options.gitlab;
+    if (!available || !actor?.gitlab || !hooks?.currentOwnRef || !hooks.isScaffoldReady(project)) return null;
+    const clone = await classify(project, actor);
+    if (clone.kind !== 'gitlab') return null;
+    const ref = assertOwnBranchRef(actor, hooks.currentOwnRef(actor, project.id)).ref;
+    const repo = { ...clone.repo, ref };
+    const versionId = await readHead(git, repo);
+    if (!versionId) return null;
+    const { files } = await filesFromRepo(project, repo, versionId);
+    return { files, blob: (name) => blobFromRepo(repo, versionId, checkPath(project, name)) };
   }
 
   async function compare(project: HistoryProjectRecord, from: string, to: string, opts: HistoryReadOptions = {}): Promise<ProjectHistoryCompareResponse> {
@@ -1461,6 +1491,7 @@ export async function createProjectHistoryService(optionsIn: ProjectHistoryServi
     fileHistory,
     blob,
     files,
+    openSavedOwnRevision,
     compare,
     restore,
     setEnabled,
