@@ -57,6 +57,7 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { listMessages } from './db.js';
+import { isWorkbenchRequirementConversation } from './services/workbench-conversation-scope.js';
 import { projectDir } from './projects.js';
 
 const SCHEMA_VERSION = 2;
@@ -195,17 +196,18 @@ export function exportProjectTranscript(
     // LLM to follow as a single sequence. db.listConversations sorts by
     // updated_at DESC for the sidebar; we re-sort here. When
     // `options.conversationId` is set the export is narrowed to that one
-    // conversation (the resume/handoff flow); otherwise every conversation
-    // in the project is exported.
+    // conversation (the resume/handoff flow); otherwise the project's shared
+    // conversations are exported. Personal Workbench threads stay in SQLite.
     const { conversationId } = options;
-    const conversations = db
+    const conversations = (db
       .prepare(
         `SELECT id, title, created_at AS createdAt, updated_at AS updatedAt
            FROM conversations
           WHERE project_id = ?${conversationId ? ' AND id = ?' : ''}
           ORDER BY created_at ASC`,
       )
-      .all(...(conversationId ? [projectId, conversationId] : [projectId])) as ConversationRow[];
+      .all(...(conversationId ? [projectId, conversationId] : [projectId])) as ConversationRow[])
+      .filter((conversation) => !isWorkbenchRequirementConversation(conversation.id));
 
     const messageStmt = db.prepare(
       `SELECT id, role, content, position,

@@ -1,4 +1,6 @@
 import type { Express, Request } from 'express';
+import { requestPrincipal } from '../../auth/principal.js';
+import { mayReadWorkbenchConversation } from '../../services/workbench-conversation-scope.js';
 import type {
   AnnotationSummaryResponse,
   PreviewComment,
@@ -213,10 +215,12 @@ export function registerProjectCommentRoutes(app: Express, ctx: RegisterProjectC
     deletePreviewComment,
     reorderPreviewComment,
   } = ctx.conversations;
-  const getRoutableConversation = (projectId: string, conversationId: string) => {
+  const getRoutableConversation = (req: Request, projectId: string, conversationId: string) => {
     if (isProjectCommentAnchorConversationId(conversationId)) return null;
     const conversation = getConversation(db, conversationId);
-    return conversation?.projectId === projectId ? conversation : null;
+    const principal = requestPrincipal(req);
+    const requesterId = principal.kind === 'user' ? principal.hubUserId : null;
+    return conversation?.projectId === projectId && mayReadWorkbenchConversation(conversation, requesterId) ? conversation : null;
   };
 
   function commentsAreProjectScoped(
@@ -442,7 +446,7 @@ export function registerProjectCommentRoutes(app: Express, ctx: RegisterProjectC
   // ---- Preview comments ----------------------------------------------------
 
   app.get('/api/projects/:id/conversations/:cid/comments', async (req, res) => {
-    const conv = getRoutableConversation(req.params.id, req.params.cid);
+    const conv = getRoutableConversation(req, req.params.id, req.params.cid);
     if (!conv) {
       return res.status(404).json({ error: 'conversation not found' });
     }
@@ -474,7 +478,7 @@ export function registerProjectCommentRoutes(app: Express, ctx: RegisterProjectC
   });
 
   app.post('/api/projects/:id/conversations/:cid/comments', async (req, res) => {
-    const conv = getRoutableConversation(req.params.id, req.params.cid);
+    const conv = getRoutableConversation(req, req.params.id, req.params.cid);
     if (!conv) {
       return res.status(404).json({ error: 'conversation not found' });
     }
@@ -614,7 +618,7 @@ export function registerProjectCommentRoutes(app: Express, ctx: RegisterProjectC
   app.patch(
     '/api/projects/:id/conversations/:cid/comments/:commentId',
     async (req, res) => {
-      const conv = getRoutableConversation(req.params.id, req.params.cid);
+      const conv = getRoutableConversation(req, req.params.id, req.params.cid);
       if (!conv) {
         return res.status(404).json({ error: 'conversation not found' });
       }
@@ -715,7 +719,7 @@ export function registerProjectCommentRoutes(app: Express, ctx: RegisterProjectC
   app.patch(
     '/api/projects/:id/conversations/:cid/comments/:commentId/anchor',
     async (req, res) => {
-      const conv = getRoutableConversation(req.params.id, req.params.cid);
+      const conv = getRoutableConversation(req, req.params.id, req.params.cid);
       if (!conv) {
         return res.status(404).json({ error: 'conversation not found' });
       }
@@ -761,7 +765,7 @@ export function registerProjectCommentRoutes(app: Express, ctx: RegisterProjectC
   app.patch(
     '/api/projects/:id/conversations/:cid/comments/:commentId/reorder',
     async (req, res) => {
-      const conv = getRoutableConversation(req.params.id, req.params.cid);
+      const conv = getRoutableConversation(req, req.params.id, req.params.cid);
       if (!conv) {
         return res.status(404).json({ error: 'conversation not found' });
       }
@@ -811,7 +815,7 @@ export function registerProjectCommentRoutes(app: Express, ctx: RegisterProjectC
   app.delete(
     '/api/projects/:id/conversations/:cid/comments/:commentId',
     async (req, res) => {
-      const conv = getRoutableConversation(req.params.id, req.params.cid);
+      const conv = getRoutableConversation(req, req.params.id, req.params.cid);
       if (!conv) {
         return res.status(404).json({ error: 'conversation not found' });
       }

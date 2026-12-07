@@ -21,6 +21,7 @@ import {
   isProjectCommentAnchorConversationId,
   listMessages,
 } from '../db.js';
+import { mayReadWorkbenchConversation } from './workbench-conversation-scope.js';
 
 type Db = Parameters<typeof getConversation>[0];
 
@@ -57,6 +58,7 @@ function chatRole(role: unknown): 'user' | 'assistant' | null {
 export async function resolveConversationReferences(input: {
   db: Db;
   raw: unknown;
+  requesterId?: string | null;
   /** Read gate for a referenced conversation's project; must not respond itself. */
   authorizeRead: (projectId: string) => Promise<'allowed' | 'denied' | 'unavailable'>;
 }): Promise<ConversationReferencesResolution> {
@@ -75,9 +77,9 @@ export async function resolveConversationReferences(input: {
     const conversation = isProjectCommentAnchorConversationId(reference.conversationId)
       ? null
       : getConversation(input.db, reference.conversationId) as {
-          id: string; projectId: string; title: string | null; owner?: { name: string | null };
+          id: string; projectId: string; title: string | null; owner?: { userId: string; name: string | null };
         } | null;
-    if (!conversation) return NOT_FOUND;
+    if (!conversation || !mayReadWorkbenchConversation(conversation, input.requesterId ?? null)) return NOT_FOUND;
     // An unreadable conversation answers exactly like a missing one, so a
     // reference cannot probe which conversations exist.
     if (!readable.has(conversation.projectId)) readable.set(conversation.projectId, await input.authorizeRead(conversation.projectId));

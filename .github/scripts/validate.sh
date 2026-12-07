@@ -19,6 +19,7 @@ case "$1" in
     pnpm --filter @open-design/daemon exec vitest run -c vitest.config.ts \
       tests/routes/requirements-rich-draft.test.ts \
       tests/routes/workbench-routes.test.ts \
+      tests/transcript-export.test.ts \
       tests/cli/workbench.test.ts \
       tests/gitlab/gitlab-api-issues.test.ts
     node deploy/ci/warm-browser.ts

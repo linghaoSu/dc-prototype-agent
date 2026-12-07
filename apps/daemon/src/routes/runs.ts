@@ -3,6 +3,7 @@ import type { Express, Request, Response } from 'express';
 import { requestPrincipal, type RunActor } from '../auth/principal.js';
 import type { ApiErrorCode } from '@open-design/contracts';
 import { resolveConversationReferences } from '../services/conversation-references.js';
+import { isWorkbenchRequirementConversation, mayReadWorkbenchConversation } from '../services/workbench-conversation-scope.js';
 import {
   CONVERSATION_RUN_MAINTAINER_ACCESS_LEVEL,
   OPEN_CONVERSATION_OWNERSHIP_GATE,
@@ -1173,6 +1174,7 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
     const resolved = await resolveConversationReferences({
       db,
       raw,
+      requesterId: conversationOwnership.requester(req)?.userId ?? null,
       authorizeRead: async (projectId) => {
         if (!ctx.authorizeProjectRequest) return 'allowed';
         // Probe the read gate without letting it answer: a denial must look
@@ -1890,6 +1892,12 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
     return { ok: true, workspaceScope: null };
   }
 
+  function mayReadRun(req: ApiRequest, run: ChatRun): boolean {
+    if (!isWorkbenchRequirementConversation(run.conversationId)) return true;
+    const conversation = getConversation(db, run.conversationId);
+    return Boolean(conversation && mayReadWorkbenchConversation(conversation, conversationOwnership.requester(req)?.userId ?? null));
+  }
+
   async function authorizeRunProject(
     req: ApiRequest,
     res: ApiResponse,
@@ -1899,6 +1907,10 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
       capability: 'writeFiles';
     },
   ): Promise<boolean> {
+    if (!mayReadRun(req, run)) {
+      sendApiError(res, 404, 'NOT_FOUND', 'run not found');
+      return false;
+    }
     if (!run.projectId || !ctx.authorizeProjectRequest) return true;
 
     // Once a run exists, status/stream/cancel are local lifecycle operations.
@@ -3568,6 +3580,7 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
     // Intersected with the projects `visibleRuns` already reveals: the query
     // itself is unscoped, and returning it raw would leak the ids of projects
     // this caller is not authorized to see.
+    visibleRuns = visibleRuns.filter((run) => mayReadRun(req, run));
     const visibleProjectIds = new Set(
       visibleRuns
         .map((run) => run.projectId)
@@ -3627,7 +3640,7 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
     type Candidate = Omit<ActiveProjectRun, 'projectName'>;
     const candidates = new Map<string, Candidate>();
     for (const run of design.runs.list({ status: 'active' }) as ChatRun[]) {
-      if (!run.projectId) continue;
+      if (!run.projectId || !mayReadRun(req, run)) continue;
       const previous = candidates.get(run.projectId);
       if (previous && previous.startedAt >= run.createdAt) continue;
       const startedBy = activeRunStarter(run);
@@ -3753,7 +3766,7 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
         === OPEN_DESIGN_PLUGIN_ID
         ? run.externalPluginAnalytics
         : null;
-    if (!run || !analytics) {
+    if (!run || !analytics || !mayReadRun(req, run)) {
       return sendApiError(
         res,
         404,

@@ -8,6 +8,7 @@ import type { RouteDeps } from '../../server-context.js';
 import type { BoundWorkspaceResourceMutationGate } from '../../collab/workspace-resource-mutation.js';
 import type { AuthorizeProjectRequest } from '../../collab/project-request-authority.js';
 import { OPEN_CONVERSATION_OWNERSHIP_GATE, type ConversationOwnershipGate } from '../../collab/conversation-ownership.js';
+import { mayReadWorkbenchConversation } from '../../services/workbench-conversation-scope.js';
 import { projectDocumentDeliveryMessageFields } from '../../runtimes/chat-run-records.js';
 import { TERMINAL_RUN_STATUSES } from '../../runtimes/runs.js';
 import { runHasLaterTaskRun, strategyTaskTurnsForRunIds } from '../../strategies/task-store.js';
@@ -136,8 +137,7 @@ export function registerProjectConversationRoutes(app: Express, ctx: RegisterPro
     ctx.authorizeProjectRequest ?? (async () => true);
   const conversationOwnership = ctx.conversationOwnership ?? OPEN_CONVERSATION_OWNERSHIP_GATE;
   const canReadConversation = (req: Request, conversation: { id: string; owner?: { userId: string } | null }) => {
-    if (!/^workbench-[a-f0-9]{40}$/u.test(conversation.id)) return true;
-    return (conversation.owner?.userId ?? null) === (conversationOwnership.requester(req)?.userId ?? null);
+    return mayReadWorkbenchConversation(conversation, conversationOwnership.requester(req)?.userId ?? null);
   };
   const getRoutableConversation = (req: Request, projectId: string, conversationId: string) => {
     if (isProjectCommentAnchorConversationId(conversationId)) return null;
