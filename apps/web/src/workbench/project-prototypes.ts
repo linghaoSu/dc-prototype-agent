@@ -26,6 +26,7 @@ export async function listLivePrototypeScreens(projectId: string, signal: AbortS
       previewMtime: file.mtime,
       projectId,
       reqId: links[0]?.reqId ?? 'main',
+      parentId: outline.get(file.name)?.parent ?? null,
       name: both(file.name),
       description: both(''),
       status: page?.state === 'stale' ? 'outdated' : page?.state === 'current' ? 'aligned' : 'pending',

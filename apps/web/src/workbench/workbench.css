@@ -4456,6 +4456,15 @@ dialog.wb-modal--share::backdrop {
   padding-inline-start: 12px;
 }
 
+.wb-project-inventory summary {
+  padding: 4px 6px;
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
 .wb-project-inventory-page {
   display: block;
   width: 100%;

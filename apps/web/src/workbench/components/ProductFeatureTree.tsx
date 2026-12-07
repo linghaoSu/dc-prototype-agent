@@ -92,14 +92,15 @@ export function ProjectPrototypeInventory({
 }: ProjectPrototypeInventoryProps) {
   const groupByRequirement = new Map(requirements.map((item) => [item.id, item.groupId]));
   const knownGroups = new Set(groups.map((group) => group.id));
-  const screensByGroup = new Map<string | undefined, PrototypeScreen[]>();
-  for (const screen of screens) {
+  const pagesByGroup = new Map<string | undefined, ScreenTreeNode[]>();
+  for (const branch of buildScreenHierarchy(screens)) {
+    const { screen } = branch;
     const groupId = [screen.reqId, ...screen.dependencies.map((ref) => ref.reqId)]
       .map((reqId) => groupByRequirement.get(reqId))
       .find((id) => id !== undefined && knownGroups.has(id));
-    const grouped = screensByGroup.get(groupId) ?? [];
-    grouped.push(screen);
-    screensByGroup.set(groupId, grouped);
+    const grouped = pagesByGroup.get(groupId) ?? [];
+    grouped.push(branch);
+    pagesByGroup.set(groupId, grouped);
   }
 
   const renderScreen = ({ screen, children }: ScreenTreeNode): ReactElement => (
@@ -115,9 +116,9 @@ export function ProjectPrototypeInventory({
       {children.length > 0 && <ul>{children.map(renderScreen)}</ul>}
     </li>
   );
-  const ungrouped = screensByGroup.get(undefined);
+  const ungrouped = pagesByGroup.get(undefined);
   const sections = groups.flatMap((group) => {
-    const entries = screensByGroup.get(group.id);
+    const entries = pagesByGroup.get(group.id);
     return entries ? [{ id: group.id, name: group.name[locale], entries }] : [];
   });
 
@@ -125,18 +126,18 @@ export function ProjectPrototypeInventory({
     <nav className="wb-tree-col wb-project-inventory" aria-label={locale === 'zh' ? '原型页面目录' : 'Prototype pages'}>
       {sections.map(({ id, name, entries }) => (
         <details key={id} open>
-          <summary className="wb-tree-group-summary">{name}</summary>
-          <ul>{buildScreenHierarchy(entries).map(renderScreen)}</ul>
+          <summary>{name}</summary>
+          <ul>{entries.map(renderScreen)}</ul>
         </details>
       ))}
       {ungrouped && (
         <details open>
-          <summary className="wb-tree-group-summary">
+          <summary>
             {sections.length === 0
               ? (locale === 'zh' ? '项目页面' : 'Project pages')
               : (locale === 'zh' ? '未分组页面' : 'Ungrouped pages')}
           </summary>
-          <ul>{buildScreenHierarchy(ungrouped).map(renderScreen)}</ul>
+          <ul>{ungrouped.map(renderScreen)}</ul>
         </details>
       )}
     </nav>
