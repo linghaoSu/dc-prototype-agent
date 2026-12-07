@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { APIResponse, Page, TestInfo } from '@playwright/test';
 import {
-  AUTH_LOGIN_PATH, pageDesignedFromRecord, projectFeishuTargetPath, projectRequirementFeishuCommentsPath, USER_FEISHU_PATH, USER_FEISHU_SPACES_PATH, userFeishuSpaceNodesPath,
+  AUTH_LOGIN_PATH, mergePageDesignedFrom, pageDesignedFromRecord, projectFeishuTargetPath, projectRequirementFeishuCommentsPath, USER_FEISHU_PATH, USER_FEISHU_SPACES_PATH, userFeishuSpaceNodesPath,
   WORKSPACE_DESIGN_SYSTEM_DEFAULT_PATH,
 } from '@open-design/contracts';
 import type {
@@ -1114,9 +1114,9 @@ test('shows current Feishu changes and only the affected prototype from the daem
       artifactManifest: {
         kind: 'html', renderer: 'html', exports: ['html'],
         metadata: {
-          designedFrom: pageDesignedFromRecord({
+          designedFrom: mergePageDesignedFrom(undefined, [pageDesignedFromRecord({
             reqId: 'orders', docVersion: 9, content: '# 已撤回的订单草案', at: '2026-01-01T00:00:00Z',
-          }),
+          })]),
         },
       },
     },
