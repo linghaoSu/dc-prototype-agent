@@ -1325,6 +1325,9 @@ test('saves Intake drafts, retries a Feishu write, and sends a design run for co
     confirm.click(),
   ]);
   expect(merged.ok(), await merged.text()).toBeTruthy();
+  await expect(page).toHaveURL(/\?mode=prototype/u);
+  await expect(page.getByText(/AI 代理执行失败/u)).toBeVisible({ timeout: T.long });
+  expect(writes).toHaveLength(4);
   const saved = await page.request.get(draftPath);
   expect(saved.ok(), await saved.text()).toBeTruthy();
   const savedStatus = await saved.json() as RequirementsStatusResponse;
