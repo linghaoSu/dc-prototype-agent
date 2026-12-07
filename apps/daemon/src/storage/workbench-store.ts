@@ -611,7 +611,7 @@ function mapShareLinkRow(row: DbRow): ShareLinkDto {
     id: String(row.id),
     token: String(row.token),
     projectId: String(row.project_id),
-    reqId: String(row.req_id),
+    ...(typeof row.req_id === 'string' && row.req_id ? { reqId: row.req_id } : {}),
     ...(typeof row.screen_id === 'string' && row.screen_id ? { screenId: row.screen_id } : {}),
     access: String(row.access) as ShareLinkAccess,
     url: String(row.url),
@@ -649,7 +649,7 @@ export function createShareLink(
     db.prepare(`
       INSERT INTO share_links (id, token, project_id, req_id, screen_id, access, url, expires_at, created_at, created_by)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, token, projectId, input.reqId, input.screenId ?? null, input.access, url, expiresAtMs, now, input.createdBy ?? null);
+    `).run(id, token, projectId, input.reqId ?? '', input.screenId ?? null, input.access, url, expiresAtMs, now, input.createdBy ?? null);
     if (input.snapshot) {
       const { version, title, markdown, pages, files } = input.snapshot;
       db.prepare(`DELETE FROM workbench_share_snapshots WHERE link_id IN (SELECT id FROM share_links WHERE expires_at <= ?)`)

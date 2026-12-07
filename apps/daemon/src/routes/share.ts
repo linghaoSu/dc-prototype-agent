@@ -81,7 +81,7 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
     const parameter = req.params.file;
     const name = Array.isArray(parameter) ? parameter.join('/') : String(parameter ?? '');
     const scopeId = req.params.scope === undefined ? undefined : String(req.params.scope);
-    if (link.shareLink.access === 'team') {
+    if (link.shareLink.access === 'team' && ctx.multiUser) {
       const view = scopeId ? teamSnapshotScopes.describe(link.shareLink.id, scopeId) : undefined;
       if (!scopeId || !view || view.holder.kind !== 'user') {
         return sendApiError(res, 404, 'FILE_NOT_FOUND', 'this preview scope is unavailable');
@@ -101,6 +101,9 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       }
     } else if (scopeId !== undefined) {
       return sendApiError(res, 404, 'FILE_NOT_FOUND', 'this preview scope is unavailable');
+    } else if (link.shareLink.access === 'team') {
+      if (ctx.isTeamAuthRequired?.(req)) return sendApiError(res, 401, 'UNAUTHORIZED', 'authentication required for team share link');
+      if (!(await ctx.authorizeProjectRequest(req, res, link.project.id, { mode: 'read', allowNavigationQuery: true }))) return;
     }
     const file = getShareSnapshotFile(db, link.shareLink.id, name);
     if (!file) return sendApiError(res, 404, 'FILE_NOT_FOUND', 'this preview file was not published');
@@ -166,7 +169,7 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       }
       const selectedPage = requested ?? pages.find((page) => page === 'index.html') ?? pages[0];
       let scopeId: string | undefined;
-      if (isTeamLink && selectedPage) {
+      if (isTeamLink && selectedPage && ctx.multiUser) {
         const principal = req.principal;
         const workspace = workspaceResourceContextFromRequest(req);
         if (principal?.kind !== 'user' || !workspace || workspace === 'missing') {
@@ -185,11 +188,11 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
         requirement: null,
         status: null,
         pages,
-        ...(isTeamLink ? { teamRequirement: document } : document.version !== null
-          ? { publicRequirement: { ...document, version: document.version } } : {}),
+        ...(shareLink.reqId && isTeamLink ? { teamRequirement: document } : {}),
+        ...(!isTeamLink && document.version !== null ? { publicRequirement: { ...document, version: document.version } } : {}),
         ...(selectedPage ? { selectedPage } : {}),
         previewUrl: selectedPage ? fileRoot(token, scopeId) + selectedPage.split('/').map(encodeURIComponent).join('/') : null,
-        ...(isTeamLink && selectedPage
+        ...(isTeamLink && selectedPage && shareLink.reqId
           ? { pins: listWorkbenchPins(db, project.id, { reqId: shareLink.reqId, screenId: selectedPage }) } : {}),
       };
       return res.json(payload);
@@ -207,7 +210,7 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
     const canReadWorkingTree = !ctx.multiUser || actor !== null;
     let requirement: RequirementSummary | null = null;
     let status: RequirementsStatusResponse | null = null;
-    if (canReadWorkingTree) {
+    if (canReadWorkingTree && shareLink.reqId) {
       const workspace = isTeamLink ? workspaceResourceContextFromRequest(req) : null;
       const reqCtx = {
         projectId: project.id,
@@ -260,7 +263,7 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       previewUrl,
       pages,
       ...(targetPage ? { selectedPage: targetPage } : {}),
-      ...(isTeamLink && canReadWorkingTree && targetPage ? {
+      ...(isTeamLink && canReadWorkingTree && targetPage && shareLink.reqId ? {
         pins: listWorkbenchPins(db, project.id, { reqId: shareLink.reqId, screenId: targetPage }),
       } : {}),
     };

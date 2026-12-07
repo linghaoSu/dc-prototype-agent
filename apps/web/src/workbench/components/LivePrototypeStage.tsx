@@ -25,6 +25,7 @@ interface LivePrototypeStageProps {
   annotations?: PrototypeAnnotations;
   aligning?: boolean;
   onAlign?: () => void;
+  onShare?: () => void;
 }
 
 const PIN_KEY_STEPS: Record<string, [number, number]> = {
@@ -109,7 +110,7 @@ function LivePinThread({ pin, locale, onClose, onReply, onToggleResolve }: LiveP
   );
 }
 
-export function LivePrototypeStage({ screen, locale, pagePicker, annotations, aligning = false, onAlign }: LivePrototypeStageProps) {
+export function LivePrototypeStage({ screen, locale, pagePicker, annotations, aligning = false, onAlign, onShare }: LivePrototypeStageProps) {
   const [result, setResult] = useState<{ projectId: string; file: string; mtime: number | undefined; url: string | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [keyboardPoint, setKeyboardPoint] = useState({ x: 50, y: 50 });
@@ -176,8 +177,11 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
     <section className="wb-live-prototype">
       <div className="wb-live-prototype-toolbar">
         {pagePicker ?? <strong>{screen.name[locale]}</strong>}
-        {(annotations || onAlign) && (
+        {(annotations || onAlign || onShare) && (
           <div className="wb-header-actions">
+            {onShare && <Button size="sm" variant="secondary" disabled={!current?.url} onClick={onShare}>
+              {isZh ? '分享原型' : 'Share prototype'}
+            </Button>}
             {onAlign && <Button size="sm" variant="secondary" disabled={aligning || !current?.url} onClick={onAlign}>
               {aligning ? (isZh ? '正在对齐…' : 'Aligning…') : (isZh ? '对齐需求' : 'Align')}
             </Button>}

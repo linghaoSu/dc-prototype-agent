@@ -25,6 +25,7 @@ import {
   patchArtifactManifestMetadata,
   readProjectFile,
   resolveProjectDir,
+  resolveProjectFilePath,
   writeProjectFile,
 } from '../projects.js';
 import { registerProjectFlowRoutes } from '../routes/project-flow.js';
@@ -41,6 +42,8 @@ import { createDevHandoffService } from '../services/dev-handoff/index.js';
 import { loadProjectFlowProvenanceKey } from '../services/project-flow-provenance-key.js';
 import { createProjectFlowService } from '../services/project-flow.js';
 import { captureWorkbenchShareSnapshot } from '../services/workbench-public-share.js';
+import { readBoundedProjectSourceBytes } from '../services/design-runtime/preview-source.js';
+import { MAX_PROTOTYPE_DEPENDENCY_BYTES } from '../services/prototype-dependencies.js';
 import { createProjectSpecService } from '../services/project-spec/index.js';
 import { createRequirementsDocService } from '../services/requirements-doc/index.js';
 import { createProjectOutlineService } from '../services/project-outline/index.js';
@@ -342,9 +345,20 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
       : host.projectActorForRequest(req)?.hubUserId ?? null,
     awaitGitLabCloneReady: (req, project) => host.gitlabWarm.ready(req, project),
     captureShareSnapshot: async (context, project, access, page) => {
-      const status = await requirementsDocService.status(context);
-      if (!status.team || access === 'team') await host.projectHistory.flushEdits(project.id, context.actor);
-      return captureWorkbenchShareSnapshot({ history: host.projectHistory, context, project, status, access, ...(page ? { page } : {}) });
+      const status = context.reqId ? await requirementsDocService.status(context) : null;
+      if (!status?.team || access === 'team') await host.projectHistory.flushEdits(project.id, context.actor);
+      return captureWorkbenchShareSnapshot({
+        history: host.projectHistory, context, project, status, access, ...(page ? { page } : {}),
+        openWorkingRevision: async () => ({
+          files: await listFiles(host.PROJECTS_DIR, project.id, { metadata: context.metadata, actor: context.actor }),
+          blob: async (name) => {
+            const { filePath } = await resolveProjectFilePath(host.PROJECTS_DIR, project.id, name, context.metadata, { actor: context.actor });
+            const root = resolveProjectDir(host.PROJECTS_DIR, project.id, context.metadata, { actor: context.actor });
+            const buffer = await readBoundedProjectSourceBytes(filePath, root, MAX_PROTOTYPE_DEPENDENCY_BYTES);
+            return { buffer, size: buffer.length };
+          },
+        }),
+      });
     },
   });
   // Project outline: files grouped by purpose; curation is the append-only log
