@@ -639,6 +639,25 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
   await expect(detailsPage).toHaveAttribute('aria-current', 'page');
   const detail = page.frameLocator('iframe[title="details.html"]');
   await expect(detail.getByRole('heading', { name: files[0][1] })).toBeVisible({ timeout: T.long });
+  const previewSize = page.getByRole('button', { name: /预览尺寸|Preview size/ });
+  const frameSize = () => detail.locator('body').evaluate(() => [window.innerWidth, window.innerHeight]);
+  await previewSize.click();
+  await page.getByRole('option', { name: /390 × 844/ }).click();
+  await expect.poll(frameSize).toEqual([390, 844]);
+  const freshPreview = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === `${projectApi}/preview-url` && url.searchParams.get('file') === files[0][0];
+  });
+  await page.getByRole('button', { name: /重新加载预览|Reload preview/ }).click();
+  expect((await freshPreview).ok()).toBeTruthy();
+  await expect(detail.getByRole('heading', { name: files[0][1] })).toBeVisible();
+  await expect.poll(frameSize).toEqual([390, 844]);
+  await previewSize.click();
+  await page.getByRole('option', { name: /1280 × 800/ }).click();
+  await expect.poll(frameSize).toEqual([1280, 800]);
+  await expect.poll(async () => (await page.locator('iframe[title="details.html"]').boundingBox())?.width ?? 0).toBeLessThan(1280);
+  await previewSize.click();
+  await page.getByRole('option', { name: /自适应|^Fit$/ }).click();
   const updated = await page.request.post(`${projectApi}/files`, {
     headers,
     data: { name: 'details.html', content: '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><h1>服务详情已更新</h1></html>' },
@@ -786,7 +805,9 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   expect(draft.status(), await draft.text()).toBe(201);
 
   const file = await page.request.post(`${projectPath}/files`, {
-    data: { name: 'index.html', content: `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><body><main style="min-height:180vh"><h1 id="order-query">${previewText}</h1><p>输入订单编号查询</p></main></body></html>` },
+    data: { name: 'index.html', content: `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+      <style>@media (max-width: 500px) { main { padding-top: 160px; } }</style>
+      <body><main style="min-height:180vh"><h1 id="order-query">${previewText}</h1><p>输入订单编号查询</p></main></body></html>` },
   });
   expect(file.ok(), await file.text()).toBeTruthy();
 
@@ -809,14 +830,18 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await expect(preview).toHaveAttribute('sandbox', 'allow-scripts', { timeout: T.long });
   const previewHeading = page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: previewText });
   await expect(previewHeading).toBeVisible({ timeout: T.long });
+  const pinPreviewSize = page.getByRole('button', { name: /预览尺寸|Preview size/ });
+  await pinPreviewSize.click();
+  await page.getByRole('option', { name: /1280 × 800/ }).click();
+  await expect.poll(() => previewHeading.evaluate(() => window.innerWidth)).toBe(1280);
   await page.getByRole('button', { name: /放置图钉|Place a pin/ }).click();
   const placePin = page.getByRole('button', { name: /在此处放置图钉|Place the pin here/ });
-  const placementArea = await placePin.boundingBox();
+  await expect(placePin).toBeFocused();
+  await expect(pinPreviewSize).toBeDisabled();
+  await expect(page.getByRole('button', { name: /重新加载预览|Reload preview/ })).toBeDisabled();
   const targetHeading = await previewHeading.boundingBox();
-  if (!placementArea || !targetHeading) throw new Error('The element pin placement area is unavailable');
-  await placePin.click({
-    position: { x: targetHeading.x - placementArea.x + 20, y: targetHeading.y - placementArea.y + 12 },
-  });
+  if (!targetHeading) throw new Error('The element pin placement area is unavailable');
+  await page.mouse.click(targetHeading.x + 20, targetHeading.y + targetHeading.height / 2);
   await page.getByPlaceholder(/输入针对该原型层级的修改批注|Write pin feedback/).fill(pinText);
   await page.getByRole('button', { name: /保存标点|Save Pin/ }).click();
   const marker = page.getByRole('button', { name: /图钉 #1|Pin #1/ });
@@ -830,6 +855,19 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
       uiState: expect.objectContaining({ anchor: expect.objectContaining({ elementId: 'order-query' }) }),
     })]),
   });
+  await pinPreviewSize.click();
+  await page.getByRole('option', { name: /390 × 844/ }).click();
+  await expect.poll(() => previewHeading.evaluate(() => window.innerWidth)).toBe(390);
+  await expect.poll(async () => {
+    const [pinBox, headingBox] = await Promise.all([marker.boundingBox(), previewHeading.boundingBox()]);
+    if (!pinBox || !headingBox) return false;
+    const x = pinBox.x + pinBox.width / 2;
+    const y = pinBox.y + pinBox.height / 2;
+    return x >= headingBox.x && x <= headingBox.x + headingBox.width
+      && y >= headingBox.y && y <= headingBox.y + headingBox.height;
+  }).toBe(true);
+  await pinPreviewSize.click();
+  await page.getByRole('option', { name: /自适应|^Fit$/ }).click();
   await previewHeading.evaluate((heading) => heading.ownerDocument.defaultView?.scrollTo(0, 250));
   await expect(marker).toHaveCount(0);
   await previewHeading.evaluate((heading) => heading.ownerDocument.defaultView?.scrollTo(0, 0));

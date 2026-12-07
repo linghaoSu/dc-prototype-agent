@@ -4502,12 +4502,46 @@ dialog.wb-modal--share::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   padding: 4px 12px;
   gap: 12px;
 }
 
 .wb-live-prototype-status {
   padding: 12px;
+}
+
+.wb-live-prototype-toolbar > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wb-live-prototype-actions {
+  flex-wrap: wrap;
+}
+
+.wb-live-prototype-viewport,
+.wb-live-prototype-frame-size {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 24rem;
+}
+
+.wb-live-prototype-frame-size.is-preset {
+  position: relative;
+  flex: 0 0 auto;
+  align-self: center;
+  min-height: 0;
+  overflow: clip;
+}
+
+.wb-live-prototype-frame-size.is-preset .wb-live-prototype-canvas {
+  position: absolute;
+  inset: 0 auto auto 0;
+  border: 0;
+  transform-origin: top left;
 }
 
 .wb-live-prototype-canvas {
