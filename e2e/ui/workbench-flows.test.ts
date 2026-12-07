@@ -1125,6 +1125,9 @@ test('shows current Feishu changes and only the affected prototype from the daem
   await page.goto(`${prototypePath}&screen=retired-preview.html`);
   await expect(dependencies.getByRole('link', { name: /v9 不可用/ })).toHaveAttribute('href',
     `/projects/${projectId}/req/orders?mode=document&version=1&screen=retired-preview.html&tab=ai`);
+  // Keep the synthetic retired dependency out of the Feishu impact check below.
+  const removed = await page.request.delete(`${projectPath}/files/retired-preview.html`);
+  expect(removed.ok(), await removed.text()).toBeTruthy();
 
   // The local browser runner has no Feishu credentials. Keep the prototype impact request on the daemon.
   await page.route(`**${requirementPath}`, async (route) => {
