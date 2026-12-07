@@ -626,60 +626,15 @@ function makeUniqueReqId(baseSlug: string, existing: readonly RequirementItem[])
   return `${candidate}-${n}`;
 }
 
-function buildInitialDraftSections(prompt: string, title: LocalizedText): RequirementSection[] {
-  const summary = prompt.trim();
-  return [
-    {
-      id: 'sec-goal',
-      key: 'goal',
-      title: { zh: '业务目标与背景', en: 'Goal & Background' },
-      body: {
-        zh: `围绕「${title.zh}」解决核心业务诉求：${summary}`,
-        en: `Address core objective for "${title.en}": ${summary}`,
-      },
-      keywords: ['goal', '目标', '背景'],
-    },
-    {
-      id: 'sec-rules',
-      key: 'rules',
-      title: { zh: '核心业务规则', en: 'Business Rules' },
-      body: {
-        zh: '1. 支持列表分页（默认 20 条/页，上限 100 条/页）与状态筛选。\n2. 关键配置变更需校验字段合法性并记录审计日志。',
-        en: '1. Support pagination (default 20 items/page, max 100 items/page) and status filters.\n2. Validate field constraints and record audit logs on config changes.',
-      },
-      keywords: ['rules', '规则', '校验'],
-    },
-    {
-      id: 'sec-edge-cases',
-      key: 'edge_cases',
-      title: { zh: '边界条件与异常处理', en: 'Edge Cases & Error Handling' },
-      body: {
-        zh: '1. 空列表展示引导状态；请求超时（> 5s）提供重试入口。\n2. 并发编辑冲突时提示差异并保留草稿。',
-        en: '1. Show empty-state guidance when no items match; provide retry on timeout (> 5s).\n2. Surface conflict diff and preserve draft on concurrent edits.',
-      },
-      keywords: ['edge_cases', '边界', '异常'],
-    },
-    {
-      id: 'sec-permissions',
-      key: 'permissions',
-      title: { zh: '角色权限控制', en: 'Permissions & Access' },
-      body: {
-        zh: '管理员可执行新增、编辑与发布确认；普通成员仅可查看与发表评审批注。',
-        en: 'Admins can create, edit, and confirm releases; members have read and comment access.',
-      },
-      keywords: ['permissions', '权限', '角色'],
-    },
-    {
-      id: 'sec-acceptance',
-      key: 'acceptance',
-      title: { zh: '验收标准 (AC)', en: 'Acceptance Criteria' },
-      body: {
-        zh: '1. 主流程在桌面与窄屏下均可完整操作。\n2. 飞书同步与原型预览数据保持一致。',
-        en: '1. Primary flow completes cleanly on desktop and compact viewports.\n2. Feishu sync and prototype fixture data stay aligned.',
-      },
-      keywords: ['acceptance', '验收', 'AC'],
-    },
-  ];
+function buildInitialDraftSections(prompt: string): RequirementSection[] {
+  const description = prompt.trim();
+  return [{
+    id: 'sec-goal',
+    key: 'goal',
+    title: { zh: '需求描述', en: 'Requirement description' },
+    body: { zh: description, en: description },
+    keywords: ['goal', '目标', '背景'],
+  }];
 }
 
 /**
@@ -744,8 +699,8 @@ export function buildIntakeProposal(
     targetGroupId = bestReq.groupId;
     proposedReqId = bestReq.id;
     rationale = {
-      zh: `输入语义与现有需求「${bestReq.title.zh}」高度重合，建议合并迭代草稿以保持上下文连贯。`,
-      en: `Prompt overlaps strongly with existing requirement "${bestReq.title.en}"; merging into its draft preserves context.`,
+      zh: `描述中的词与需求「${bestReq.title.zh}」匹配。请确认是否把本次补充加入该需求。`,
+      en: `Terms in your description match "${bestReq.title.en}". Confirm whether to add this input to that requirement.`,
     };
   } else if (bestGroup && bestGroupScore >= 1) {
     recommendedStrategy = 'new_in_group';
@@ -765,8 +720,8 @@ export function buildIntakeProposal(
     };
     proposedReqId = makeUniqueReqId(groupSlug, requirements);
     rationale = {
-      zh: '未命中现有功能模块，建议新建功能组并创建对应需求与飞书目录节点。',
-      en: 'No existing feature group matched closely; creating a new group and requirement is recommended.',
+      zh: '未找到匹配的分组。你可以补充描述、手动选择已有分组，或创建新分组。',
+      en: 'No feature group matched. Add more detail, choose an existing group, or create a new group.',
     };
   }
 
@@ -784,7 +739,7 @@ export function buildIntakeProposal(
     proposedReqId,
     feishuFolder,
     rationale,
-    draftSections: buildInitialDraftSections(prompt, proposedTitle),
+    draftSections: buildInitialDraftSections(prompt),
     references: matchSmartReferences(prompt, screens, targetReqId, undefined, {
       currentProjectId: project.id,
       ...refContext,

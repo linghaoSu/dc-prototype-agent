@@ -389,7 +389,13 @@ describe('checkpoint-store: smart references & intake proposal', () => {
     expect(newGroupProposal.recommendedStrategy).toBe('new_group');
     expect(newGroupProposal.newGroupName).toBeDefined();
     expect(newGroupProposal.feishuFolder).toBe('云原生控制面 / 需求草稿');
-    expect(newGroupProposal.draftSections).toHaveLength(5);
+    expect(newGroupProposal.draftSections).toMatchObject([{
+      key: 'goal',
+      body: {
+        zh: 'Build billing invoice reconciliation dashboard',
+        en: 'Build billing invoice reconciliation dashboard',
+      },
+    }]);
     expect(newGroupProposal.references.length).toBeGreaterThanOrEqual(2);
   });
 });
