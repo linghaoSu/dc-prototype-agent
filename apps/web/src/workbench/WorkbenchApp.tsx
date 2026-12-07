@@ -1477,6 +1477,17 @@ function WorkbenchSurface({
   const projectPreviewStatus = skipRemoteHydration || activeScreen ? 'ready'
     : prototypeListResult?.projectId === activeProjectId ? prototypeListResult.status : 'loading';
   const showProjectInventory = projectPreviewStatus === 'ready' && projectScreens.length > 0;
+  const projectPrototypeDependencies = route.page === 'project' && route.view === 'prototype' && activeScreen
+    ? activeScreen.dependencies.flatMap(({ reqId, appliedVersion }) => {
+      const requirement = projectRequirements.find((item) => item.id === reqId);
+      if (!requirement) return [];
+      const href = buildWorkbenchPath({
+        page: 'requirement', projectId: activeProject.id, reqId, mode: 'document',
+        version: appliedVersion ?? 'draft', screenId: activeScreen.id, contextTab: 'ai',
+      });
+      return [{ reqId, title: requirement.title[locale], appliedVersion, href }];
+    })
+    : [];
 
   const boundPrototypeDataForVersion = useMemo(() => {
     if (activeVersion === 'draft') {
@@ -2731,6 +2742,17 @@ function WorkbenchSurface({
                   setPrototypeListResult(null);
                   refreshLivePrototypes(prototypeProjectId);
                 }}>{isZh ? '重试读取原型' : 'Retry loading prototypes'}</button>
+              )}
+              {projectPrototypeDependencies.length > 0 && (
+                <nav className="wb-project-dependencies" aria-label={isZh ? '关联需求' : 'Linked requirements'}>
+                  <span>{isZh ? '关联需求' : 'Linked requirements'}</span>
+                  {projectPrototypeDependencies.map(({ reqId, title, appliedVersion, href }) => (
+                    <a key={reqId} className="wb-chip-btn" href={href}>
+                      <span>{title}</span>
+                      <span>{appliedVersion === null ? (isZh ? '草稿' : 'Draft') : `v${appliedVersion}`}</span>
+                    </a>
+                  ))}
+                </nav>
               )}
               {projectPreviewStatus === 'ready' && (
                 <LivePrototypeStage

@@ -4446,6 +4446,34 @@ dialog.wb-modal--share::backdrop {
   overflow-y: auto;
 }
 
+.wb-project-dependencies {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: 6px 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.wb-project-dependencies .wb-chip-btn {
+  height: auto;
+  min-height: 26px;
+  max-width: 100%;
+  padding-block: 3px;
+  text-decoration: none;
+}
+
+.wb-project-dependencies .wb-chip-btn span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wb-project-dependencies + .wb-live-prototype {
+  flex: 1;
+  height: auto;
+}
+
 .wb-project-inventory ul {
   list-style: none;
   padding: 0;

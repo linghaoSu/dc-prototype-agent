@@ -1086,6 +1086,26 @@ test('shows current Feishu changes and only the affected prototype from the daem
     expect(file.ok(), await file.text()).toBeTruthy();
   }
 
+  const aligned = await page.request.post(`${requirementPath}/pages/align`, {
+    data: { file: 'order-search.html' },
+  });
+  expect(aligned.ok(), await aligned.text()).toBeTruthy();
+  const prototypePath = `/projects/${projectId}?view=prototype&screen=order-summary.html`;
+  await page.goto(prototypePath);
+  const dependencies = page.getByRole('navigation', { name: '关联需求' });
+  await expect(page.frameLocator('iframe[title="order-summary.html"]').getByText('订单原型')).toBeVisible();
+  await expect(dependencies).toHaveCount(0);
+  await page.getByRole('navigation', { name: '原型页面目录' })
+    .getByRole('button', { name: 'order-search.html', exact: true }).click();
+  const dependency = dependencies.getByRole('link', { name: '订单查询 v1' });
+  const linkedDocument = `/projects/${projectId}/req/orders?mode=document&version=1&screen=order-search.html&tab=ai`;
+  await expect(dependency).toHaveAttribute('href', linkedDocument);
+  await dependency.click();
+  await expect(page).toHaveURL(new URL(linkedDocument, page.url()).href);
+  await expect(page.getByText('支持订单编号。', { exact: true })).toBeVisible({ timeout: T.long });
+  await page.goBack();
+  await expect(dependency).toBeVisible({ timeout: T.long });
+
   // The local browser runner has no Feishu credentials. Keep the prototype impact request on the daemon.
   await page.route(`**${requirementPath}`, async (route) => {
     const response = await route.fetch();
