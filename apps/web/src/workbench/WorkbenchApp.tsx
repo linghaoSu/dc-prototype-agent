@@ -1478,14 +1478,19 @@ function WorkbenchSurface({
     : prototypeListResult?.projectId === activeProjectId ? prototypeListResult.status : 'loading';
   const showProjectInventory = projectPreviewStatus === 'ready' && projectScreens.length > 0;
   const projectPrototypeDependencies = route.page === 'project' && route.view === 'prototype' && activeScreen
-    ? activeScreen.dependencies.flatMap(({ reqId, appliedVersion }) => {
+    ? activeScreen.dependencies.flatMap(({ reqId, appliedVersion, appliedVersionAvailable }) => {
       const requirement = projectRequirements.find((item) => item.id === reqId);
       if (!requirement) return [];
+      const unavailable = appliedVersion !== null && appliedVersionAvailable === false;
+      const targetVersion = unavailable ? requirement.currentVersion : appliedVersion;
       const href = buildWorkbenchPath({
         page: 'requirement', projectId: activeProject.id, reqId, mode: 'document',
-        version: appliedVersion ?? 'draft', screenId: activeScreen.id, contextTab: 'ai',
+        version: targetVersion ?? 'draft', screenId: activeScreen.id, contextTab: 'ai',
       });
-      return [{ reqId, title: requirement.title[locale], appliedVersion, href }];
+      const versionLabel = appliedVersion === null ? (isZh ? '草稿' : 'Draft')
+        : unavailable ? (isZh ? `v${appliedVersion} 不可用，打开当前需求` : `v${appliedVersion} unavailable. Open current requirement`)
+          : `v${appliedVersion}`;
+      return [{ reqId, title: requirement.title[locale], versionLabel, href }];
     })
     : [];
 
@@ -2746,10 +2751,10 @@ function WorkbenchSurface({
               {projectPrototypeDependencies.length > 0 && (
                 <nav className="wb-project-dependencies" aria-label={isZh ? '关联需求' : 'Linked requirements'}>
                   <span>{isZh ? '关联需求' : 'Linked requirements'}</span>
-                  {projectPrototypeDependencies.map(({ reqId, title, appliedVersion, href }) => (
+                  {projectPrototypeDependencies.map(({ reqId, title, versionLabel, href }) => (
                     <a key={reqId} className="wb-chip-btn" href={href}>
                       <span>{title}</span>
-                      <span>{appliedVersion === null ? (isZh ? '草稿' : 'Draft') : `v${appliedVersion}`}</span>
+                      <span>{versionLabel}</span>
                     </a>
                   ))}
                 </nav>

@@ -34,6 +34,7 @@ export async function listLivePrototypeScreens(projectId: string, signal: AbortS
       dependencies: links.map((link) => ({
         reqId: link.reqId,
         appliedVersion: link.designedFrom.docVersion ?? null,
+        ...(link.appliedVersionAvailable !== undefined ? { appliedVersionAvailable: link.appliedVersionAvailable } : {}),
         sectionIds: Object.keys(link.designedFrom.sections),
       })),
       dataSchema: { columns: [both(''), both(''), both('')], rows: [] },

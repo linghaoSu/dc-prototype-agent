@@ -1598,7 +1598,15 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     const wanted = linked.flatMap((p) => Object.keys(p.links)).filter((id) => ids.has(id));
     const infos = await reqInfos(ctx, view, wanted, { facts: 'none', onLine });
     const out = linked.map((p) => {
-      const links = Object.values(p.links).map((source) => linkFor(p.file, source, infos)).sort((a, b) => a.reqId.localeCompare(b.reqId));
+      const links = Object.values(p.links).map((source) => {
+        const link = linkFor(p.file, source, infos);
+        if (source.docVersion === null) return link;
+        const applied = infos.get(source.reqId)?.loaded.versions.get(source.docVersion);
+        return {
+          ...link,
+          appliedVersionAvailable: Boolean(applied && !applied.tampered && applied.record.contentSha256 === source.contentSha256),
+        };
+      }).sort((a, b) => a.reqId.localeCompare(b.reqId));
       return { file: p.file, state: pageState(links), links };
     });
     return { pages: out, stale: out.filter((p) => p.state === 'stale').length };

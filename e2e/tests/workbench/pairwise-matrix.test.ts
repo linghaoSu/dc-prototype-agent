@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type {
   DevTicketImportResponse, DevTicketListResponse, DevTicketResponse, FeishuBotConfigDto, FeishuNotificationListResponse,
   DraftCheckpointResponse, DraftCheckpointRollbackResponse, FeatureGroupResponse, FeatureGroupsListResponse,
-  RequirementsPagesResponse, RequirementsStatusResponse, ShareLinkResolveResponse, ShareLinkResponse,
+  RequirementsPagesResponse, RequirementsProjectPagesResponse, RequirementsStatusResponse, ShareLinkResolveResponse, ShareLinkResponse,
   WorkbenchPinsListResponse, WorkbenchPinResponse,
 } from '@open-design/contracts';
 import { T } from '@/timeouts';
@@ -172,6 +172,12 @@ describe('[Tier 3] Pairwise Cross-Feature Matrix (F1–F18)', () => {
       expect(pages.json?.pages).toEqual([expect.objectContaining({
         file, state: 'stale', latest: second.version,
         designedFrom: expect.objectContaining({ docVersion: first.version }),
+      })]);
+      const projectPages = await apiRequest<RequirementsProjectPagesResponse>(baseUrl, `${projectPath}/requirements/pages`);
+      expect(projectPages.status, projectPages.text).toBe(200);
+      expect(projectPages.json?.pages).toEqual([expect.objectContaining({
+        file,
+        links: [expect.objectContaining({ reqId, appliedVersionAvailable: true })],
       })]);
     });
   });
