@@ -759,11 +759,14 @@ describe('Wave 4A persistence & daemon hydration', () => {
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
-      if (url.includes('/conversations') && (!init?.method || init.method === 'GET')) {
+      if (url.endsWith('/assistant-conversation')) {
         return new Response(
-          JSON.stringify({ conversations: [{ id: 'conv-live-1', title: 'Workbench requirement · compute-quotas' }] }),
+          JSON.stringify({ conversationId: 'conv-live-1' }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
+      }
+      if (url.endsWith('/conversations/conv-live-1/messages')) {
+        return new Response(JSON.stringify({ messages: [] }), { status: 200 });
       }
       if (url.endsWith('/api/runs') && init?.method === 'POST') {
         runCallCount += 1;

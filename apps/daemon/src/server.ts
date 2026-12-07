@@ -13,7 +13,7 @@ import { createProviderServices, providerProxyMiddleware } from './services/prov
 import { freshNativeActorDirectory, freshNativePrincipalDirectory, NativeWorkspaceAuthorityError } from './services/native-workspace-authority.js';
 import { createProjectPreviewScopeRegistry, type PreviewHolderAccessCheck } from './services/project-preview-scopes.js';
 import { createPreviewScopeStore, principalForStoredSession, purgeExpiredPreviewScopes } from './services/preview-scope-store.js';
-import { buildWorkspacePermissions } from '@open-design/contracts';
+import { buildWorkspacePermissions, classifyProjectFiles } from '@open-design/contracts';
 import { startEvidenceDelivery } from './services/evidence-delivery.js';
 import { startFeishuBotIntake } from './services/feishu-bot-intake.js';
 import { markRequestAuthResolved, slowRequestLogMiddleware } from './http/slow-request-log.js';
@@ -5483,7 +5483,9 @@ export async function startServer({
       && !apiTokenAuthorizationMatches(req.get('authorization'), apiToken),
     listProjectPages: async (project, actor) => {
       const files = await listFiles(PROJECTS_DIR, project.id, { metadata: project.metadata, actor });
-      return files.filter((f) => f.type !== 'dir' && /\.html?$/i.test(f.name)).map((f) => f.name);
+      return Array.from(classifyProjectFiles(files))
+        .filter(([, entry]) => entry.kind === 'page' || entry.kind === 'variant')
+        .map(([name]) => name);
     },
     mintPreviewUrl: async (req, project, page, actor) => {
       const principal = requestPrincipal(req);

@@ -1,0 +1,138 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { readWorkbenchPinAnchor, type WorkbenchPinAnchorDto } from '@open-design/contracts';
+
+interface PinGeometry {
+  id: string;
+  xPct: number;
+  yPct: number;
+  uiState: { anchor?: unknown } | string;
+}
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+function workbenchPinPreviewUrl(url: string, nonce: string): string {
+  const index = url.indexOf('#');
+  const source = index < 0 ? url : url.slice(0, index);
+  const hash = index < 0 ? '' : url.slice(index);
+  return `${source}${source.includes('?') ? '&' : '?'}odWorkbenchPins=${nonce}${hash}`;
+}
+
+function anchorFor(pin: PinGeometry) {
+  return typeof pin.uiState === 'string' ? undefined : readWorkbenchPinAnchor(pin.uiState.anchor);
+}
+
+function validCoordinate(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+export function useWorkbenchPinGeometry(sourceUrl: string | null, pins: readonly PinGeometry[], scope: string | null) {
+  const nonce = useMemo(() => {
+    if (!sourceUrl || scope === null) return null;
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  }, [scope, sourceUrl]);
+  const frameKey = sourceUrl && nonce ? workbenchPinPreviewUrl(sourceUrl, nonce) : sourceUrl;
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [positions, setPositions] = useState<{ frameKey: string | null; values: Map<string, Point> } | null>(null);
+  const serial = useRef(0);
+  const ready = useRef<string | null>(null);
+  const [readyFrame, setReadyFrame] = useState<string | null>(null);
+  const placement = useRef<{
+    request: number;
+    timer: number;
+    finish: (anchor?: WorkbenchPinAnchorDto) => void;
+  } | null>(null);
+
+  const wireAnchors = JSON.stringify(pins.flatMap((pin) => {
+    const anchor = anchorFor(pin);
+    return anchor ? [{ id: pin.id, anchor }] : [];
+  }));
+  const currentAnchors = useRef(wireAnchors);
+
+  const sync = useCallback(() => {
+    if (!nonce || ready.current !== nonce) return;
+    frame.current?.contentWindow?.postMessage({
+      type: 'od:workbench-pin-track', nonce, anchors: JSON.parse(currentAnchors.current),
+    }, '*');
+  }, [nonce]);
+
+  useEffect(() => {
+    currentAnchors.current = wireAnchors;
+    sync();
+  }, [sync, wireAnchors]);
+
+  const cancelPendingPlacement = useCallback(() => {
+    if (placement.current) window.clearTimeout(placement.current.timer);
+    placement.current = null;
+  }, []);
+
+  const load = useCallback(() => {
+    ready.current = null;
+    setReadyFrame(null);
+    setPositions(null);
+    cancelPendingPlacement();
+    if (nonce) frame.current?.contentWindow?.postMessage({ type: 'od:workbench-pin-probe' }, '*');
+  }, [cancelPendingPlacement, nonce]);
+
+  useEffect(() => {
+    function receive(event: MessageEvent) {
+      if (!nonce || event.source !== frame.current?.contentWindow || event.origin !== 'null') return;
+      const data = event.data;
+      if (data?.nonce !== nonce) return;
+      if (data.type === 'od:workbench-pin-ready') {
+        ready.current = nonce;
+        setReadyFrame(nonce);
+        sync();
+        return;
+      }
+      if (ready.current !== nonce) return;
+      if (data?.type === 'od:workbench-pin-point' && placement.current?.request === data.request) {
+        const current = placement.current;
+        if (!current) return;
+        window.clearTimeout(current.timer);
+        placement.current = null;
+        current.finish(readWorkbenchPinAnchor(data.anchor));
+      }
+      if (data?.type !== 'od:workbench-pin-positions' || !Array.isArray(data.positions)) return;
+      const values = new Map<string, Point>();
+      for (const point of data.positions.slice(0, 500)) {
+        if (typeof point?.id === 'string' && validCoordinate(point.x) && validCoordinate(point.y)) {
+          values.set(point.id, { x: point.x, y: point.y });
+        }
+      }
+      setPositions({ frameKey, values });
+    }
+    window.addEventListener('message', receive);
+    load();
+    return () => {
+      window.removeEventListener('message', receive);
+      cancelPendingPlacement();
+    };
+  }, [cancelPendingPlacement, frameKey, load, nonce, sync]);
+
+  function place(point: Point, finish: (anchor?: WorkbenchPinAnchorDto) => void) {
+    const target = frame.current?.contentWindow;
+    if (!target || !nonce || ready.current !== nonce) {
+      finish();
+      return;
+    }
+    if (placement.current) return;
+    const request = ++serial.current;
+    const timer = window.setTimeout(() => {
+      placement.current = null;
+      finish();
+    }, 1800);
+    placement.current = { request, finish, timer };
+    target.postMessage({ type: 'od:workbench-pin-place', nonce, request, ...point }, '*');
+  }
+
+  function pointFor(pin: PinGeometry): Point | undefined {
+    if (nonce && readyFrame !== nonce) return undefined;
+    if (!anchorFor(pin)) return { x: pin.xPct, y: pin.yPct };
+    return positions && positions.frameKey === frameKey ? positions.values.get(pin.id) : undefined;
+  }
+
+  return { frame, frameUrl: frameKey, load, place, pointFor, cancelPendingPlacement, ready: nonce !== null && readyFrame === nonce };
+}

@@ -1,4 +1,4 @@
-import { classifyProjectFiles, type RequirementsProjectPagesResponse, type WorkbenchPinDto, type WorkspaceCollabContext } from '@open-design/contracts';
+import { classifyProjectFiles, readWorkbenchPinAnchor, type RequirementsProjectPagesResponse, type WorkbenchPinDto, type WorkspaceCollabContext } from '@open-design/contracts';
 import { workspaceProjectHeaders } from '../collab/workspace-identity';
 import { fetchProjectFiles } from '../providers/registry';
 import type { LayerPinAnnotation, LocalizedText, PrototypeScreen } from './types';
@@ -42,6 +42,7 @@ export async function listLivePrototypeScreens(projectId: string, signal: AbortS
 
 export function mapLivePin(pin: WorkbenchPinDto): LayerPinAnnotation {
   const ui = typeof pin.uiState === 'string' ? null : pin.uiState;
+  const anchor = readWorkbenchPinAnchor(ui?.anchor);
   return {
     id: pin.id,
     pinNumber: pin.pinNumber,
@@ -51,7 +52,10 @@ export function mapLivePin(pin: WorkbenchPinDto): LayerPinAnnotation {
     groupName: pin.groupName ?? { zh: '原型', en: 'Prototype' },
     screenName: pin.screenName ?? both(pin.screenId),
     layerLabel: typeof pin.layerLabel === 'string' ? both(pin.layerLabel) : pin.layerLabel,
-    uiState: { tab: ui?.tab ?? 'list', openRowIndex: ui?.openRowIndex ?? null, variantOpen: ui?.variantOpen === true },
+    uiState: {
+      tab: ui?.tab ?? 'list', openRowIndex: ui?.openRowIndex ?? null, variantOpen: ui?.variantOpen === true,
+      ...(anchor ? { anchor } : {}),
+    },
     xPct: pin.xPct,
     yPct: pin.yPct,
     body: pin.body,

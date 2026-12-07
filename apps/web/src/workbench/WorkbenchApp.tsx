@@ -121,6 +121,7 @@ import {
   fetchRequirementsVersion,
   fetchWorkbenchProjectPlan,
   fetchWorkbenchRequirementStatus,
+  getWorkbenchRequirementConversation,
   loadWorkbenchCheckpoints,
   rollbackWorkbenchCheckpoint,
   saveWorkbenchRequirementDraft,
@@ -154,9 +155,7 @@ import {
 } from '../providers/workbench-pins';
 import {
   bootstrapProjectRoute,
-  createConversation,
   createProject,
-  listConversations,
   listMessages,
   listProjects,
 } from '../state/projects';
@@ -973,6 +972,30 @@ function WorkbenchSurface({
     return () => controller.abort();
   }, [isZh, pushNotice, route.page, skipRemoteHydration]);
 
+  const automationRunInProgress = liveRoutines.some(({ lastRun }) =>
+    lastRun?.status === 'queued' || lastRun?.status === 'running');
+  useEffect(() => {
+    if (route.page !== 'automation' || !automationRunInProgress) return;
+    const controller = new AbortController();
+    let timer: number;
+    const refresh = async () => {
+      const epoch = routineEpoch.current;
+      try {
+        const { routines } = await loadWorkbenchRoutines(controller.signal);
+        if (!controller.signal.aborted && !routineRequest.current && epoch === routineEpoch.current) setLiveRoutines(routines);
+      } catch {
+        // Keep the current result visible while a transient refresh fails.
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(refresh, 5000);
+      }
+    };
+    timer = window.setTimeout(refresh, 5000);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [automationRunInProgress, route.page]);
+
   async function mutateRoutine(action: () => Promise<void>): Promise<boolean> {
     if (routineRequest.current) return false;
     routineRequest.current = true;
@@ -1251,31 +1274,32 @@ function WorkbenchSurface({
   useEffect(() => {
     if (!liveProjectId || !liveReqId || route.page !== 'requirement') return;
     const controller = new AbortController();
-    const conversationTitle = `Workbench requirement · ${liveReqId}`;
-    void listConversations(liveProjectId, { workspaceContext: projectWorkspaceContext }).then(async (conversations) => {
-      const conversation = conversations.find((item) => item.title === conversationTitle);
-      if (controller.signal.aborted || !conversation) return;
-      conversationIdByRequirement.current[activeChatKey] = conversation.id;
-      const saved = await listMessages(liveProjectId, conversation.id, projectWorkspaceContext, controller.signal);
+    const routeKey = `${liveProjectId}/${liveReqId}`;
+    void getWorkbenchRequirementConversation(liveProjectId, liveReqId, {
+      workspaceContext: projectWorkspaceContext, signal: controller.signal,
+    }).then(async ({ conversationId }) => {
+      if (controller.signal.aborted || !conversationId) return;
+      conversationIdByRequirement.current[routeKey] = conversationId;
+      const saved = await listMessages(liveProjectId, conversationId, projectWorkspaceContext, controller.signal);
       if (controller.signal.aborted) return;
       setChatByReq((previous) => {
-        if (previous[activeChatKey]?.length) return previous;
+        if (previous[routeKey]?.length) return previous;
         return {
           ...previous,
-          [activeChatKey]: saved.flatMap((message): AiChatMessage[] => {
+          [routeKey]: saved.flatMap((message): AiChatMessage[] => {
             if (message.role !== 'user' && message.role !== 'assistant') return [];
             return [{
               id: message.id, role: message.role,
               author: message.role === 'user' ? (isZh ? '我' : 'You') : `${DESIGN_LOOM_PRODUCT.name} AI`,
               text: message.content,
-              createdAt: new Date(message.createdAt).toLocaleString(locale),
+              createdAt: typeof message.createdAt === 'number' ? new Date(message.createdAt).toLocaleString(locale) : '',
             }];
           }),
         };
       });
     }).catch(() => {});
     return () => controller.abort();
-  }, [activeChatKey, isZh, liveProjectId, liveReqId, locale, projectWorkspaceContext, route.page]);
+  }, [isZh, liveProjectId, liveReqId, locale, projectWorkspaceContext, route.page]);
   const detailError = requirementLoadError?.projectId === liveProjectId && requirementLoadError.reqId === liveReqId
     ? requirementLoadError.message : null;
 
@@ -1737,12 +1761,9 @@ function WorkbenchSurface({
           setRequirementRefresh((value) => value + 1);
           let conversationId = conversationIdByRequirement.current[activeChatKey] ?? null;
           if (!conversationId) {
-            const conversationTitle = `Workbench requirement · ${targetReq.id}`;
-            const options = { workspaceContext: projectWorkspaceContext, throwOnError: true };
-            const existing = await listConversations(targetProjectId, options);
-            if (controller.signal.aborted) return;
-            conversationId = existing.find((item) => item.title === conversationTitle)?.id
-              ?? (await createConversation(targetProjectId, conversationTitle, options))?.id ?? null;
+            ({ conversationId } = await getWorkbenchRequirementConversation(targetProjectId, targetReq.id, {
+              create: true, workspaceContext: projectWorkspaceContext, signal: controller.signal,
+            }));
             if (controller.signal.aborted) return;
             if (!conversationId) throw new Error(isZh ? '无法打开需求对话' : 'Could not open the requirement conversation');
             conversationIdByRequirement.current[activeChatKey] = conversationId;
@@ -2568,13 +2589,13 @@ function WorkbenchSurface({
           setPinPlacementMode((previous) => !previous);
           setPendingPin(null);
         },
-        onPlacePin: (xPct, yPct) => {
+        onPlacePin: (xPct, yPct, anchor) => {
           if (!currentDetail || !activeScreen) return;
           handlePlacePin({
             screenId: activeScreen.id,
             reqId: currentDetail.item.id,
             layerLabel: activeScreen.name,
-            uiState: prototypeUiState,
+            uiState: { ...prototypeUiState, anchor },
             xPct: Math.min(100, Math.max(0, xPct)),
             yPct: Math.min(100, Math.max(0, yPct)),
           });

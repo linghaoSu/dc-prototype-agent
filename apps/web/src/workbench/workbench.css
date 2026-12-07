@@ -4487,6 +4487,19 @@ dialog.wb-modal--share::backdrop { background: rgb(0 0 0 / 42%); }
   cursor: crosshair;
 }
 
+.wb-live-prototype-reticle {
+  display: none;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  color: var(--accent);
+  background: var(--bg);
+  padding: 2px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+}
+
+.wb-live-prototype-placement:focus-visible .wb-live-prototype-reticle { display: block; }
+
 .wb-live-prototype-pin {
   position: absolute;
   transform: translate(-50%, -50%);

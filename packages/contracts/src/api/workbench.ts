@@ -163,7 +163,27 @@ export interface WorkbenchPinUiStateDto {
   tab?: 'list' | 'config';
   openRowIndex?: number | null;
   variantOpen?: boolean;
+  anchor?: WorkbenchPinAnchorDto;
   [key: string]: unknown;
+}
+
+export interface WorkbenchPinAnchorDto {
+  path: number[];
+  tag: string;
+  elementId?: string;
+  x: number;
+  y: number;
+}
+
+export function readWorkbenchPinAnchor(value: unknown): WorkbenchPinAnchorDto | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { path, tag, elementId, x, y } = value as Partial<WorkbenchPinAnchorDto>;
+  if (!Array.isArray(path) || path.length > 48 || !path.every((part) => Number.isInteger(part) && part >= 0)
+    || typeof tag !== 'string' || !/^[a-z][a-z0-9-]{0,39}$/u.test(tag)
+    || (elementId !== undefined && (typeof elementId !== 'string' || elementId.length > 128))
+    || typeof x !== 'number' || !Number.isFinite(x) || x < 0 || x > 1
+    || typeof y !== 'number' || !Number.isFinite(y) || y < 0 || y > 1) return undefined;
+  return { path, tag, ...(elementId === undefined ? {} : { elementId }), x, y };
 }
 
 export interface WorkbenchPinDto {

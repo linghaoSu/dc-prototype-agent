@@ -718,7 +718,7 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   expect(draft.status(), await draft.text()).toBe(201);
 
   const file = await page.request.post(`${projectPath}/files`, {
-    data: { name: 'index.html', content: `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><body><main><h1>${previewText}</h1><p>输入订单编号查询</p></main></body></html>` },
+    data: { name: 'index.html', content: `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><body><main style="min-height:180vh"><h1 id="order-query">${previewText}</h1><p>输入订单编号查询</p></main></body></html>` },
   });
   expect(file.ok(), await file.text()).toBeTruthy();
 
@@ -739,14 +739,30 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await page.goto(`${path}?mode=prototype&screen=index.html&tab=annotations`);
   const preview = page.locator('iframe[title="index.html"]');
   await expect(preview).toHaveAttribute('sandbox', 'allow-scripts', { timeout: T.long });
-  await expect(page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: previewText })).toBeVisible({ timeout: T.long });
+  const previewHeading = page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: previewText });
+  await expect(previewHeading).toBeVisible({ timeout: T.long });
   await page.getByRole('button', { name: /放置图钉|Place a pin/ }).click();
-  await page.getByRole('button', { name: /在此处放置图钉|Place the pin here/ }).click();
+  const placePin = page.getByRole('button', { name: /在此处放置图钉|Place the pin here/ });
+  const placementArea = await placePin.boundingBox();
+  const targetHeading = await previewHeading.boundingBox();
+  if (!placementArea || !targetHeading) throw new Error('The element pin placement area is unavailable');
+  await placePin.click({
+    position: { x: targetHeading.x - placementArea.x + 20, y: targetHeading.y - placementArea.y + 12 },
+  });
   await page.getByPlaceholder(/输入针对该原型层级的修改批注|Write pin feedback/).fill(pinText);
   await page.getByRole('button', { name: /保存标点|Save Pin/ }).click();
   const marker = page.getByRole('button', { name: /图钉 #1|Pin #1/ });
   const pinThread = page.getByTestId('wb-pin-thread-popover');
   const pinReply = '筛选操作已核对。';
+  await expect(marker).toBeVisible();
+  const anchoredPins = await page.request.get(`${projectPath}/pins?reqId=orders`);
+  expect(anchoredPins.ok(), await anchoredPins.text()).toBeTruthy();
+  expect(await anchoredPins.json()).toMatchObject({
+    pins: expect.arrayContaining([expect.objectContaining({ uiState: { anchor: expect.objectContaining({ elementId: 'order-query' }) } })]),
+  });
+  await previewHeading.evaluate((heading) => heading.ownerDocument.defaultView?.scrollTo(0, 250));
+  await expect(marker).toHaveCount(0);
+  await previewHeading.evaluate((heading) => heading.ownerDocument.defaultView?.scrollTo(0, 0));
   await expect(marker).toBeVisible();
   await marker.click();
   await expect(pinThread.getByText(pinText, { exact: true })).toBeVisible();
@@ -853,6 +869,9 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   const openShare = page.getByRole('button', { name: /^(分享链接|Share)$/u });
   await openShare.click();
   const createShare = page.getByRole('button', { name: /创建链接|Create link/ });
+  await expect(createShare).toBeDisabled();
+  await page.getByRole('button', { name: '分享的原型页面' }).click();
+  await page.getByRole('option', { name: 'index.html', exact: true }).click();
   await expect(createShare).toBeEnabled({ timeout: T.long });
   await createShare.click();
   const shareInput = page.getByRole('textbox', { name: /分享链接地址|Share URL/ });

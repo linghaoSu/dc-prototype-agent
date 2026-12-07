@@ -4,6 +4,8 @@
  * (Feishu docs/comments/refs/gate + data-driven prototypes).
  */
 
+import type { WorkbenchPinAnchorDto } from '@open-design/contracts';
+
 export type WorkbenchLocale = 'zh' | 'en';
 export type WorkbenchTheme = 'light' | 'dark';
 
@@ -109,6 +111,7 @@ export interface PrototypeUiState {
   tab: 'list' | 'config';
   openRowIndex: number | null;
   variantOpen: boolean;
+  anchor?: WorkbenchPinAnchorDto;
 }
 
 export type PrototypeScreenStatus = 'aligned' | 'outdated' | 'pending' | 'generating';
