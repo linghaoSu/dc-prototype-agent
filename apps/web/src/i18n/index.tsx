@@ -166,11 +166,14 @@ const FALLBACK_I18N: I18nContextValue = {
 
 interface ProviderProps {
   initial?: Locale;
+  /** A nested surface's locale without writing the app's language preference. */
+  localeOverride?: Locale;
   children: ReactNode;
 }
 
-export function I18nProvider({ initial, children }: ProviderProps) {
-  const [locale, setLocaleState] = useState<Locale>(() => initial ?? detectInitialLocale());
+export function I18nProvider({ initial, localeOverride, children }: ProviderProps) {
+  const [storedLocale, setLocaleState] = useState<Locale>(() => initial ?? localeOverride ?? detectInitialLocale());
+  const locale = localeOverride ?? storedLocale;
 
   // Keep <html lang="…" dir="ltr"> in sync so screen readers and CSS hooks
   // pick the right language token without each component having to set it
@@ -183,6 +186,7 @@ export function I18nProvider({ initial, children }: ProviderProps) {
   }, [locale]);
 
   const setLocale = useCallback((next: Locale) => {
+    if (localeOverride !== undefined) return;
     setLocaleState(next);
     try {
       window.localStorage.setItem(LS_KEY, next);
@@ -192,7 +196,7 @@ export function I18nProvider({ initial, children }: ProviderProps) {
     } catch {
       /* ignore */
     }
-  }, []);
+  }, [localeOverride]);
 
   const t = useCallback(
     (key: DictKey, vars?: Record<string, string | number>): string => {

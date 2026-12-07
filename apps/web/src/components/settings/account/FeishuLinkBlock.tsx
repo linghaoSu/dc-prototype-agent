@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@open-design/components';
-import type { FeishuLinkStatus, FeishuOnboardSession, FeishuReturnResult } from '@open-design/contracts';
+import type { FeishuLinkStartRequest, FeishuLinkStatus, FeishuOnboardSession, FeishuReturnResult } from '@open-design/contracts';
 
 import { useI18n } from '../../../i18n';
 import {
@@ -23,9 +23,12 @@ import { FeishuQrCode } from './FeishuQrCode';
 
 type Load = 'loading' | 'ready' | 'hidden' | 'failed';
 
+const GROUP_NOTIFICATION_SCOPE = 'im:chat:readonly';
+
 const KNOWN_SCOPES = {
   offline_access: 'settings.feishu.scope.offlineAccess',
   'contact:user.email:readonly': 'settings.feishu.scope.email',
+  [GROUP_NOTIFICATION_SCOPE]: 'settings.feishu.scope.chat',
 } as const;
 
 /** Never poll faster than this, whatever the server suggests. */
@@ -38,7 +41,11 @@ const MIN_POLL_MS = 2_000;
  * caller's own Feishu account. Feishu is not a sign-in method; an email that
  * differs from GitLab's is a warning only. Same routes as `od feishu …`.
  */
-export function FeishuLinkBlock({ navigate }: { navigate?: (url: string) => void }) {
+export function FeishuLinkBlock({ navigate, onStatusChange, returnProjectId }: {
+  navigate?: (url: string) => void;
+  onStatusChange?: (status: FeishuLinkStatus) => void;
+  returnProjectId?: string;
+}) {
   const { t, locale } = useI18n();
   const [status, setStatus] = useState<FeishuLinkStatus | null>(null);
   const [load, setLoad] = useState<Load>('loading');
@@ -105,6 +112,10 @@ export function FeishuLinkBlock({ navigate }: { navigate?: (url: string) => void
     };
   }, [session, status]);
 
+  useEffect(() => {
+    if (status) onStatusChange?.(status);
+  }, [onStatusChange, status]);
+
   if (load === 'hidden' || load === 'loading') return null;
 
   const qrAvailable = status?.methods.includes('qr') ?? false;
@@ -130,11 +141,12 @@ export function FeishuLinkBlock({ navigate }: { navigate?: (url: string) => void
     if (open?.status === 'pending') await cancelFeishuOnboard(open.id).catch(() => undefined);
   }
 
-  async function startOauth() {
+  async function startOauth(input?: FeishuLinkStartRequest) {
+    if (busy) return;
     setBusy(true);
     setActionFailed(false);
     try {
-      const { authorizeUrl } = await startFeishuLink();
+      const { authorizeUrl } = await startFeishuLink({ ...input, ...(returnProjectId ? { returnProjectId } : {}) });
       go(authorizeUrl);
     } catch {
       setActionFailed(true);
@@ -285,6 +297,19 @@ export function FeishuLinkBlock({ navigate }: { navigate?: (url: string) => void
                 {t('settings.feishu.unlink')}
               </Button>
             </div>
+            {status.method === 'oauth' && oauthAvailable && !status.scopes.includes(GROUP_NOTIFICATION_SCOPE) ? (
+              <div className={`${styles.card} ${fs.card}`}>
+                <p className={fs.body}>{t('settings.feishu.groupNotifications.hint')}</p>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => void startOauth({ scopeGroups: ['im'] })}
+                >
+                  {t('settings.feishu.groupNotifications.authorize')}
+                </Button>
+              </div>
+            ) : null}
             {status.method === 'qr_app' && status.status === 'linked' ? (
               // specs/current/feishu-requirements.md §2: the second scan follows the link scan.
               <FeishuDocAccessBlock status={status} autoStart={returned === 'linked'} onChanged={refreshStatus} />

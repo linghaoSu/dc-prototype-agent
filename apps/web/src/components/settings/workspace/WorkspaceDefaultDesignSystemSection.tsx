@@ -4,7 +4,6 @@
  * personal workspace) change it. Same endpoint as `od ds default`.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Select } from '@open-design/components';
 import {
   isWorkspaceDefaultDesignSystemCandidate,
   type DesignSystemSummary,
@@ -17,6 +16,7 @@ import {
   setWorkspaceDefaultDesignSystem,
   useWorkspaceDefaultDesignSystem,
 } from '../../../runtime/workspace/use-workspace-default-design-system';
+import { SettingsSelect } from '../SettingsSelect';
 import styles from './WorkspaceDefaultDesignSystemSection.module.css';
 
 /**
@@ -73,21 +73,18 @@ export function WorkspaceDefaultDesignSystemSection({ context }: { context: Work
     <div className={styles.root} data-testid="settings-workspace-default-ds">
       <h3 className={styles.title}>{t('settings.workspaceDefaultDs.title')}</h3>
       <p className="hint">{t('settings.workspaceDefaultDs.hint')}</p>
-      <Select
-        aria-label={t('settings.workspaceDefaultDs.title')}
+      <SettingsSelect
+        ariaLabel={t('settings.workspaceDefaultDs.title')}
         value={state.designSystemId ?? ''}
         disabled={!state.canEdit || saving}
-        data-testid="settings-workspace-default-ds-select"
-        onChange={(event) => void save(event.target.value || null)}
-      >
-        <option value="">{t('settings.workspaceDefaultDs.none')}</option>
-        {missing && state.designSystemId ? (
-          <option value={state.designSystemId}>{state.designSystemId}</option>
-        ) : null}
-        {candidates.map((system) => (
-          <option key={system.id} value={system.id}>{system.title}</option>
-        ))}
-      </Select>
+        testId="settings-workspace-default-ds-select"
+        onChange={(value) => void save(value || null)}
+        options={[
+          { value: '', label: t('settings.workspaceDefaultDs.none') },
+          ...(missing && state.designSystemId ? [{ value: state.designSystemId, label: state.designSystemId }] : []),
+          ...candidates.map(({ id, title }) => ({ value: id, label: title })),
+        ]}
+      />
       {missing ? <p className={styles.notice} role="status">{t('settings.workspaceDefaultDs.missing')}</p> : null}
       {!state.canEdit ? <p className="hint">{t('settings.workspaceDefaultDs.readOnly')}</p> : null}
       {error ? <p className={styles.error} role="alert">{error}</p> : null}

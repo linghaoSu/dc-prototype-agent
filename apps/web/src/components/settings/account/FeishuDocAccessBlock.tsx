@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@open-design/components';
-import type { FeishuAuthorizeSession, FeishuLinkStatus } from '@open-design/contracts';
+import {
+  FEISHU_WORKBENCH_EXTENSION_SCOPES,
+  type FeishuAuthorizationExtension,
+  type FeishuAuthorizeSession,
+  type FeishuLinkStatus,
+} from '@open-design/contracts';
 
 import { useI18n } from '../../../i18n';
 import { beginFeishuAuthorize, cancelFeishuAuthorize, readFeishuAuthorize } from '../../../providers/feishu';
@@ -20,17 +25,19 @@ const MIN_POLL_MS = 2_000;
 export function FeishuDocAccessBlock({ status, autoStart, onChanged }: { status: FeishuLinkStatus; autoStart: boolean; onChanged: () => void }) {
   const { t } = useI18n();
   const [session, setSession] = useState<FeishuAuthorizeSession | null>(null);
+  const [extension, setExtension] = useState<FeishuAuthorizationExtension>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const sessionRef = useRef<FeishuAuthorizeSession | null>(null);
   sessionRef.current = session;
   const started = useRef(false);
 
-  async function start() {
+  async function start(requestedExtension?: FeishuAuthorizationExtension) {
+    setExtension(requestedExtension);
     setBusy(true);
     setFailed(false);
     try {
-      setSession(await beginFeishuAuthorize());
+      setSession(await beginFeishuAuthorize(requestedExtension));
     } catch {
       setFailed(true);
     } finally {
@@ -84,6 +91,9 @@ export function FeishuDocAccessBlock({ status, autoStart, onChanged }: { status:
   }
 
   const auth = status.userAuth;
+  const availableExtensions = (['tickets', 'intake'] as const).filter((feature) =>
+    auth.status !== 'authorized' || !FEISHU_WORKBENCH_EXTENSION_SCOPES[feature].every((scope) => auth.scopes.includes(scope)),
+  );
   return (
     <div className={`${styles.card} ${session ? fs.qrCard : fs.card}`} data-testid="feishu-doc-access" data-status={session ? `session-${session.status}` : auth.status}>
       {session ? (
@@ -96,7 +106,7 @@ export function FeishuDocAccessBlock({ status, autoStart, onChanged }: { status:
         {session ? (
           session.status === 'pending' ? (
             <>
-              <p className={fs.body}>{t('settings.feishu.docAccess.hint')}</p>
+              <p className={fs.body}>{t(extension ? `settings.feishu.docAccess.${extension}.hint` : 'settings.feishu.docAccess.hint')}</p>
               <p className={fs.notice} role="status">{t('settings.feishu.docAccess.waiting')}</p>
             </>
           ) : (
@@ -116,10 +126,15 @@ export function FeishuDocAccessBlock({ status, autoStart, onChanged }: { status:
           {session?.status === 'pending' ? (
             <Button size="sm" variant="ghost" onClick={() => void cancel()} data-testid="feishu-doc-access-cancel">{t('settings.feishu.qr.cancel')}</Button>
           ) : auth.status !== 'authorized' || session ? (
-            <Button size="sm" variant="primary" disabled={busy} onClick={() => void start()} data-testid="feishu-doc-access-start">
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void start(session ? extension : undefined)} data-testid="feishu-doc-access-start">
               {session ? t('settings.feishu.qr.regenerate') : t('settings.feishu.docAccess.start')}
             </Button>
           ) : null}
+          {!session && availableExtensions.map((feature) => (
+            <Button key={feature} size="sm" variant="ghost" disabled={busy} onClick={() => void start(feature)}>
+              {t(`settings.feishu.docAccess.${feature}.start`)}
+            </Button>
+          ))}
         </div>
       </div>
     </div>

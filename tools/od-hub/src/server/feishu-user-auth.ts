@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { FEISHU_WORKBENCH_EXTENSION_SCOPES, type FeishuAuthorizationExtension } from '@open-design/contracts';
 
 import type { FeishuConfig } from './config.js';
 import { createFeishuHttp, FeishuApiError, FeishuUnavailableError, parseFeishuIdentity, parseFeishuTokenSet, type FeishuHttp, type FeishuIdentity, type FeishuTokenSet } from './feishu-client.js';
@@ -619,7 +620,7 @@ export class FeishuAuthorizeService {
   }
 
   /** @throws FeishuAuthorizeUnavailableError, FeishuAuthorizeRateLimitedError, FeishuUnavailableError, FeishuApiError */
-  async begin(userId: string): Promise<FeishuAuthorizeView> {
+  async begin(userId: string, extension?: FeishuAuthorizationExtension): Promise<FeishuAuthorizeView> {
     const row = this.deps.store ? await this.deps.store.getFeishuLink(userId) : null;
     if (!row) throw new FeishuAuthorizeUnavailableError('feishu_not_linked');
     if (row.method !== 'qr_app') throw new FeishuAuthorizeUnavailableError('feishu_not_app_link');
@@ -628,7 +629,14 @@ export class FeishuAuthorizeService {
     if (!app) throw new FeishuAuthorizeUnavailableError('feishu_link_needs_reauth');
     this.takeStart(userId);
     const hosts = feishuHostsFor(this.deps.config, row.tenantBrand);
-    const begun = await this.deps.client.deviceAuthorization(hosts, app, FEISHU_DOC_USER_SCOPES.join(' '));
+    const granted = new Set(splitScopes(row.scope));
+    const scopes = new Set(FEISHU_DOC_USER_SCOPES);
+    for (const [feature, optionalScopes] of Object.entries(FEISHU_WORKBENCH_EXTENSION_SCOPES)) {
+      for (const scope of optionalScopes) {
+        if (feature === extension || granted.has(scope)) scopes.add(scope);
+      }
+    }
+    const begun = await this.deps.client.deviceAuthorization(hosts, app, [...scopes].join(' '));
     this.stop(this.sessions.get(userId), 'cancelled');
     const session: AuthorizeSession = {
       id: randomBytes(16).toString('hex'),

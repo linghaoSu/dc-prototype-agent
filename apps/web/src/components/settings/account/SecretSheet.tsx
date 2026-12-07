@@ -9,7 +9,6 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
-  Select,
 } from '@open-design/components';
 import { HUB_ONLY_REVEAL_NAMES, isUserSecretValue, type HubSecretMeta, type HubSettingsCatalog, type HubUserSettingsDoc } from '@open-design/contracts';
 
@@ -24,6 +23,7 @@ import {
   secretDisplayLabel,
 } from '../../../runtime/account/secret-names';
 import { Icon } from '../../Icon';
+import { SettingsSelect } from '../SettingsSelect';
 import styles from './SecretSheet.module.css';
 
 export interface SecretSheetProps {
@@ -139,23 +139,26 @@ export function SecretSheet({ mode, initialName, host, catalog, secrets, setting
           {mode === 'replace' && initialName ? (
             <span className={styles.locked} data-testid="secret-sheet-locked-name">{initialName}</span>
           ) : (
-            <Select value={selection} onChange={(e) => setSelection(e.target.value)} data-testid="secret-sheet-name" disabled={saving}>
-              <optgroup label={t('settings.secretSheetGroupFixed')}>
-                {storableFixed.map((name) => (
-                  <option key={name} value={name}>
-                    {secretDisplayLabel(name, t, catalog)} ({name}){existing.has(name) ? ` ${t('settings.secretSheetReplaceSuffix')}` : ''}
-                  </option>
-                ))}
-              </optgroup>
-              {prefixes.map((prefix) => (
-                <optgroup
-                  key={prefix}
-                  label={prefix === BYOK_SECRET_PREFIX ? t('settings.secretSheetGroupByok') : prefix === MEDIA_SECRET_PREFIX ? t('settings.secretSheetGroupMedia') : prefix}
-                >
-                  <option value={prefix}>{prefix}:…</option>
-                </optgroup>
-              ))}
-            </Select>
+            <SettingsSelect
+              ariaLabel={t('settings.secretSheetName')}
+              value={selection}
+              onChange={setSelection}
+              testId="secret-sheet-name"
+              disabled={saving}
+              options={[
+                {
+                  group: t('settings.secretSheetGroupFixed'),
+                  options: storableFixed.map((name) => ({
+                    value: name,
+                    label: `${secretDisplayLabel(name, t, catalog)} (${name})${existing.has(name) ? ` ${t('settings.secretSheetReplaceSuffix')}` : ''}`,
+                  })),
+                },
+                ...prefixes.map((prefix) => ({
+                  group: prefix === BYOK_SECRET_PREFIX ? t('settings.secretSheetGroupByok') : prefix === MEDIA_SECRET_PREFIX ? t('settings.secretSheetGroupMedia') : prefix,
+                  options: [{ value: prefix, label: `${prefix}:…` }],
+                })),
+              ]}
+            />
           )}
         </div>
         {mode !== 'replace' && isPrefixed ? (

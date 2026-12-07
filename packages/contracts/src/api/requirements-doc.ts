@@ -23,6 +23,15 @@ import {
   type RequirementsFeishuWarning,
   type RequirementsVersionFeishuMeta,
 } from './feishu-requirements.js';
+import {
+  isDraftPrototypeData,
+  isLocalizedTextDto,
+  isRequirementFeishuDocMetaDto,
+  isWorkbenchRequirementSectionDto,
+  type LocalizedTextDto,
+  type RequirementFeishuDocMetaDto,
+  type WorkbenchRequirementSectionDto,
+} from './workbench.js';
 import { sha256Hex } from '../runtime/sha256.js';
 
 /** The requirement every pre-existing project has: the legacy single document, read in place. */
@@ -202,6 +211,18 @@ export interface RequirementMeta {
   renumberedDraftSha256?: string;
   /** Non-sensitive Feishu document binding (specs/current/feishu-requirements.md §4). */
   feishu?: RequirementFeishuBinding;
+  /** Hub receipt digest for a verified group mention, used to resume creating its draft. */
+  feishuIntakeId?: string;
+  /** Localized requirement title for workbench views. */
+  titleI18n?: LocalizedTextDto;
+  /** Feature group id in SQLite `feature_groups`. */
+  groupId?: string;
+  /** Structured bilingual sections persisted alongside the markdown draft. */
+  sections?: WorkbenchRequirementSectionDto[];
+  /** Per-screen prototype data overrides for the workbench stage. */
+  draftPrototypeData?: Record<string, Record<string, unknown>>;
+  /** Lightweight Feishu doc link metadata used by workbench cards. */
+  feishuDoc?: RequirementFeishuDocMetaDto;
 }
 
 export function isRequirementMeta(value: unknown, expectedId?: string): value is RequirementMeta {
@@ -220,7 +241,13 @@ export function isRequirementMeta(value: unknown, expectedId?: string): value is
     && (r.renumberedAt === undefined || typeof r.renumberedAt === 'string')
     && (r.renumbering === undefined || r.renumbering === true)
     && (r.renumberedDraftSha256 === undefined || (typeof r.renumberedDraftSha256 === 'string' && /^[0-9a-f]{64}$/.test(r.renumberedDraftSha256)))
-    && (r.feishu === undefined || isRequirementFeishuBinding(r.feishu));
+    && (r.feishu === undefined || isRequirementFeishuBinding(r.feishu))
+    && (r.feishuIntakeId === undefined || (typeof r.feishuIntakeId === 'string' && /^[0-9a-f]{64}$/u.test(r.feishuIntakeId)))
+    && (r.titleI18n === undefined || isLocalizedTextDto(r.titleI18n))
+    && (r.groupId === undefined || (typeof r.groupId === 'string' && r.groupId.length <= REQUIREMENTS_LIMITS.maxGroupChars))
+    && (r.sections === undefined || (Array.isArray(r.sections) && r.sections.every(isWorkbenchRequirementSectionDto)))
+    && (r.draftPrototypeData === undefined || isDraftPrototypeData(r.draftPrototypeData))
+    && (r.feishuDoc === undefined || isRequirementFeishuDocMetaDto(r.feishuDoc));
 }
 
 export function encodeRequirementMeta(meta: RequirementMeta): string {
@@ -487,6 +514,11 @@ export interface RequirementsStatusResponse {
   permissions: RequirementsPermissions;
   /** Non-sensitive Feishu document binding when linked to Feishu. */
   feishu?: RequirementFeishuBinding;
+  titleI18n?: LocalizedTextDto;
+  groupId?: string | null;
+  draftSections?: WorkbenchRequirementSectionDto[];
+  draftPrototypeData?: Record<string, Record<string, unknown>>;
+  feishuDoc?: RequirementFeishuDocMetaDto | null;
 }
 
 /** `role`: below Developer on the GitLab group; `identity`: no signed-in GitLab identity; `unknown`: the level could not be read; `viewer`: read-only access. */
@@ -691,6 +723,13 @@ export interface RequirementSummary {
   onLine: boolean;
   /** Non-sensitive Feishu document binding when linked to Feishu. */
   feishu?: RequirementFeishuBinding;
+  /** Authoritative SHA-256 of the current working draft (null when no draft exists). */
+  contentSha256?: string | null;
+  titleI18n?: LocalizedTextDto;
+  groupId?: string | null;
+  draftSections?: WorkbenchRequirementSectionDto[];
+  draftPrototypeData?: Record<string, Record<string, unknown>>;
+  feishuDoc?: RequirementFeishuDocMetaDto | null;
 }
 
 export interface RequirementsListResponse {
@@ -709,14 +748,26 @@ export interface RequirementsCreateRequest {
   order?: number;
   /** Initial working draft. */
   content?: string;
+  titleI18n?: LocalizedTextDto;
+  groupId?: string;
+  sections?: WorkbenchRequirementSectionDto[];
+  draftPrototypeData?: Record<string, Record<string, unknown>>;
+  feishuDoc?: RequirementFeishuDocMetaDto;
 }
 
-/** `PATCH /api/projects/:id/requirements/:reqId`: rename, regroup, reorder, archive. The id never changes. */
+/** `PATCH /api/projects/:id/requirements/:reqId`: rename, regroup, reorder, archive, or rich draft metadata. The id never changes. */
 export interface RequirementsUpdateRequest {
   title?: string;
   group?: string | null;
   order?: number;
   archived?: boolean;
+  titleI18n?: LocalizedTextDto;
+  groupId?: string | null;
+  sections?: WorkbenchRequirementSectionDto[];
+  draftPrototypeData?: Record<string, Record<string, unknown>>;
+  feishuDoc?: RequirementFeishuDocMetaDto | null;
+  content?: string;
+  expectedContentSha256?: string | null;
 }
 
 /** Sorts summaries (or metadata) by order, then id. */

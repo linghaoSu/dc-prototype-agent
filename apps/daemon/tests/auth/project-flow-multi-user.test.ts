@@ -2,7 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ProjectFlowResponse, ProjectFlowSyncResponse, SpecSnapshotRef } from '@open-design/contracts';
+import type { ProjectFlowResponse, ProjectFlowSyncResponse, RequirementsListResponse, SpecSnapshotRef } from '@open-design/contracts';
 import { startServer, type StartServerResult } from '../../src/server.js';
 import * as snapshots from '../../src/services/spec-snapshots.js';
 import * as runServices from '../../src/runtimes/runs.js';
@@ -55,6 +55,37 @@ beforeEach(async () => {
 afterEach(async () => { await stop(); vi.restoreAllMocks(); await hub.close(); rmSync(staticDir, { recursive: true, force: true }); for (const [key, value] of previous) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } });
 
 const keys = ['OD_MULTI_USER', 'OD_HUB_URL', 'OD_HUB_CONTROL_KEY', 'OD_PUBLIC_ORIGIN', 'OD_ALLOWED_ORIGINS', 'OD_SESSION_ENC_KEY', 'OD_MULTI_USER_ALLOW_SHARED_PROCESS', 'OD_PRINCIPAL_CACHE_MS', 'OD_API_TOKEN', 'OD_DISABLE_API_AUTH', 'CLAUDE_BIN'] as const;
+
+describe('Feishu intake through the actual multi-user daemon', () => {
+  it('saves and acknowledges the project writer’s message and refuses the other signed-in sender', async () => {
+    const intakeProjectId = 'intake-http-' + randomUUID();
+    const intakeProject = '/api/projects/' + intakeProjectId;
+    const created = await request('POST', '/api/projects', cookieB, { id: intakeProjectId, name: 'Orders' });
+    expect(created.status, await created.clone().text()).toBe(200);
+    const chatId = 'oc_intake_' + randomUUID();
+    const configured = await request('PUT', intakeProject + '/feishu-bot', cookieB, {
+      enabled: true, chatId, enableBotChatCommand: true,
+    });
+    expect(configured.status, await configured.clone().text()).toBe(200);
+    const accepted = '1'.repeat(64);
+    const denied = '2'.repeat(64);
+    const sentAt = Date.now() + 1;
+    hub.feishuIntake.set(denied, { hubUserId: 'user-a', chatId, sentAt, text: '添加其他内容' });
+    hub.feishuIntake.set(accepted, { hubUserId: 'user-b', chatId, sentAt, text: '增加订单导出' });
+    // The sweep visits user-a before user-b. Bob's acknowledgement completes after Alice's write check.
+    await vi.waitFor(() => expect(hub.feishuIntake.has(accepted)).toBe(false), { timeout: 50_000, interval: 250 });
+
+    const response = await request('GET', intakeProject + '/requirements', cookieB);
+    expect(response.status, await response.clone().text()).toBe(200);
+    const { requirements } = await response.json() as RequirementsListResponse;
+    expect(requirements.find((row) => row.id === 'feishu-' + accepted.slice(0, 32))).toMatchObject({
+      title: '增加订单导出', status: 'draft',
+      draftSections: [{ title: { zh: '飞书群消息', en: 'Feishu group message' }, body: { zh: '增加订单导出', en: '增加订单导出' } }],
+    });
+    expect(requirements.some((row) => row.id === 'feishu-' + denied.slice(0, 32))).toBe(false);
+    expect(hub.feishuIntake.has(denied)).toBe(true);
+  }, 65_000);
+});
 
 describe('Flow through the actual multi-user daemon composition', () => {
   it('returns the sandbox reader only for the authorized current Flow revision, without private image URLs or capture writes', async () => {

@@ -1,5 +1,6 @@
 import {
   USER_FEISHU_GATE_PATH,
+  USER_FEISHU_SPACES_PATH,
   projectFeishuTargetPath,
   projectRequirementFeishuCommentResolvePath,
   projectRequirementFeishuCommentsPath,
@@ -8,6 +9,7 @@ import {
   projectRequirementFeishuPreviewPath,
   projectRequirementFeishuRefsPath,
   projectRequirementFeishuWritePath,
+  userFeishuSpaceNodesPath,
   type FeishuCommentCreateOrReplyRequest,
   type FeishuCommentCreateOrReplyResponse,
   type FeishuCommentResolveResponse,
@@ -25,6 +27,8 @@ import {
   type FeishuRequirementRefsResponse,
   type FeishuRequirementWriteRequest,
   type FeishuRequirementWriteResponse,
+  type FeishuSpaceNodesResponse,
+  type FeishuSpacesResponse,
   type WorkspaceCollabContext,
 } from '@open-design/contracts';
 
@@ -101,6 +105,25 @@ async function requestJson<T>(
     throw await parseErrorResponse(resp);
   }
   return (await resp.json()) as T;
+}
+
+export function listFeishuWikiSpaces(pageToken: string | null, signal: AbortSignal): Promise<FeishuSpacesResponse> {
+  const query = pageToken ? `?${new URLSearchParams({ pageToken })}` : '';
+  return requestJson('GET', `${USER_FEISHU_SPACES_PATH}${query}`, { signal });
+}
+
+export function listFeishuWikiNodes(
+  spaceId: string,
+  parentNodeToken: string | null,
+  pageToken: string | null,
+  signal: AbortSignal,
+): Promise<FeishuSpaceNodesResponse> {
+  const query = new URLSearchParams();
+  if (parentNodeToken) query.set('parentNodeToken', parentNodeToken);
+  if (pageToken) query.set('pageToken', pageToken);
+  const search = query.toString();
+  const path = userFeishuSpaceNodesPath(spaceId);
+  return requestJson('GET', search ? `${path}?${search}` : path, { signal });
 }
 
 /**

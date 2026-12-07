@@ -1,8 +1,8 @@
 // docs/next/feishu.md — `/api/user/feishu*` passthrough and `od feishu`:
 // status/link/unlink forward the caller's own control key; hub errors map to
 // the FEISHU_* codes; the browser callback always redirects into Settings with
-// a result word and never echoes the code or state; a response is an explicit
-// pick that drops anything the hub might add.
+// a result word and the matching Workbench project selection, if any. It
+// never echoes the code or state, and responses only pick known hub fields.
 
 import http from 'node:http';
 import express from 'express';
@@ -43,9 +43,13 @@ async function start(respond: (req: FeishuRequest) => HubHttpResult, options: { 
     };
   }
   const onUnauthorized = vi.fn();
-  const hubTargetFor = (): HubTargetOutcome => options.signedIn === false
+  const hubTargetFor = (req: express.Request): HubTargetOutcome => options.signedIn === false
     ? { ok: false, status: 403, code: 'USER_PRINCIPAL_REQUIRED', message: 'sign in' }
-    : { ok: true, principal: { via: 'cookie', sessionId: 's1' }, target: { hub, controlKey: CONTROL, hubUserId: 'u1', onUnauthorized, onSelfRevoked: vi.fn() } };
+    : {
+        ok: true,
+        principal: { via: 'cookie', sessionId: req.get('x-test-session') ?? 's1' },
+        target: { hub, controlKey: CONTROL, hubUserId: req.get('x-test-user') ?? 'u1', onUnauthorized, onSelfRevoked: vi.fn() },
+      };
   const app = express();
   const authorizeProject = async (_req: unknown, res: express.Response, id: string, mode: 'read' | 'manage') => {
     if ((options.projectAllowed ?? (() => true))(id, mode)) return true;
@@ -57,8 +61,12 @@ async function start(respond: (req: FeishuRequest) => HubHttpResult, options: { 
   servers.push(server);
   await new Promise<void>((resolve) => server.once('listening', resolve));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const call = async (method: string, path: string, body?: unknown) => {
-    const res = await fetch(`${base}${path}`, { method, redirect: 'manual', headers: body !== undefined ? { 'content-type': 'application/json' } : {}, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const res = await fetch(`${base}${path}`, {
+      method, redirect: 'manual',
+      headers: { ...headers, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
     const text = await res.text();
     return { status: res.status, location: res.headers.get('location'), text, json: text && res.headers.get('content-type')?.includes('json') ? JSON.parse(text) : null };
   };
@@ -111,6 +119,26 @@ describe('/api/user/feishu', () => {
     expect((await anon.call('GET', '/api/user/feishu/callback?code=c&state=s')).location).toBe('/settings?feishu=sign_in_required');
     const down = await start(() => ({ status: 0, error: 'timeout' } as unknown as HubHttpResult));
     expect((await down.call('GET', '/api/user/feishu/callback?code=c&state=s')).location).toBe('/settings?feishu=unavailable');
+  });
+
+  it('restores the Workbench project only once for the matching OAuth flow and browser session', async () => {
+    const h = await start((req) => req.path === '/link'
+      ? { status: 200, body: { authorizeUrl: 'https://accounts.feishu.cn/authorize?state=WORKBENCH-STATE', expiresAt: new Date(Date.now() + 60_000).toISOString() } }
+      : { status: 200, body: STATUS });
+    const linkPath = '/api/user/feishu/link';
+    const callback = '/api/user/feishu/callback?code=AUTHORIZATION-CODE&state=WORKBENCH-STATE';
+    expect((await h.call('POST', linkPath, { returnProjectId: '//outside.test' })).status).toBe(400);
+    expect(h.calls).toEqual([]);
+    expect((await h.call('POST', linkPath, { returnProjectId: 'team-project', scopeGroups: ['im'] })).status).toBe(200);
+    expect(h.calls[0]!.req.body).toEqual({ scopeGroups: ['im'] });
+
+    expect((await h.call('GET', callback.replace('WORKBENCH-STATE', 'OTHER-STATE'))).location).toBe('/settings?feishu=linked');
+    expect((await h.call('GET', callback, undefined, { 'x-test-user': 'u2' })).location).toBe('/settings?feishu=linked');
+    expect((await h.call('GET', callback, undefined, { 'x-test-session': 's2' })).location).toBe('/settings?feishu=linked');
+    const scoped = await h.call('GET', callback);
+    expect(scoped.location).toBe('/settings?feishu=linked&section=feishu&projectId=team-project');
+    expect(scoped.text).not.toMatch(/AUTHORIZATION-CODE|WORKBENCH-STATE/u);
+    expect((await h.call('GET', callback)).location).toBe('/settings?feishu=linked');
   });
 });
 
@@ -250,12 +278,29 @@ describe('od feishu', () => {
     const link = await cli(['link', '--method', 'oauth'], h.base);
     expect(link.code).toBe(0);
     expect(link.out).toContain('https://accounts.feishu.cn/authorize?s=1');
+    expect(h.calls.find((call) => call.req.path === '/link')?.req.body).toEqual({});
     const refused = await cli(['unlink'], h.base, { isTTY: false });
     expect(refused.code).toBe(2);
     expect(h.calls.filter((c) => c.req.method === 'DELETE')).toEqual([]);
     expect((await cli(['unlink', '--yes', '--json'], h.base)).code).toBe(0);
     expect(h.calls.filter((c) => c.req.method === 'DELETE')).toHaveLength(1);
     expect((await cli(['frob'], h.base)).code).toBe(2);
+  });
+
+  it('requests group-notification consent only when explicitly selected for OAuth', async () => {
+    const consent = { authorizeUrl: 'https://accounts.feishu.cn/authorize?s=1', expiresAt: '2026-11-19T00:10:00.000Z' };
+    const h = await start((req) => ({ status: 200, body: req.path === '/link' ? consent : STATUS }));
+    const status = await cli(['status'], h.base);
+    expect(status.out).toContain('feishu link --method oauth --group-notifications');
+
+    const optIn = await cli(['link', '--method', 'oauth', '--group-notifications', '--json'], h.base);
+    expect(optIn.code).toBe(0);
+    expect(JSON.parse(optIn.out)).toEqual(consent);
+    expect(h.calls[1]).toEqual({ key: CONTROL, req: { method: 'POST', path: '/link', body: { scopeGroups: ['im'] } } });
+
+    const qr = await cli(['link', '--method', 'qr', '--group-notifications'], h.base);
+    expect(qr).toMatchObject({ code: 2, err: expect.stringContaining('feishu link --method oauth') });
+    expect(h.calls).toHaveLength(2);
   });
 
   it('link (QR) prints the code, waits for the session and reports the result', async () => {

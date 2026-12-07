@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { RunActor, UserPrincipal } from '../auth/principal.js';
 
+export function isPreviewDocumentLoad(fetchDestination: string | undefined, name: string): boolean {
+  const destination = fetchDestination?.toLowerCase() ?? '';
+  return ['document', 'iframe', 'frame', 'embed', 'object'].includes(destination) || /\.(?:html?|xhtml)$/iu.test(name);
+}
+
 /**
  * Preview scopes (B1/B2): the path segment `/api/projects/:id/preview/<scope>/`
  * is a bearer capability — sandboxed preview frames carry no cookie, so the

@@ -82,6 +82,10 @@ export type Route =
   // Community template gallery — browse and remix shared design templates.
   | { kind: 'community' };
 
+export function parseWorkbenchShareToken(pathname: string): string | undefined {
+  return /^\/share\/([A-Za-z0-9_-]{8,128})\/?$/u.exec(pathname)?.[1];
+}
+
 export function parseRoute(pathname: string): Route {
   const parts = pathname.replace(/\/+$/, '').split('/').filter(Boolean);
   if (parts.length === 0) return { kind: 'home', view: 'home' };
@@ -443,7 +447,9 @@ interface NavigationOptions {
 }
 
 function commitNavigation(route: Route, opts: NavigationOptions = {}): void {
-  const target = buildPath(route);
+  const path = buildPath(route);
+  const useLegacy = new URLSearchParams(window.location.search).get('legacy') === '1';
+  const target = useLegacy ? path + (path.includes('?') ? '&' : '?') + 'legacy=1' : path;
   if (target === window.location.pathname
     || target === window.location.pathname + window.location.search) return;
   const index = readHistoryIndex();

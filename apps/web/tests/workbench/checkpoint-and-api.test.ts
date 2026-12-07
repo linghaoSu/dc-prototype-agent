@@ -15,6 +15,7 @@ import {
   updateProjectFeishuTarget,
   writeRequirementFeishuDoc,
 } from '../../src/providers/feishu-workbench';
+import { loadWorkbenchCheckpoints } from '../../src/providers/requirements-doc';
 import {
   MAX_CHECKPOINTS_PER_REQ,
   WORKBENCH_PREFS_STORAGE_KEY,
@@ -439,6 +440,8 @@ describe('workbench-router: parseWorkbenchRoute & buildWorkbenchPath', () => {
     const cases: WorkbenchRoute[] = [
       { page: 'workbench' },
       { page: 'project', projectId: 'proj-alpha' },
+      { page: 'project', projectId: 'proj-alpha', view: 'prototype' },
+      { page: 'project', projectId: 'proj-alpha', view: 'prototype', screenId: 'flow pages/index.html' },
       { page: 'intake', projectId: 'proj-alpha' },
       { page: 'intake', projectId: 'proj-alpha', initialPrompt: '新增审批流' },
       {
@@ -462,6 +465,7 @@ describe('workbench-router: parseWorkbenchRoute & buildWorkbenchPath', () => {
       { page: 'memory', projectId: 'proj-alpha' },
       { page: 'automation', projectId: 'proj-alpha' },
       { page: 'settings', section: 'feishu' },
+      { page: 'settings', section: 'feishu', projectId: 'team project' },
     ];
 
     for (const route of cases) {
@@ -483,6 +487,22 @@ describe('workbench-router: parseWorkbenchRoute & buildWorkbenchPath', () => {
     expect(parseWorkbenchRoute('/settings', '?section=unknown')).toEqual({ page: 'settings' });
     expect(parseWorkbenchRoute('/unknown/path')).toEqual({ page: 'workbench' });
   });
+});
+
+it('preserves an abort while reading a successful checkpoint response', async () => {
+  const controller = new AbortController();
+  const abortError = new DOMException('Response body aborted', 'AbortError');
+  const response = new Response('{}');
+  vi.spyOn(response, 'json').mockImplementationOnce(async () => {
+    controller.abort(abortError);
+    throw abortError;
+  });
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
+  try {
+    await expect(loadWorkbenchCheckpoints('project', 'requirement', controller.signal)).rejects.toBe(abortError);
+  } finally {
+    fetchMock.mockRestore();
+  }
 });
 
 describe('feishu-workbench provider: HTTP helpers & error handling', () => {

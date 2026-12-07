@@ -221,7 +221,7 @@ describe('fresh v2 workspace-settings schema', () => {
   it('enforces the CHECK constraints', () => {
     const migrationsDir = resolveMigrationsDir();
     const db = new Database(':memory:');
-    expect(applyMigrations(db, migrationsDir)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(applyMigrations(db, migrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     db.prepare('INSERT INTO users (id, gitlab_id, email, name, avatar_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run('101', 101, 'a@example.test', 'A', null, 'x', 'x');
     db.prepare('INSERT INTO workspaces (id, gitlab_kind, gitlab_id, name, icon_key, lifecycle_state, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run('g1', 'team', 1, 'G', null, 'active', 'x');
     const insert = (policy: string, approvals: number, revision: number) =>

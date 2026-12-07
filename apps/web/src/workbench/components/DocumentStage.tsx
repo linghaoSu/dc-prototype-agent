@@ -33,6 +33,8 @@ export interface DocumentStageProps {
   onOpenCompare?: () => void;
   onSelectPrototypeScreen?: (screenId: string) => void;
   onOpenFeishuDoc?: (url: string) => void;
+  onSyncFeishu?: () => void;
+  feishuSyncBusy?: boolean;
   onSelectComment?: (commentId: string, sectionId?: string) => void;
   onFocusSection?: (sectionId: string) => void;
   className?: string;
@@ -77,6 +79,8 @@ export function DocumentStage({
   onOpenCompare,
   onSelectPrototypeScreen,
   onOpenFeishuDoc,
+  onSyncFeishu,
+  feishuSyncBusy = false,
   onSelectComment,
   onFocusSection,
   className,
@@ -157,6 +161,14 @@ export function DocumentStage({
                   : '未绑定飞书文档'}
               {feishuGate?.accountName ? ` (${feishuGate.accountName})` : ''}
             </span>
+
+            {onSyncFeishu ? (
+              <button type="button" className="wb-btn wb-btn-sm" disabled={feishuSyncBusy} onClick={onSyncFeishu}>
+                {feishuSyncBusy
+                  ? (locale === 'en' ? 'Syncing…' : '正在同步…')
+                  : (locale === 'en' ? 'Sync Draft to Feishu' : '同步草稿到飞书')}
+              </button>
+            ) : null}
 
             {requirement.feishuUrl ? (
               <a

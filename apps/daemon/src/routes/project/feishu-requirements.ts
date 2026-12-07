@@ -246,7 +246,7 @@ export function computeDocDrift(
   confirmedSections: Record<string, string> | null,
 ): FeishuRequirementDrift {
   if (confirmedVersion === null || !confirmedSections) {
-    return { drifted: false, confirmedVersion, changedSections: [] };
+    return { checked: false, drifted: false, confirmedVersion, changedSections: [] };
   }
   const changedSections: FeishuRequirementDriftSection[] = [];
   const seen = new Set<string>();
@@ -259,7 +259,7 @@ export function computeDocDrift(
   for (const prevKey of Object.keys(confirmedSections)) {
     if (!seen.has(prevKey)) changedSections.push({ key: prevKey, heading: prevKey, change: 'removed' });
   }
-  return { drifted: changedSections.length > 0, confirmedVersion, changedSections };
+  return { checked: true, drifted: changedSections.length > 0, confirmedVersion, changedSections };
 }
 
 function stripLockedLinePrefix(markdown: string): string {
@@ -358,7 +358,7 @@ export function registerFeishuRequirementsRoutes(app: Express, deps: RegisterFei
   const confirmUrlFor = (projectId: string, reqId: string): string | undefined => {
     const origin = (deps.publicOrigin || deps.daemonUrl?.() || '').trim().replace(/\/$/, '');
     if (!/^https?:\/\//i.test(origin)) return undefined;
-    return `${origin}/requirements/confirm?project=${encodeURIComponent(projectId)}&req=${encodeURIComponent(reqId)}`;
+    return `${origin}/projects/${encodeURIComponent(projectId)}/req/${encodeURIComponent(reqId)}?mode=compare&version=draft`;
   };
 
   // ---- Preview before write (zero Feishu write mutations) --------------------------------

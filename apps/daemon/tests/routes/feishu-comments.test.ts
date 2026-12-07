@@ -70,6 +70,7 @@ async function startHarness(
     toolGrant?: boolean;
     projectExists?: boolean;
     projectMetadata?: Record<string, unknown> | null;
+    botConfig?: Record<string, unknown>;
     projectAllowed?: (id: string, mode: 'read' | 'write') => boolean;
     projectsRoot?: string;
     withGlobal4mbParser?: boolean;
@@ -103,8 +104,8 @@ async function startHarness(
   if (!options.projectsRoot) tempDirs.push(projectsRoot);
 
   const fakeDb = {
-    prepare: () => ({
-      get: (id: string) => (options.projectExists === false
+    prepare: (query: string) => ({
+      get: (id: string) => query.includes('feishu_bot_configs') ? options.botConfig : (options.projectExists === false
         ? undefined
         : {
             id,
@@ -173,6 +174,37 @@ async function startHarness(
 }
 
 describe('Feishu requirement comments HTTP routes', () => {
+  it('exposes auto refresh only while the project has enabled its comment notification', async () => {
+    const botConfig = {
+      enabled: 1,
+      notify_on_comment_mention: 1,
+      events_json: JSON.stringify(['comment_mention']),
+    };
+    const ws = makeProjectWorkspace({
+      projectId: 'p1', requirements: { main: { feishu: { docToken: 'DoxCommentSync' } } },
+    });
+    await ws.setup();
+    const h = await startHarness(() => ({ status: 200, body: { items: [] } }), { projectsRoot: ws.root, botConfig });
+    const endpoint = '/api/projects/p1/requirements/main/comments?solved=all';
+    const enabled = await h.call('GET', endpoint);
+    expect(enabled.status).toBe(200);
+    expect(enabled.json).toMatchObject({ docToken: 'DoxCommentSync', autoRefresh: true, items: [] });
+
+    botConfig.notify_on_comment_mention = 0;
+    const disabled = await h.call('GET', endpoint);
+    expect(disabled.status).toBe(200);
+    expect(disabled.json).not.toHaveProperty('autoRefresh');
+
+    botConfig.notify_on_comment_mention = 1;
+    botConfig.events_json = '[]';
+    expect((await h.call('GET', endpoint)).json).not.toHaveProperty('autoRefresh');
+
+    botConfig.events_json = JSON.stringify(['comment_mention']);
+    botConfig.enabled = 0;
+    expect((await h.call('GET', endpoint)).json).not.toHaveProperty('autoRefresh');
+    expect(h.calls.map(({ req }) => req.path)).toEqual(Array(4).fill('/docs/comments'));
+  });
+
   it('lists, creates, replies, and resolves live comments via Hub without touching git or logging bodies', async () => {
     const ws = makeProjectWorkspace({
       projectId: 'p1',

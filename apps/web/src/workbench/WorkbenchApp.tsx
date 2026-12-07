@@ -1,5 +1,26 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  DESIGN_LOOM_PRODUCT,
+  nextRequirementsVersion,
+  renderWorkbenchSectionsToMarkdown,
+  type DevTicketDto,
+  type DraftCheckpointDto,
+  type FeishuBotConfigDto,
+  type FeishuNotificationDto,
+  type ProjectFlowResponse,
+  type UpdateFeishuBotConfigRequest,
+  type RequirementSummary,
+  type RequirementsConfirmResponse,
+  type RequirementsStatusResponse,
+  type Routine,
+  type WorkbenchPinDto,
+  type WorkspaceCollabContext,
+} from '@open-design/contracts';
+import { Button } from '@open-design/components';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FeishuLinkStatus } from '@open-design/contracts';
+import { currentWorkspaceAccountGeneration, useWorkspaceContext } from '../collab/useWorkspaceContext';
+import { workspaceIdentityCacheKey } from '../collab/workspace-identity';
+import { I18nProvider } from '../i18n';
 import './workbench.css';
 import {
   buildIntakeProposal,
@@ -16,12 +37,10 @@ import {
 import {
   clearPersistedWorkbenchState,
   loadPersistedWorkbenchState,
-  mergeRemoteFeishuComments,
   savePersistedWorkbenchState,
   type PersistedWorkbenchSnapshot,
 } from './persistence';
 import {
-  buildDefaultScaffoldForDaemonProject,
   mapDaemonAgentsToWorkbench,
   mapDaemonProjectsToWorkbench,
   runWorkbenchAiViaDaemon,
@@ -41,10 +60,18 @@ import {
   INITIAL_SCREENS,
 } from './seed';
 import { buildWorkbenchPath, parseWorkbenchRoute } from './workbench-router';
+import { readWorkbenchRequirementDraft, workbenchRequirementFromStatus } from './requirement-draft';
+import { listLivePrototypeScreens, mapLivePin } from './project-prototypes';
+import { useWorkbenchFeishuComments } from './use-feishu-comments';
+import { LivePrototypeStage } from './components/LivePrototypeStage';
+import { LiveWorkbenchDesignSystems } from './components/LiveWorkbenchSettings';
 import { WorkbenchShell, type WorkbenchBreadcrumb } from './components/WorkbenchShell';
 import { ProductFeatureTree, type FeatureTreeFilter } from './components/ProductFeatureTree';
 import { DocumentStage, type PrdCheckKey } from './components/DocumentStage';
 import { CompareStage } from './components/CompareStage';
+import { LiveRequirementFeishuDrift } from './components/LiveRequirementFeishuDrift';
+import { LiveRequirementConfirm } from './components/LiveRequirementConfirm';
+import { FeishuProjectTargetPicker } from './components/FeishuProjectTargetPicker';
 import {
   ReviewStage,
   type ConfirmLockPayload,
@@ -59,6 +86,8 @@ import {
 import { ContextPanel, type PendingPinDraft } from './components/ContextPanel';
 import { WorkbenchDropdown } from './components/WorkbenchDropdown';
 import { HandoffExportModal, ShareLinkModal, SketchEditorModal, type SketchSavePayload } from './components/WorkbenchTools';
+import { LiveShareLinkModal } from './components/LiveShareLinkModal';
+import { AutomationProposalReview } from './components/AutomationProposalReview';
 import { WorkbenchHomeView, type WorkbenchComposerAttachment } from './views/WorkbenchHomeView';
 import { ProjectOverviewView } from './views/ProjectOverviewView';
 import {
@@ -75,25 +104,55 @@ import {
 import {
   fetchFeishuGate,
   fetchProjectFeishuTarget,
-  fetchRequirementComments,
   postRequirementComment,
   resolveRequirementComment,
   updateProjectFeishuTarget,
   writeRequirementFeishuDoc,
 } from '../providers/feishu-workbench';
-import {
-  beginFeishuAuthorize,
-  beginFeishuOnboard,
-  fetchFeishuLinkStatus,
-  unlinkFeishu,
-} from '../providers/feishu';
+import { fetchFeishuLinkStatus } from '../providers/feishu';
+import { useProjectFileEvents } from '../providers/project-events';
+import { fetchProjectFlow } from '../providers/project-flow';
 import {
   alignPageWithRequirements,
-  confirmRequirements,
+  createWorkbenchCheckpoint,
+  createWorkbenchFeatureGroup,
+  createWorkbenchRequirement,
+  fetchRequirementsVersion,
+  fetchWorkbenchProjectPlan,
+  fetchWorkbenchRequirementStatus,
+  loadWorkbenchCheckpoints,
+  rollbackWorkbenchCheckpoint,
+  saveWorkbenchRequirementDraft,
+  updateWorkbenchFeatureGroup,
 } from '../providers/requirements-doc';
 import { fetchAuthMe } from '../providers/daemon';
-import { fetchAgents } from '../providers/registry';
 import {
+  createWorkbenchRoutine,
+  deleteWorkbenchRoutine,
+  loadWorkbenchRoutines,
+  runWorkbenchRoutine,
+  updateWorkbenchRoutine,
+} from '../providers/workbench-automation';
+import { fetchAgents, invalidateProjectFilesCache } from '../providers/registry';
+import { createWorkbenchMemory, deleteWorkbenchMemory, loadWorkbenchMemories } from '../providers/workbench-memory';
+import {
+  createWorkbenchTicket,
+  importWorkbenchIntake,
+  loadWorkbenchFeishuBot,
+  loadWorkbenchFeishuNotifications,
+  loadWorkbenchTickets,
+  notifyWorkbenchFeishuBot,
+  updateWorkbenchFeishuBot,
+  syncWorkbenchTicket,
+} from '../providers/workbench-integrations';
+import {
+  createWorkbenchPin,
+  loadWorkbenchPins,
+  patchWorkbenchPin,
+  replyWorkbenchPin,
+} from '../providers/workbench-pins';
+import {
+  bootstrapProjectRoute,
   createConversation,
   createProject,
   listConversations,
@@ -118,6 +177,7 @@ import type {
   AutomationRule,
   DepartmentInfo,
   DevTicketDraft,
+  DraftCheckpoint,
   DevTicketItem,
   DevTicketProvider,
   DevTicketStatus,
@@ -127,6 +187,7 @@ import type {
   FeishuNotificationEvent,
   LayerPinAnnotation,
   LinkedHighlightState,
+  LocalizedText,
   MemoryEntry,
   PendingJobItem,
   ProjectSummary,
@@ -147,6 +208,55 @@ import type {
 } from './types';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+const AccountSection = lazy(() =>
+  import('../components/settings/account/AccountSection').then((module) => ({ default: module.AccountSection })),
+);
+const AccountMemory = lazy(() =>
+  import('../components/MemorySection').then(({ MemorySection }) => ({ default: MemorySection })),
+);
+
+function mapWorkbenchCheckpoint(checkpoint: DraftCheckpointDto): DraftCheckpoint {
+  return {
+    id: checkpoint.id,
+    projectId: checkpoint.projectId,
+    reqId: checkpoint.reqId,
+    label: checkpoint.label,
+    createdAt: checkpoint.createdAt,
+    sections: checkpoint.sectionsSnapshot,
+    prototypeData: checkpoint.prototypeDataSnapshot,
+    feishuSynced: checkpoint.feishuSynced,
+    ...(checkpoint.rolledBack ? { rolledBack: true } : {}),
+  };
+}
+
+function mapWorkbenchTicket(ticket: DevTicketDto): DevTicketItem {
+  return {
+    id: ticket.id,
+    reqId: ticket.reqId,
+    projectId: ticket.projectId,
+    version: ticket.version,
+    provider: ticket.provider,
+    moduleTag: ticket.moduleTag,
+    title: ticket.titleI18n ?? { zh: ticket.title, en: ticket.title },
+    externalId: ticket.externalId,
+    externalUrl: ticket.url ?? '',
+    status: ticket.status,
+    externalStatus: ticket.externalStatus,
+    syncDirection: ticket.syncDirection,
+    lastSyncedAt: ticket.syncedAt,
+  };
+}
+
+function mapWorkbenchNotification(notification: FeishuNotificationDto): FeishuNotificationEvent {
+  return {
+    id: notification.id,
+    channel: notification.eventType,
+    title: notification.titleI18n ?? { zh: notification.title, en: notification.title },
+    summary: notification.summaryI18n ?? { zh: notification.body, en: notification.body },
+    status: notification.status,
+    createdAt: notification.createdAt,
+  };
+}
 
 function readInitialRoute(): WorkbenchRoute {
   if (typeof window === 'undefined') {
@@ -286,15 +396,31 @@ export interface WorkbenchAppProps {
   disablePersistence?: boolean;
 }
 
-export function WorkbenchApp({
+export function WorkbenchApp(props: WorkbenchAppProps = {}) {
+  return props.skipRemoteHydration ? <WorkbenchSurface {...props} /> : <ConnectedWorkbench {...props} />;
+}
+
+function ConnectedWorkbench(props: WorkbenchAppProps) {
+  const workspace = useWorkspaceContext();
+  const context = workspace.identityChangePending ? null : workspace.context;
+  const generation = workspace.accountGeneration ?? currentWorkspaceAccountGeneration();
+  // Cached project files, draft details and pins belong to this exact account and workspace.
+  const identity = workspace.identityChangePending ? 'pending' : workspaceIdentityCacheKey(context);
+  return <WorkbenchSurface key={`${generation}:${identity}`} {...props} workspaceContext={context}
+    waitingForWorkspace={workspace.loading || workspace.identityChangePending === true} />;
+}
+
+function WorkbenchSurface({
   initialRoute,
   skipRemoteHydration = false,
   disablePersistence = false,
-}: WorkbenchAppProps = {}) {
+  workspaceContext = null,
+  waitingForWorkspace = false,
+}: WorkbenchAppProps & { workspaceContext?: WorkspaceCollabContext | null; waitingForWorkspace?: boolean }) {
   const prefs = useMemo(() => loadPersistedWorkbenchPrefs(), []);
   const persisted = useMemo(
-    () => (disablePersistence ? null : loadPersistedWorkbenchState()),
-    [disablePersistence],
+    () => (disablePersistence || !skipRemoteHydration ? null : loadPersistedWorkbenchState()),
+    [disablePersistence, skipRemoteHydration],
   );
   const [locale, setLocale] = useState<WorkbenchLocale>(prefs.locale);
   const [theme, setTheme] = useState<WorkbenchTheme>(prefs.theme);
@@ -303,48 +429,74 @@ export function WorkbenchApp({
   const [departments] = useState<DepartmentInfo[]>(INITIAL_DEPARTMENTS);
   const [selectedDeptId, setSelectedDeptId] = useState<string>('all');
   const [projects, setProjects] = useState<ProjectSummary[]>(
-    () => persisted?.projects ?? INITIAL_PROJECTS,
+    () => persisted?.projects ?? (skipRemoteHydration ? INITIAL_PROJECTS : []),
   );
   const [featureGroups, setFeatureGroups] = useState<FeatureGroup[]>(
-    () => persisted?.featureGroups ?? INITIAL_FEATURE_GROUPS,
+    () => persisted?.featureGroups ?? (skipRemoteHydration ? INITIAL_FEATURE_GROUPS : []),
   );
   const [requirements, setRequirements] = useState<RequirementItem[]>(
-    () => persisted?.requirements ?? INITIAL_REQUIREMENTS,
+    () => persisted?.requirements ?? (skipRemoteHydration ? INITIAL_REQUIREMENTS : []),
   );
   const [screens, setScreens] = useState<PrototypeScreen[]>(
-    () => persisted?.screens ?? INITIAL_SCREENS,
+    () => persisted?.screens ?? (skipRemoteHydration ? INITIAL_SCREENS : []),
   );
   const [pins, setPins] = useState<LayerPinAnnotation[]>(
-    () => persisted?.pins ?? INITIAL_PINS,
+    () => persisted?.pins ?? (skipRemoteHydration ? INITIAL_PINS : []),
   );
   const [comments, setComments] = useState<FeishuCommentItem[]>(
-    () => persisted?.comments ?? INITIAL_COMMENTS,
+    () => persisted?.comments ?? (skipRemoteHydration ? INITIAL_COMMENTS : []),
   );
+  const commentMutationPending = useRef(false);
   const [memories, setMemories] = useState<MemoryEntry[]>(
-    () => persisted?.memories ?? INITIAL_MEMORIES,
+    () => persisted?.memories ?? (skipRemoteHydration ? INITIAL_MEMORIES : []),
   );
   const [rules, setRules] = useState<AutomationRule[]>(
-    () => persisted?.rules ?? INITIAL_RULES,
+    () => persisted?.rules ?? (skipRemoteHydration ? INITIAL_RULES : []),
   );
-  const [pendingJobs] = useState<PendingJobItem[]>(INITIAL_JOBS);
+  const [liveRoutines, setLiveRoutines] = useState<Routine[]>([]);
+  const intakePending = useRef(false);
+  const [intakeSaving, setIntakeSaving] = useState(false);
+  const intakeGeneration = useRef<{ projectId: string; reqId: string; prompt: string } | null>(null);
+  const feishuDraftWritePending = useRef(false);
+  const [feishuDraftWriting, setFeishuDraftWriting] = useState(false);
+  const [prototypeRefresh, setPrototypeRefresh] = useState(0);
+  const [prototypeListResult, setPrototypeListResult] = useState<{ projectId: string; status: 'ready' | 'error' } | null>(null);
+  const [projectFlowResult, setProjectFlowResult] = useState<{ projectId: string; flow: ProjectFlowResponse | null } | null>(null);
+  const [projectPlanRefresh, setProjectPlanRefresh] = useState(0);
+  const [checkpointRefresh, setCheckpointRefresh] = useState(0);
+  const [pinRefresh, setPinRefresh] = useState(0);
+  const [shareRefresh, setShareRefresh] = useState(0);
+  const projectPlanEpoch = useRef(0);
+  const [routinePending, setRoutinePending] = useState(false);
+  const [remoteMemories, setRemoteMemories] = useState<MemoryEntry[]>([]);
+  const [memoryBusy, setMemoryBusy] = useState(false);
+  const memoryRequest = useRef(false);
+  const memoryEpoch = useRef(0);
+  const routineRequest = useRef(false);
+  const routineEpoch = useRef(0);
+  const [pendingJobs] = useState<PendingJobItem[]>(() => skipRemoteHydration ? INITIAL_JOBS : []);
 
   const [agents, setAgents] = useState<WorkbenchAgentConfig[]>(
-    () => persisted?.agents ?? INITIAL_AGENTS,
+    () => persisted?.agents ?? (skipRemoteHydration ? INITIAL_AGENTS : mapDaemonAgentsToWorkbench([])),
   );
   const [activeAgent, setActiveAgent] = useState<AgentProviderId>(
     () => persisted?.activeAgent ?? 'codex',
   );
   const [feishuGate, setFeishuGate] = useState<FeishuGateSummary>({
-    configured: true,
-    step: 2,
-    allowedWrite: true,
-    allowedConfirm: true,
-    accountName: 'Lin Zhou',
+    configured: skipRemoteHydration,
+    step: skipRemoteHydration ? 2 : 0,
+    allowedWrite: skipRemoteHydration,
+    allowedConfirm: skipRemoteHydration,
+    accountName: skipRemoteHydration ? 'Lin Zhou' : null,
     missingScopes: [],
   });
   const [botSettings, setBotSettings] = useState<FeishuBotToggleConfig>(
     () => persisted?.botSettings ?? INITIAL_BOT_SETTINGS,
   );
+  const [remoteBot, setRemoteBot] = useState<{ config: FeishuBotConfigDto; log: FeishuNotificationEvent[] } | null>(null);
+  const [isBotBusy, setIsBotBusy] = useState(false);
+  const botRequest = useRef(false);
+  const botEpoch = useRef(0);
   const [importedDesignSystems, setImportedDesignSystems] = useState<string[]>(
     () => persisted?.importedDesignSystems ?? [],
   );
@@ -384,7 +536,7 @@ export function WorkbenchApp({
   });
 
   const [pinPlacementMode, setPinPlacementMode] = useState(false);
-  const [pendingPin, setPendingPin] = useState<PendingPinDraft | null>(null);
+  const [pendingPin, setPendingPin] = useState<(PendingPinDraft & { projectId: string }) | null>(null);
   const [scopeFilter, setScopeFilter] = useState<AnnotationScopeFilter>('all');
   const [statusFilter, setStatusFilter] = useState<AnnotationStatusFilter>('open');
 
@@ -398,14 +550,39 @@ export function WorkbenchApp({
 
   const [reviewNote, setReviewNote] = useState('');
   const [mrReviewEnabled, setMrReviewEnabled] = useState(false);
-  const [feishuWarning, setFeishuWarning] = useState<FeishuWarningInfo | null>(null);
+  const [feishuWarning, setFeishuWarning] = useState<(FeishuWarningInfo & { projectId: string; reqId: string }) | null>(null);
   const [notices, setNotices] = useState<WorkbenchNotice[]>([]);
   const [contextPanelOpen, setContextPanelOpen] = useState(true);
-  const [backendMode, setBackendMode] = useState<'connecting' | 'live' | 'offline'>(
+  const [connectionMode, setConnectionMode] = useState<'connecting' | 'live' | 'offline'>(
     skipRemoteHydration ? 'offline' : 'connecting',
   );
+  const [requiresWorkspace, setRequiresWorkspace] = useState(false);
+  const backendMode = requiresWorkspace && !workspaceContext && waitingForWorkspace
+    ? 'connecting' : connectionMode;
   const [daemonProjectIds, setDaemonProjectIds] = useState<string[]>([]);
+  const [linkedProjectResult, setLinkedProjectResult] = useState<{
+    projectId: string;
+    project: ProjectSummary | null;
+    context: WorkspaceCollabContext | null;
+    unavailable: boolean;
+  } | null>(null);
+  const [linkedProjectAttempt, setLinkedProjectAttempt] = useState(0);
   const [isSending, setIsSending] = useState(false);
+  const [requirementDetail, setRequirementDetail] = useState<{
+    item: RequirementItem;
+    status: RequirementsStatusResponse;
+    version: VersionSelector;
+  } | null>(null);
+  const [requirementLoadError, setRequirementLoadError] = useState<{ projectId: string; reqId: string; message: string } | null>(null);
+  const [requirementRefresh, setRequirementRefresh] = useState(0);
+  const [remoteCheckpoints, setRemoteCheckpoints] = useState<{ projectId: string; reqId: string; items: DraftCheckpoint[] } | null>(null);
+  const rollbackPending = useRef(false);
+  const pinMutationPending = useRef(false);
+  const screenAlignmentPending = useRef(false);
+  const [aligningScreen, setAligningScreen] = useState(false);
+  const pinLoadEpoch = useRef(0);
+  const ticketPending = useRef(false);
+  const ticketEpoch = useRef(0);
   const skipNextSaveRef = useRef(true);
   const wasResetRef = useRef(false);
   const activeRunAbortRef = useRef<AbortController | null>(null);
@@ -463,7 +640,7 @@ export function WorkbenchApp({
 
   // Durable browser persistence synced synchronously after each client commit (zero reload race).
   useIsomorphicLayoutEffect(() => {
-    if (disablePersistence) return;
+    if (disablePersistence || !skipRemoteHydration) return;
     if (wasResetRef.current) {
       wasResetRef.current = false;
       skipNextSaveRef.current = false;
@@ -475,7 +652,7 @@ export function WorkbenchApp({
       return;
     }
     savePersistedWorkbenchState(currentSnapshot);
-  }, [disablePersistence, currentSnapshot]);
+  }, [disablePersistence, currentSnapshot, skipRemoteHydration]);
 
   const pushNotice = useCallback((tone: WorkbenchNotice['tone'], text: string) => {
     const id = `notice_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -494,14 +671,14 @@ export function WorkbenchApp({
 
   useEffect(() => {
     savePersistedWorkbenchPrefs({
-      ...prefs,
       locale,
       theme,
-      ...(route.page === 'project' || route.page === 'intake' || route.page === 'requirement'
+      ...((route.page === 'project' || route.page === 'intake' || route.page === 'requirement')
+        && (skipRemoteHydration || daemonProjectIds.includes(route.projectId))
         ? { lastProjectId: route.projectId }
         : {}),
     });
-  }, [locale, theme, route, prefs]);
+  }, [daemonProjectIds, locale, route, skipRemoteHydration, theme]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -515,17 +692,25 @@ export function WorkbenchApp({
   // Real daemon hydration (projects, agent runtimes, Feishu auth & link gates).
   useEffect(() => {
     if (skipRemoteHydration || typeof fetch !== 'function') {
-      setBackendMode('offline');
+      setConnectionMode('offline');
       return;
     }
     let cancelled = false;
     void (async () => {
       try {
+        const authRequest = fetchAuthMe();
         const [authRes, gateRes, linkRes, projectsRes, agentsRes] = await Promise.allSettled([
-          fetchAuthMe(),
+          authRequest,
           fetchFeishuGate('write'),
           fetchFeishuLinkStatus(),
-          listProjects({ throwOnError: true }),
+          authRequest.catch(() => null).then((me) => {
+            if (me?.mode === 'multi-user') {
+              return workspaceContext
+                ? listProjects({ workspaceContext, workspaceView: 'all', throwOnError: true })
+                : null;
+            }
+            return listProjects({ throwOnError: true });
+          }),
           fetchAgents({ throwOnError: true }),
         ]);
         if (cancelled) return;
@@ -536,8 +721,10 @@ export function WorkbenchApp({
         const remoteProjects = projectsRes.status === 'fulfilled' ? projectsRes.value : null;
         const remoteAgents = agentsRes.status === 'fulfilled' ? agentsRes.value : null;
 
-        const isLive = Boolean(authMe !== null || remoteProjects !== null || remoteAgents !== null);
-        setBackendMode(isLive ? 'live' : 'offline');
+        const multiUser = authMe?.mode === 'multi-user';
+        const isLive = authMe !== null || remoteProjects !== null || remoteAgents !== null;
+        setRequiresWorkspace(multiUser);
+        setConnectionMode(isLive ? 'live' : 'offline');
 
         if (linkVal) {
           setFeishuGate(linkStatusToGateSummary(linkVal));
@@ -551,7 +738,7 @@ export function WorkbenchApp({
           }));
         }
 
-        if (Array.isArray(remoteAgents) && remoteAgents.length > 0) {
+        if (Array.isArray(remoteAgents)) {
           const mappedAgents = mapDaemonAgentsToWorkbench(remoteAgents);
           setAgents(mappedAgents);
           const connected = mappedAgents.find((item) => item.status === 'connected');
@@ -565,41 +752,18 @@ export function WorkbenchApp({
 
         if (Array.isArray(remoteProjects)) {
           setDaemonProjectIds(remoteProjects.map((p) => p.id));
-          const mappedProjects = mapDaemonProjectsToWorkbench(remoteProjects, projects);
-          setProjects(mappedProjects);
-          if (mappedProjects.length > 0) {
-            const scaffolds = mappedProjects.map((p) => buildDefaultScaffoldForDaemonProject(p));
-            setFeatureGroups((prev) => {
-              const haveProj = new Set(prev.map((g) => g.projectId));
-              const add = scaffolds.filter((s) => !haveProj.has(s.group.projectId)).map((s) => s.group);
-              return add.length > 0 ? [...prev, ...add] : prev;
-            });
-            setRequirements((prev) => {
-              const haveProj = new Set(prev.map((r) => r.projectId));
-              const add = scaffolds
-                .filter((s) => !haveProj.has(s.requirement.projectId))
-                .map((s) => s.requirement);
-              return add.length > 0 ? [...prev, ...add] : prev;
-            });
-            setScreens((prev) => {
-              const haveProj = new Set(prev.map((sc) => sc.projectId));
-              const add = scaffolds
-                .filter((s) => !haveProj.has(s.screen.projectId))
-                .map((s) => s.screen);
-              return add.length > 0 ? [...prev, ...add] : prev;
-            });
-          }
+          setProjects((previous) => mapDaemonProjectsToWorkbench(remoteProjects, previous));
         }
       } catch {
         if (!cancelled) {
-          setBackendMode('offline');
+          setConnectionMode('offline');
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [skipRemoteHydration]);
+  }, [skipRemoteHydration, workspaceContext]);
 
   useEffect(() => {
     return () => {
@@ -617,17 +781,268 @@ export function WorkbenchApp({
     }
   }, []);
 
-  const activeProjectId = useMemo(() => {
-    if (route.page === 'project' || route.page === 'intake' || route.page === 'requirement') {
-      return route.projectId;
+  const routeProjectId = route.page === 'project' || route.page === 'intake' || route.page === 'requirement'
+    ? route.projectId : null;
+  const settingsProjectId = route.page === 'settings' ? route.projectId : undefined;
+  const requestedProjectId = routeProjectId ?? settingsProjectId;
+  const projectToDiscover = requiresWorkspace && !waitingForWorkspace && requestedProjectId
+    && !daemonProjectIds.includes(requestedProjectId) ? requestedProjectId : null;
+
+  useEffect(() => {
+    if (!projectToDiscover) {
+      setLinkedProjectResult(null);
+      return;
     }
-    return prefs.lastProjectId ?? projects[0]?.id ?? 'sample-serving-console';
-  }, [route, prefs.lastProjectId, projects]);
+    let cancelled = false;
+    const accountGeneration = currentWorkspaceAccountGeneration();
+    // Discover the linked project's verified scope without changing the selected workspace.
+    void bootstrapProjectRoute(projectToDiscover, { accountGeneration })
+      .catch(() => ({ kind: 'unavailable' } as const))
+      .then((result) => {
+        if (cancelled || currentWorkspaceAccountGeneration() !== accountGeneration) return;
+        const context = result.kind === 'found' ? result.scope.context : null;
+        const project = result.kind === 'found' && context ? mapDaemonProjectsToWorkbench([result.project])[0]! : null;
+        setLinkedProjectResult({ projectId: projectToDiscover, project, context, unavailable: result.kind === 'unavailable' });
+      });
+    return () => { cancelled = true; };
+  }, [linkedProjectAttempt, projectToDiscover]);
+
+  const linkedProject = linkedProjectResult?.projectId === projectToDiscover ? linkedProjectResult : null;
+  const retryLinkedProject = linkedProject?.unavailable ? (
+    <Button size="sm" onClick={() => {
+      setLinkedProjectResult(null);
+      setLinkedProjectAttempt((attempt) => attempt + 1);
+    }}>{isZh ? '重试读取项目' : 'Retry loading project'}</Button>
+  ) : null;
+  const loadingProject = backendMode === 'connecting' || Boolean(projectToDiscover && !linkedProject);
+  const projectWorkspaceContext = linkedProject?.context ?? workspaceContext;
+  const activeProjectId = routeProjectId ?? prefs.lastProjectId ?? projects[0]?.id ?? 'sample-serving-console';
 
   const activeProject = useMemo(
-    () => projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? INITIAL_PROJECTS[0]!,
-    [projects, activeProjectId],
+    () => linkedProject?.project ?? projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? INITIAL_PROJECTS[0]!,
+    [projects, activeProjectId, linkedProject?.project],
   );
+
+  const liveProjects = useMemo(
+    () => projects.filter((project) => daemonProjectIds.includes(project.id)),
+    [daemonProjectIds, projects],
+  );
+  const memoryProjectId = route.page === 'memory' && !skipRemoteHydration
+    ? (liveProjects.find((project) => project.id === (route.projectId ?? activeProject.id)) ?? liveProjects[0])?.id
+    : undefined;
+
+  useEffect(() => {
+    if (!memoryProjectId) return;
+    const controller = new AbortController();
+    const epoch = memoryEpoch.current;
+    void loadWorkbenchMemories(memoryProjectId, controller.signal).then(
+      (result) => {
+        if (!controller.signal.aborted && memoryEpoch.current === epoch) {
+          setRemoteMemories((previous) => [
+            ...previous.filter((item) => item.projectId !== memoryProjectId), ...result.memories,
+          ]);
+        }
+      },
+      (error: Error) => {
+        if (!controller.signal.aborted) pushNotice('warning', isZh ? '无法读取项目记忆：' + error.message : 'Could not load project memory: ' + error.message);
+      },
+    );
+    return () => controller.abort();
+  }, [isZh, memoryProjectId, pushNotice]);
+
+  async function mutateMemory(operation: (projectId: string) => Promise<void>) {
+    if (!memoryProjectId || memoryRequest.current) return false;
+    memoryRequest.current = true;
+    memoryEpoch.current += 1;
+    setMemoryBusy(true);
+    try {
+      await operation(memoryProjectId);
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '项目记忆操作失败：' + message : 'Project memory action failed: ' + message);
+      return false;
+    } finally {
+      memoryRequest.current = false;
+      setMemoryBusy(false);
+    }
+  }
+
+  const botProjects = linkedProject?.project && settingsProjectId === linkedProject.project.id
+    ? [linkedProject.project, ...liveProjects] : liveProjects;
+  const botProjectId = route.page === 'settings' && !skipRemoteHydration
+    ? (settingsProjectId
+      ? botProjects.find((project) => project.id === settingsProjectId)
+      : (botProjects.find((project) => project.id === activeProject.id) ?? botProjects[0]))?.id
+    : undefined;
+  const currentBot = remoteBot?.config.projectId === botProjectId ? remoteBot : null;
+
+  useEffect(() => {
+    if (!botProjectId) return;
+    const controller = new AbortController();
+    const epoch = botEpoch.current;
+    const { signal } = controller;
+    void Promise.all([
+      loadWorkbenchFeishuBot(botProjectId, signal),
+      loadWorkbenchFeishuNotifications(botProjectId, signal),
+    ]).then(
+      ([config, result]) => {
+        if (!signal.aborted && epoch === botEpoch.current) {
+          setRemoteBot({ config, log: result.notifications.map(mapWorkbenchNotification) });
+        }
+      },
+      (error: Error) => {
+        if (!signal.aborted) pushNotice('warning', isZh ? '无法读取飞书机器人配置：' + error.message : 'Could not load bot settings: ' + error.message);
+      },
+    );
+    return () => controller.abort();
+  }, [botProjectId, isZh, pushNotice]);
+
+  async function mutateFeishuBot(action: (projectId: string) => Promise<void>) {
+    if (!botProjectId || botRequest.current) return false;
+    botRequest.current = true;
+    botEpoch.current += 1;
+    setIsBotBusy(true);
+    try {
+      await action(botProjectId);
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '飞书机器人操作失败：' + message : 'Bot action failed: ' + message);
+      return false;
+    } finally {
+      botRequest.current = false;
+      setIsBotBusy(false);
+    }
+  }
+
+  const saveLiveBot = (input: UpdateFeishuBotConfigRequest) => mutateFeishuBot(async (projectId) => {
+    const config = await updateWorkbenchFeishuBot(projectId, input);
+    setRemoteBot((state) => state?.config.projectId === projectId ? { ...state, config } : state);
+    pushNotice('success', isZh ? '飞书机器人设置已保存' : 'Feishu bot settings saved');
+  });
+
+  const syncFeishuStatus = useCallback((status: FeishuLinkStatus) => setFeishuGate(linkStatusToGateSummary(status)), []);
+
+  const automationProject = route.page === 'automation'
+    ? liveProjects.find((project) => project.id === route.projectId
+      || project.name.zh === route.projectId || project.name.en === route.projectId)
+    : undefined;
+  const visibleLiveRules: AutomationRule[] = liveRoutines.flatMap((routine) => {
+    const { target, schedule } = routine;
+    if (target.mode !== 'reuse'
+      || !liveProjects.some((project) => project.id === target.projectId)) return [];
+    const triggerLabel = schedule.kind === 'hourly'
+      ? { zh: '每小时', en: 'Hourly' }
+      : { zh: '定时 ' + schedule.time, en: 'Scheduled ' + schedule.time };
+    return [{
+      id: routine.id,
+      projectId: target.projectId,
+      name: { zh: routine.name, en: routine.name },
+      description: { zh: routine.prompt, en: routine.prompt },
+      triggerLabel,
+      active: routine.enabled,
+      lastRunAt: routine.lastRun ? new Date(routine.lastRun.startedAt).toLocaleString() : null,
+    }];
+  });
+
+  useEffect(() => {
+    if (skipRemoteHydration || route.page !== 'automation') return;
+    const controller = new AbortController();
+    const epoch = routineEpoch.current;
+    void loadWorkbenchRoutines(controller.signal).then(
+      ({ routines }) => {
+        if (!controller.signal.aborted && epoch === routineEpoch.current) setLiveRoutines(routines);
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        const message = error instanceof Error ? error.message : String(error);
+        pushNotice('warning', isZh ? '加载自动化失败：' + message : 'Could not load automations: ' + message);
+      },
+    );
+    return () => controller.abort();
+  }, [isZh, pushNotice, route.page, skipRemoteHydration]);
+
+  async function mutateRoutine(action: () => Promise<void>): Promise<boolean> {
+    if (routineRequest.current) return false;
+    routineRequest.current = true;
+    routineEpoch.current += 1;
+    setRoutinePending(true);
+    try {
+      await action();
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '自动化操作失败：' + message : 'Automation action failed: ' + message);
+      return false;
+    } finally {
+      routineRequest.current = false;
+      setRoutinePending(false);
+    }
+  }
+
+  function replaceLiveRoutine(routine: Routine) {
+    setLiveRoutines((previous) => [routine, ...previous.filter((row) => row.id !== routine.id)]);
+  }
+
+  const replaceProjectPlan = useCallback((
+    projectId: string,
+    groups: FeatureGroup[],
+    summaries: RequirementSummary[],
+  ) => {
+    const items: RequirementItem[] = summaries.filter((item) => !item.archived).map((item) => ({
+      id: item.id,
+      projectId,
+      groupId: item.groupId ?? '',
+      title: item.titleI18n ?? { zh: item.title, en: item.title },
+      status: item.status === 'in-review' ? 'in_review' : item.status === 'confirmed' ? 'confirmed' : 'draft',
+      currentVersion: item.current,
+      feishuDocToken: item.feishuDoc?.token ?? null,
+      feishuUrl: item.feishuDoc?.url ?? null,
+      feishuTitle: item.feishuDoc?.title ?? null,
+      updatedAt: item.updatedAt ?? item.createdAt ?? '',
+      draftSections: item.draftSections ?? [],
+      draftPrototypeData: item.draftPrototypeData ?? {},
+      versions: [],
+      ...(item.contentSha256 !== undefined ? { contentSha256: item.contentSha256 } : {}),
+    }));
+    setFeatureGroups((previous) => [...previous.filter((item) => item.projectId !== projectId), ...groups]);
+    setRequirements((previous) => [...previous.filter((item) => item.projectId !== projectId), ...items]);
+  }, []);
+
+  const liveWorkbenchProjectId = !skipRemoteHydration && routeProjectId
+    && (daemonProjectIds.includes(routeProjectId) || linkedProject?.project) ? routeProjectId : null;
+
+  useEffect(() => {
+    if (!liveWorkbenchProjectId) return;
+    const controller = new AbortController();
+    const epoch = projectPlanEpoch.current;
+    void fetchWorkbenchProjectPlan(liveWorkbenchProjectId, controller.signal, projectWorkspaceContext).then(
+      (plan) => {
+        if (!controller.signal.aborted && epoch === projectPlanEpoch.current) {
+          replaceProjectPlan(liveWorkbenchProjectId, plan.groups, plan.requirements);
+        }
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        const message = error instanceof Error ? error.message : String(error);
+        pushNotice('warning', isZh ? '加载需求失败：' + message : 'Could not load requirements: ' + message);
+      },
+    );
+    return () => controller.abort();
+  }, [isZh, liveWorkbenchProjectId, projectPlanRefresh, projectWorkspaceContext, pushNotice, replaceProjectPlan, route.page]);
+
+  async function saveProjectFeatureGroup(projectId: string, name: LocalizedText, groupId?: string) {
+    const { group } = groupId
+      ? await updateWorkbenchFeatureGroup(projectId, groupId, { name }, projectWorkspaceContext)
+      : await createWorkbenchFeatureGroup(projectId, { name }, projectWorkspaceContext);
+    projectPlanEpoch.current += 1;
+    setFeatureGroups((previous) => [
+      ...previous.filter((item) => item.projectId !== projectId || item.id !== group.id),
+      group,
+    ]);
+    setProjectPlanRefresh((value) => value + 1);
+  }
 
   const projectGroups = useMemo(
     () => featureGroups.filter((g) => g.projectId === activeProject.id),
@@ -643,61 +1058,281 @@ export function WorkbenchApp({
     () => screens.filter((s) => s.projectId === activeProject.id),
     [screens, activeProject.id],
   );
+  const referenceScreens = useMemo(() => {
+    if (skipRemoteHydration) return screens;
+    if (linkedProject?.project) return projectScreens;
+    return screens.filter((screen) => daemonProjectIds.includes(screen.projectId));
+  }, [daemonProjectIds, linkedProject?.project, projectScreens, screens, skipRemoteHydration]);
 
-  const activeReq = useMemo(() => {
-    if (route.page !== 'requirement') return projectRequirements[0] ?? INITIAL_REQUIREMENTS[0]!;
-    return projectRequirements.find((r) => r.id === route.reqId) ?? projectRequirements[0] ?? INITIAL_REQUIREMENTS[0]!;
-  }, [route, projectRequirements]);
+  const prototypeProjectId = route.page === 'intake' ? null : liveWorkbenchProjectId;
+  const overviewProjectId = route.page === 'project' && route.view !== 'prototype' ? liveWorkbenchProjectId : null;
+  const showProjectPins = route.page === 'requirement';
 
-  // Soft per-project Feishu target & per-requirement comment hydration (non-blocking).
   useEffect(() => {
-    if (skipRemoteHydration || typeof fetch !== 'function') return;
-    let cancelled = false;
+    if (!prototypeProjectId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void listLivePrototypeScreens(prototypeProjectId, signal, projectWorkspaceContext).then(
+      (rows) => {
+        if (signal.aborted) return;
+        setScreens((prev) => [...prev.filter((screen) => screen.projectId !== prototypeProjectId), ...rows]);
+        setPrototypeListResult({ projectId: prototypeProjectId, status: 'ready' });
+      },
+      (error: Error) => {
+        if (signal.aborted) return;
+        setPrototypeListResult({ projectId: prototypeProjectId, status: 'error' });
+        pushNotice('warning', isZh ? '无法读取项目原型：' + error.message : 'Could not load prototypes: ' + error.message);
+      },
+    );
+    return () => controller.abort();
+  }, [isZh, projectWorkspaceContext, prototypeProjectId, prototypeRefresh, pushNotice]);
+
+  useEffect(() => {
+    if (!overviewProjectId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void fetchProjectFlow(overviewProjectId, { signal, workspaceContext: projectWorkspaceContext }).then(
+      (flow) => {
+        if (!signal.aborted) setProjectFlowResult({ projectId: overviewProjectId, flow });
+      },
+      () => {
+        if (!signal.aborted) setProjectFlowResult({ projectId: overviewProjectId, flow: null });
+      },
+    );
+    return () => controller.abort();
+  }, [overviewProjectId, projectWorkspaceContext, prototypeRefresh]);
+
+  useEffect(() => {
+    if (!prototypeProjectId || !showProjectPins) return;
+    const controller = new AbortController();
+    const epoch = pinLoadEpoch.current;
+    void loadWorkbenchPins(prototypeProjectId, controller.signal).then(
+      (rows) => {
+        if (!controller.signal.aborted && epoch === pinLoadEpoch.current) {
+          setPins((prev) => [...prev.filter((pin) => pin.projectId !== prototypeProjectId), ...rows.map(mapLivePin)]);
+        }
+      },
+      (error: Error) => {
+        if (!controller.signal.aborted) pushNotice('warning', isZh ? '无法读取图钉：' + error.message : 'Could not load pins: ' + error.message);
+      },
+    );
+    return () => controller.abort();
+  }, [isZh, pinRefresh, prototypeProjectId, pushNotice, showProjectPins]);
+
+  const requirementRoute = route.page === 'requirement' ? route : null;
+  const liveProjectId = requirementRoute ? liveWorkbenchProjectId : null;
+  const liveReqId = requirementRoute?.reqId;
+  const liveVersion = requirementRoute?.version ?? 'draft';
+  const isLiveReview = requirementRoute?.mode === 'review';
+  const currentDetail = requirementDetail?.item.projectId === liveProjectId
+    && requirementDetail.item.id === liveReqId && requirementDetail.version === liveVersion
+    ? requirementDetail : null;
+
+  useEffect(() => {
+    if (!liveProjectId || !liveReqId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setRequirementLoadError(null);
     void (async () => {
-      const targetRes = await fetchProjectFeishuTarget(activeProject.id).catch(() => null);
-      if (cancelled || !targetRes?.target) return;
+      try {
+        const status = await fetchWorkbenchRequirementStatus(liveProjectId, liveReqId, signal, projectWorkspaceContext);
+        const snapshotVersion = liveVersion !== 'draft' ? liveVersion : isLiveReview ? status.current : null;
+        const [draft, snapshot] = await Promise.all([
+          readWorkbenchRequirementDraft(liveProjectId, status, signal, projectWorkspaceContext),
+          snapshotVersion === null ? null : fetchRequirementsVersion(liveProjectId, snapshotVersion, projectWorkspaceContext, liveReqId, signal),
+        ]);
+        if (snapshot?.state === 'tampered') throw new Error('The stored version does not match its original checksum.');
+        if (!signal.aborted) {
+          setRequirementDetail({
+            item: workbenchRequirementFromStatus(liveProjectId, status, draft.sections, snapshot),
+            status,
+            version: liveVersion,
+          });
+        }
+      } catch (error) {
+        if (!signal.aborted) {
+          const message = error instanceof Error ? error.message : String(error);
+          setRequirementLoadError({ projectId: liveProjectId, reqId: liveReqId, message });
+        }
+      }
+    })();
+    return () => controller.abort();
+  }, [isLiveReview, liveProjectId, liveReqId, liveVersion, projectWorkspaceContext, requirementRefresh]);
+
+  useEffect(() => {
+    if (!liveProjectId || !liveReqId) return;
+    const controller = new AbortController();
+    void loadWorkbenchCheckpoints(liveProjectId, liveReqId, controller.signal).then(
+      ({ checkpoints }) => {
+        if (!controller.signal.aborted) setRemoteCheckpoints({
+          projectId: liveProjectId, reqId: liveReqId, items: checkpoints.map(mapWorkbenchCheckpoint),
+        });
+      },
+      (error: Error) => {
+        if (!controller.signal.aborted) pushNotice('warning', isZh ? '无法读取草稿检查点：' + error.message : 'Could not load draft checkpoints: ' + error.message);
+      },
+    );
+    return () => controller.abort();
+  }, [checkpointRefresh, isZh, liveProjectId, liveReqId, pushNotice, requirementRefresh]);
+
+  const refreshLivePrototypes = useCallback((projectId: string | null) => {
+    if (!projectId) return;
+    invalidateProjectFilesCache(projectId, projectWorkspaceContext);
+    setPrototypeRefresh((value) => value + 1);
+  }, [projectWorkspaceContext]);
+
+  const feishuDocToken = currentDetail?.status.feishu?.docToken ?? currentDetail?.status.feishuDoc?.token;
+  const notifyNewFeishuComments = useCallback(() => {
+    pushNotice('info', isZh ? '飞书文档有新的评论或回复' : 'New comments or replies in the Feishu document');
+  }, [isZh, pushNotice]);
+  const {
+    status: remoteFeishuCommentsStatus,
+    items: remoteComments,
+    refresh: refreshFeishuComments,
+  } = useWorkbenchFeishuComments({
+    projectId: liveProjectId, reqId: liveReqId, docToken: feishuDocToken, workspaceContext: projectWorkspaceContext,
+    onNewComments: notifyNewFeishuComments,
+  });
+
+  useProjectFileEvents(liveWorkbenchProjectId, Boolean(liveWorkbenchProjectId), (event) => {
+    switch (event.type) {
+      case 'feature-groups-changed':
+        setProjectPlanRefresh((value) => value + 1);
+        break;
+      case 'requirements-changed':
+        setProjectPlanRefresh((value) => value + 1);
+        refreshLivePrototypes(prototypeProjectId);
+        if (!event.reqId || event.reqId === liveReqId || event.previousReqId === liveReqId) {
+          setRequirementRefresh((value) => value + 1);
+        }
+        break;
+      case 'checkpoint-changed':
+        if (event.reqId === liveReqId) setCheckpointRefresh((value) => value + 1);
+        break;
+      case 'pin-changed':
+        setPinRefresh((value) => value + 1);
+        break;
+      case 'project-metadata-changed':
+        if (feishuDocToken) refreshFeishuComments();
+        break;
+      case 'share-link-changed':
+        setShareRefresh((value) => value + 1);
+        break;
+      case 'file-changed':
+        if (/\.html?$/iu.test(event.path)) refreshLivePrototypes(prototypeProjectId);
+        break;
+    }
+  }, {
+    onReady: () => {
+      setProjectPlanRefresh((value) => value + 1);
+      setRequirementRefresh((value) => value + 1);
+      setPinRefresh((value) => value + 1);
+      setShareRefresh((value) => value + 1);
+      if (feishuDocToken) refreshFeishuComments();
+      refreshLivePrototypes(prototypeProjectId);
+    },
+  }, projectWorkspaceContext);
+
+  const activeReq = currentDetail?.item
+    ?? projectRequirements.find((item) => item.id === liveReqId)
+    ?? projectRequirements[0]
+    ?? INITIAL_REQUIREMENTS[0]!;
+  const activeChatKey = skipRemoteHydration ? activeReq.id : `${activeReq.projectId}/${activeReq.id}`;
+  const detailError = requirementLoadError?.projectId === liveProjectId && requirementLoadError.reqId === liveReqId
+    ? requirementLoadError.message : null;
+
+  const updateProjectSummary = useCallback((projectId: string, update: (project: ProjectSummary) => ProjectSummary) => {
+    setProjects((previous) => previous.map((project) => project.id === projectId ? update(project) : project));
+    setLinkedProjectResult((previous) => previous?.projectId === projectId && previous.project
+      ? { ...previous, project: update(previous.project) } : previous);
+  }, []);
+
+  async function saveProjectFeishuLocation(projectId: string, selection: NonNullable<ProjectSummary['feishuTarget']>) {
+    const { target } = await updateProjectFeishuTarget(projectId, {
+      spaceId: selection.spaceId, parentNodeToken: selection.parentNodeToken,
+    }, projectWorkspaceContext);
+    if (!target) throw new Error(isZh ? '服务端未返回保存后的飞书目录。' : 'The server did not return the saved Feishu folder.');
+    updateProjectSummary(projectId, (project) => ({
+      ...project,
+      feishuTarget: {
+        spaceId: target.spaceId,
+        spaceName: target.spaceId === selection.spaceId ? selection.spaceName : target.spaceId,
+        parentNodeToken: target.parentNodeToken,
+        folderLabel: target.parentNodeToken === selection.parentNodeToken ? selection.folderLabel : target.parentNodeToken,
+      },
+    }));
+    pushNotice('success', isZh ? '已保存飞书目录' : 'Feishu folder saved');
+  }
+
+  // Directory metadata arrives independently of the project catalogue.
+  useEffect(() => {
+    if (!liveWorkbenchProjectId) return;
+    const controller = new AbortController();
+    void (async () => {
+      const targetRes = await fetchProjectFeishuTarget(liveWorkbenchProjectId, projectWorkspaceContext, controller.signal)
+        .catch(() => null);
+      if (controller.signal.aborted || !targetRes?.target) return;
       const remoteTarget = targetRes.target;
-      setProjects((prev) =>
-        prev.map((p) => {
-          if (p.id !== activeProject.id) return p;
-          if (
-            p.feishuTarget?.spaceId === remoteTarget.spaceId &&
-            p.feishuTarget?.parentNodeToken === remoteTarget.parentNodeToken
-          ) {
-            return p;
-          }
-          return {
-            ...p,
-            feishuTarget: {
-              spaceId: remoteTarget.spaceId,
-              spaceName: p.feishuTarget?.spaceName ?? remoteTarget.spaceId,
-              parentNodeToken: remoteTarget.parentNodeToken,
-              folderLabel: p.feishuTarget?.folderLabel ?? remoteTarget.parentNodeToken,
-            },
-          };
-        }),
-      );
+      updateProjectSummary(liveWorkbenchProjectId, (p) => {
+        if (
+          p.feishuTarget?.spaceId === remoteTarget.spaceId &&
+          p.feishuTarget?.parentNodeToken === remoteTarget.parentNodeToken
+        ) {
+          return p;
+        }
+        return {
+          ...p,
+          feishuTarget: {
+            spaceId: remoteTarget.spaceId,
+            spaceName: p.feishuTarget?.spaceId === remoteTarget.spaceId
+              ? p.feishuTarget.spaceName : remoteTarget.spaceId,
+            parentNodeToken: remoteTarget.parentNodeToken,
+            folderLabel: remoteTarget.parentNodeToken,
+          },
+        };
+      });
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [skipRemoteHydration, activeProject.id]);
+    return () => controller.abort();
+  }, [liveWorkbenchProjectId, projectWorkspaceContext, updateProjectSummary]);
 
-  useEffect(() => {
-    if (skipRemoteHydration || typeof fetch !== 'function') return;
-    if (route.page !== 'requirement') return;
-    let cancelled = false;
-    void (async () => {
-      const commentsRes = await fetchRequirementComments(activeProject.id, activeReq.id, 'all').catch(
-        () => null,
-      );
-      if (cancelled || !commentsRes?.items?.length) return;
-      setComments((prev) => mergeRemoteFeishuComments(prev, activeReq.id, commentsRes.items));
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [skipRemoteHydration, route.page, activeProject.id, activeReq.id]);
+  const syncLiveDraftToFeishu = useCallback(async (projectId: string, reqId: string) => {
+    if (feishuDraftWritePending.current) return;
+    feishuDraftWritePending.current = true;
+    setFeishuDraftWriting(true);
+    try {
+      const result = await writeRequirementFeishuDoc(projectId, reqId, { fromDraft: true }, projectWorkspaceContext);
+      if (result.conflicts.length > 0) {
+        pushNotice('warning', isZh ? '飞书文档有冲突，冲突内容已保留' : 'Conflicting Feishu content was preserved');
+      } else if (result.partial || result.error || result.warnings.length > 0) {
+        pushNotice('warning', isZh ? '飞书同步未全部完成，可以从需求文档重试' : 'Feishu sync was incomplete. Retry from the requirement document.');
+      } else {
+        pushNotice('success', isZh ? '草稿已同步到飞书' : 'Draft synced to Feishu');
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '飞书同步失败：' + message : 'Feishu sync failed: ' + message);
+    } finally {
+      feishuDraftWritePending.current = false;
+      setFeishuDraftWriting(false);
+      setRequirementRefresh((value) => value + 1);
+    }
+  }, [isZh, projectWorkspaceContext, pushNotice]);
+
+  async function mutateLiveComment(operation: () => Promise<unknown>): Promise<boolean> {
+    if (remoteFeishuCommentsStatus === 'unbound' || commentMutationPending.current) return false;
+    commentMutationPending.current = true;
+    try {
+      await operation();
+      refreshFeishuComments();
+      return true;
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message : String(failure);
+      pushNotice('warning', isZh ? '无法更新飞书评论：' + message : 'Could not update Feishu comment: ' + message);
+      return false;
+    } finally {
+      commentMutationPending.current = false;
+    }
+  }
 
   const handleResetLocalDraft = useCallback(() => {
     skipNextSaveRef.current = true;
@@ -742,12 +1377,43 @@ export function WorkbenchApp({
   );
 
   const activeScreen = useMemo(() => {
+    if (route.page === 'project' && route.view === 'prototype') {
+      return projectScreens.find((screen) => screen.id === route.screenId)
+        ?? projectScreens.find((screen) => screen.id === 'index.html')
+        ?? projectScreens[0] ?? null;
+    }
     if (route.page === 'requirement' && route.screenId) {
       const found = projectScreens.find((s) => s.id === route.screenId);
       if (found) return found;
     }
     return activeLinkedScreens[0] ?? projectScreens[0] ?? null;
   }, [route, projectScreens, activeLinkedScreens]);
+  const annotationScopeKey = JSON.stringify([liveProjectId, liveReqId, activeScreen?.id]);
+  const visiblePendingPin = skipRemoteHydration || (pendingPin && pendingPin.projectId === liveProjectId
+    && pendingPin.reqId === liveReqId && pendingPin.screenId === activeScreen?.id) ? pendingPin : null;
+  const confirmedVersion = currentDetail?.status.current ?? null;
+  const canAlignScreen = Boolean(activeScreen?.projectId === liveProjectId && confirmedVersion !== null
+    && currentDetail?.status.permissions.canConfirm
+    && (activeVersion === 'draft' || activeVersion === confirmedVersion));
+
+  async function alignLiveScreen() {
+    if (!canAlignScreen || !liveProjectId || !liveReqId || !activeScreen || screenAlignmentPending.current) return;
+    screenAlignmentPending.current = true;
+    setAligningScreen(true);
+    try {
+      await alignPageWithRequirements(liveProjectId, activeScreen.id, projectWorkspaceContext, liveReqId);
+      refreshLivePrototypes(liveProjectId);
+      pushNotice('success', isZh ? '原型页面已标记对齐' : 'Screen marked aligned');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '无法标记原型对齐：' + message : 'Could not align prototype: ' + message);
+    } finally {
+      screenAlignmentPending.current = false;
+      setAligningScreen(false);
+    }
+  }
+  const projectPreviewStatus = skipRemoteHydration || activeScreen ? 'ready'
+    : prototypeListResult?.projectId === activeProjectId ? prototypeListResult.status : 'loading';
 
   const boundPrototypeDataForVersion = useMemo(() => {
     if (activeVersion === 'draft') {
@@ -768,10 +1434,12 @@ export function WorkbenchApp({
     [activeVersionSections],
   );
 
+  const feishuCommentsStatus = skipRemoteHydration ? 'ready' : remoteFeishuCommentsStatus;
   const activeComments = useMemo(
-    () => comments.filter((c) => c.reqId === activeReq.id),
-    [comments, activeReq.id],
+    () => skipRemoteHydration ? comments.filter((c) => c.reqId === activeReq.id) : remoteComments ?? [],
+    [activeReq.id, comments, remoteComments, skipRemoteHydration],
   );
+  const feishuCommentsChecked = feishuCommentsStatus === 'ready' || feishuCommentsStatus === 'unbound';
 
   const projectPins = useMemo(
     () => pins.filter((p) => p.projectId === activeProject.id),
@@ -784,19 +1452,21 @@ export function WorkbenchApp({
       currentProjectId: activeProject.id,
       allProjects: projects,
       allDepartments: departments,
-      allScreens: screens,
+      allScreens: referenceScreens,
       promotedComponents,
     });
     const chosen = selectedRefIdsByReq[activeReq.id];
     if (!chosen) return matched;
     const chosenSet = new Set(chosen);
     return matched.map((item) => ({ ...item, selected: chosenSet.has(item.id) }));
-  }, [activeReq, locale, projectScreens, activeProject.id, projects, departments, screens, promotedComponents, selectedRefIdsByReq]);
+  }, [activeReq, locale, projectScreens, activeProject.id, projects, departments, referenceScreens, promotedComponents, selectedRefIdsByReq]);
 
-  const projectUserFlow = useMemo(
-    () => buildProjectUserFlowGraph(projectGroups, projectRequirements, projectScreens),
-    [projectGroups, projectRequirements, projectScreens],
-  );
+  const overviewFlow = projectFlowResult?.projectId === overviewProjectId ? projectFlowResult : null;
+  const projectUserFlow = useMemo(() => {
+    if (overviewFlow?.flow) return buildProjectUserFlowGraph(projectGroups, projectRequirements, projectScreens, overviewFlow.flow);
+    return skipRemoteHydration ? buildProjectUserFlowGraph(projectGroups, projectRequirements, projectScreens) : undefined;
+  }, [overviewFlow, projectGroups, projectRequirements, projectScreens, skipRemoteHydration]);
+  const userFlowStatus = overviewProjectId && !projectUserFlow ? (overviewFlow ? 'error' : 'loading') : undefined;
 
   const activeVerificationReport = useMemo(
     () =>
@@ -806,8 +1476,9 @@ export function WorkbenchApp({
         boundPrototypeDataForVersion,
         activeComments,
         projectPins,
+        feishuCommentsChecked,
       ),
-    [activeReq, activeLinkedScreens, boundPrototypeDataForVersion, activeComments, projectPins],
+    [activeReq, activeLinkedScreens, boundPrototypeDataForVersion, activeComments, projectPins, feishuCommentsChecked],
   );
 
   const activeTicketDrafts = useMemo<DevTicketDraft[]>(
@@ -815,10 +1486,83 @@ export function WorkbenchApp({
     [activeReq, projectScreens, activeVersion],
   );
 
+  useEffect(() => {
+    if (!isLiveReview || !liveProjectId || !liveReqId) return;
+    const controller = new AbortController();
+    const epoch = ticketEpoch.current;
+    void loadWorkbenchTickets(liveProjectId, liveReqId, controller.signal).then(
+      ({ tickets }) => {
+        if (!controller.signal.aborted && epoch === ticketEpoch.current) {
+          setDevTickets((prev) => [
+            ...prev.filter((item) => item.projectId !== liveProjectId || item.reqId !== liveReqId),
+            ...tickets.map(mapWorkbenchTicket),
+          ]);
+        }
+      },
+      (error: Error) => {
+        if (!controller.signal.aborted) pushNotice('warning', isZh ? '无法读取研发工单：' + error.message : 'Could not load tickets: ' + error.message);
+      },
+    );
+    return () => controller.abort();
+  }, [isLiveReview, isZh, liveProjectId, liveReqId, pushNotice]);
+
   const activeDevTickets = useMemo<DevTicketItem[]>(
-    () => devTickets.filter((item) => item.reqId === activeReq.id),
-    [devTickets, activeReq.id],
+    () => devTickets.filter((item) => item.projectId === activeReq.projectId && item.reqId === activeReq.id),
+    [devTickets, activeReq.id, activeReq.projectId],
   );
+
+  const persistTicket = async (request: () => Promise<{ ticket: DevTicketDto }>) => {
+    if (ticketPending.current) return;
+    ticketPending.current = true;
+    ticketEpoch.current += 1;
+    try {
+      const { ticket } = await request();
+      const item = mapWorkbenchTicket(ticket);
+      setDevTickets((previous) => [...previous.filter((row) => row.id !== item.id || row.projectId !== item.projectId), item]);
+      pushNotice('success', isZh ? '工单已同步 · ' + item.externalId : 'Ticket synced · ' + item.externalId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '工单操作失败：' + message : 'Ticket action failed: ' + message);
+    } finally {
+      ticketPending.current = false;
+    }
+  };
+
+  function handleCreateTicket(draft: DevTicketDraft, provider: DevTicketProvider) {
+    if (!skipRemoteHydration) {
+      if (!liveProjectId || draft.reqId !== liveReqId) return;
+      void persistTicket(() => createWorkbenchTicket(liveProjectId, {
+        reqId: draft.reqId,
+        version: draft.version,
+        provider,
+        moduleTag: draft.moduleTag,
+        title: draft.title[locale],
+        titleI18n: draft.title,
+        description: draft.description[locale],
+      }));
+      return;
+    }
+    const created = createDevTicketFromDraft(draft, provider, activeProject, devTickets.length + 1);
+    setDevTickets((prev) => [...prev, created]);
+    pushNotice('success', isZh ? `已手动创建研发任务单 ${created.externalId}` : `Manually created ticket ${created.externalId}`);
+  }
+
+  function handleSyncTicket(ticketId: string, status?: DevTicketStatus) {
+    if (!skipRemoteHydration) {
+      if (!liveProjectId || !activeDevTickets.some((ticket) => ticket.id === ticketId)) return;
+      void persistTicket(() => syncWorkbenchTicket(liveProjectId, ticketId, status
+        ? { direction: 'push', status } : { direction: 'pull' }));
+      return;
+    }
+    const order: readonly DevTicketStatus[] = ['todo', 'in_progress', 'in_review', 'done'];
+    setDevTickets((prev) => prev.map((item) => {
+      if (item.id !== ticketId || item.projectId !== activeProject.id) return item;
+      return status
+        ? syncDevTicketStatus(item, status, 'pushed')
+        : syncDevTicketStatus(item, order[(order.indexOf(item.status) + 1) % order.length]!, 'pulled');
+    }));
+    if (!status) pushNotice('info', isZh ? '已拉取远端研发任务单状态并双向同步' : 'Pulled remote ticket status update');
+  }
 
   const connectedAgentsCount = useMemo(
     () => agents.filter((a) => a.status === 'connected').length,
@@ -863,14 +1607,6 @@ export function WorkbenchApp({
         ),
       );
 
-      // Best-effort live Feishu direct write (never blocks UX when offline/unlinked).
-      if (feishuGate.allowedWrite && !skipRemoteHydration) {
-        const md = nextSections.map((s) => `## ${s.title.zh}\n${s.body.zh}`).join('\n\n');
-        void writeRequirementFeishuDoc(req.projectId, req.id, { markdown: md }).catch(() => {
-          // Non-fatal in local preview
-        });
-      }
-
       if (implicitRule) {
         const memId = `mem_${Date.now().toString(36)}`;
         setMemories((prev) => [
@@ -908,7 +1644,7 @@ export function WorkbenchApp({
         [req.id]: [...(prev[req.id] ?? []), assistantMsg],
       }));
     },
-    [checkpointStore, screens, feishuGate.allowedWrite, skipRemoteHydration, isZh],
+    [checkpointStore, screens, isZh],
   );
 
   const dispatchLiveAiRun = useCallback(
@@ -917,6 +1653,7 @@ export function WorkbenchApp({
       checkpointLabel: string,
       resolveItemsOnSuccess?: { pinIds: string[]; commentIds: string[] },
     ) => {
+      if (!currentDetail || currentDetail.item.projectId !== activeReq.projectId || currentDetail.item.id !== activeReq.id) return;
       if (activeRunAbortRef.current) {
         activeRunAbortRef.current.abort();
       }
@@ -926,18 +1663,20 @@ export function WorkbenchApp({
       const targetReq = activeReq;
       const targetProjectId = targetReq.projectId;
       const targetAgent = activeAgent;
-      const priorMessages = chatByReq[targetReq.id] ?? [];
+      const originalStatus = currentDetail.status;
+      const mode = route.page === 'requirement' && route.mode === 'prototype' ? 'design' : 'author';
+      const priorMessages = chatByReq[activeChatKey] ?? [];
       const assistantMsgId = `msg_${Date.now().toString(36)}_live`;
 
       setIsSending(true);
       setChatByReq((prev) => ({
         ...prev,
-        [targetReq.id]: [
-          ...(prev[targetReq.id] ?? []),
+        [activeChatKey]: [
+          ...(prev[activeChatKey] ?? []),
           {
             id: assistantMsgId,
             role: 'assistant',
-            author: `OpenDesign AI (${targetAgent})`,
+            author: `${DESIGN_LOOM_PRODUCT.name} AI (${targetAgent})`,
             text: isZh ? '正在连接后台代理执行…' : 'Connecting to daemon agent...',
             createdAt: new Date().toISOString().slice(0, 10),
           },
@@ -946,13 +1685,26 @@ export function WorkbenchApp({
 
       void (async () => {
         try {
+          const startingDraft = await readWorkbenchRequirementDraft(targetProjectId, originalStatus, controller.signal, projectWorkspaceContext);
+          if (controller.signal.aborted) return;
+          const { checkpoint } = await createWorkbenchCheckpoint(targetProjectId, targetReq.id, {
+            label: checkpointLabel,
+            trigger: 'ai_chat',
+            sectionsSnapshot: startingDraft.sections,
+            draftMarkdown: originalStatus.contentSha256 ? startingDraft.markdown : null,
+            prototypeDataSnapshot: originalStatus.draftPrototypeData ?? {},
+          }, controller.signal);
+          if (controller.signal.aborted) return;
+          setRequirementRefresh((value) => value + 1);
           let conversationId = conversationIdByProjectRef.current[targetProjectId] ?? null;
           if (!conversationId) {
-            const existing = await listConversations(targetProjectId).catch(() => []);
+            const existing = await listConversations(targetProjectId, { workspaceContext: projectWorkspaceContext }).catch(() => []);
+            if (controller.signal.aborted) return;
             if (existing.length > 0) {
               conversationId = existing[0]!.id;
             } else {
-              const created = await createConversation(targetProjectId, targetReq.title.zh).catch(() => null);
+              const created = await createConversation(targetProjectId, targetReq.title.zh, { workspaceContext: projectWorkspaceContext }).catch(() => null);
+              if (controller.signal.aborted) return;
               conversationId = created?.id ?? null;
             }
             if (conversationId) {
@@ -961,109 +1713,73 @@ export function WorkbenchApp({
           }
 
           let streamedText = '';
+          let finalText: string | undefined;
+          let executionError: Error | undefined;
           await runWorkbenchAiViaDaemon({
             projectId: targetProjectId,
+            workspaceContext: projectWorkspaceContext,
             conversationId,
             agentProvider: targetAgent,
             prompt: promptText,
             priorMessages,
             reqId: targetReq.id,
-            mode: route.page === 'requirement' && route.mode === 'prototype' ? 'design' : 'author',
+            mode,
             locale,
             signal: controller.signal,
             onDelta: (delta) => {
               streamedText += delta;
               setChatByReq((prev) => ({
                 ...prev,
-                [targetReq.id]: (prev[targetReq.id] ?? []).map((msg) =>
+                [activeChatKey]: (prev[activeChatKey] ?? []).map((msg) =>
                   msg.id === assistantMsgId ? { ...msg, text: streamedText } : msg,
                 ),
               }));
             },
-            onDone: (fullText) => {
-              const finalText = fullText || streamedText;
-              const result = buildRuleSectionsFromPrompt(promptText, targetReq.draftSections);
-              const checkpointResult = createCheckpoint(checkpointStore, {
-                projectId: targetProjectId,
-                reqId: targetReq.id,
-                label: checkpointLabel,
-                sections: targetReq.draftSections,
-                prototypeData: targetReq.draftPrototypeData,
-                feishuSynced: Boolean(targetReq.feishuDocToken),
-              });
-              setCheckpointStore(checkpointResult.store);
-
-              setRequirements((prev) =>
-                prev.map((item) =>
-                  item.id === targetReq.id
-                    ? {
-                        ...item,
-                        draftSections: result.nextSections,
-                        updatedAt: new Date().toISOString().slice(0, 10),
-                        status: item.status === 'confirmed' ? 'drifted' : item.status,
-                      }
-                    : item,
-                ),
-              );
-
-              if (resolveItemsOnSuccess) {
-                if (resolveItemsOnSuccess.pinIds.length > 0) {
-                  const pinSet = new Set(resolveItemsOnSuccess.pinIds);
-                  setPins((prev) => prev.map((p) => (pinSet.has(p.id) ? { ...p, resolved: true } : p)));
-                }
-                if (resolveItemsOnSuccess.commentIds.length > 0) {
-                  const cmtSet = new Set(resolveItemsOnSuccess.commentIds);
-                  setComments((prev) => prev.map((c) => (cmtSet.has(c.id) ? { ...c, resolved: true } : c)));
-                  for (const cid of resolveItemsOnSuccess.commentIds) {
-                    void resolveRequirementComment(targetProjectId, targetReq.id, cid, true).catch(() => {});
-                  }
-                }
-              }
-
-              setChatByReq((prev) => ({
-                ...prev,
-                [targetReq.id]: (prev[targetReq.id] ?? []).map((msg) =>
-                  msg.id === assistantMsgId
-                    ? {
-                        ...msg,
-                        text: finalText || (isZh ? '后台代理已完成执行。' : 'Daemon agent run completed.'),
-                        checkpointId: checkpointResult.checkpoint.id,
-                      }
-                    : msg,
-                ),
-              }));
-              setIsSending(false);
-              pushNotice(
-                'success',
-                isZh ? '后台 AI 代理已完成执行并存档检查点' : 'Daemon AI agent completed and saved checkpoint',
-              );
-            },
-            onError: (err) => {
-              setChatByReq((prev) => ({
-                ...prev,
-                [targetReq.id]: (prev[targetReq.id] ?? []).map((msg) =>
-                  msg.id === assistantMsgId
-                    ? {
-                        ...msg,
-                        text: isZh
-                          ? `后台执行失败：${err.message}`
-                          : `Daemon execution failed: ${err.message}`,
-                      }
-                    : msg,
-                ),
-              }));
-              setIsSending(false);
-              pushNotice(
-                'warning',
-                isZh ? `AI 代理执行失败：${err.message}` : `AI agent run failed: ${err.message}`,
-              );
-            },
+            onDone: (fullText) => { finalText = fullText || streamedText; },
+            onError: (error) => { executionError = error; },
           });
+          if (controller.signal.aborted) return;
+          if (executionError) throw executionError;
+          if (finalText === undefined) throw new Error(isZh ? '代理执行未返回完成状态' : 'Agent did not report completion');
+          const completed = await fetchWorkbenchRequirementStatus(targetProjectId, targetReq.id, controller.signal, projectWorkspaceContext);
+          if (controller.signal.aborted) return;
+          const draftChanged = completed.contentSha256 !== originalStatus.contentSha256;
+          if (mode === 'design') refreshLivePrototypes(targetProjectId);
+          setRequirementRefresh((value) => value + 1);
+          setChatByReq((prev) => ({
+            ...prev,
+            [activeChatKey]: (prev[activeChatKey] ?? []).map((msg) => msg.id === assistantMsgId ? {
+              ...msg,
+              text: finalText || (isZh ? '后台代理已完成执行。' : 'Daemon agent completed.'),
+              checkpointId: checkpoint.id,
+            } : msg),
+          }));
+
+          if (draftChanged && resolveItemsOnSuccess) {
+            const outcomes = await Promise.allSettled([
+              ...resolveItemsOnSuccess.pinIds.map(async (pinId) => {
+                const { pin } = await patchWorkbenchPin(targetProjectId, pinId, { resolved: true });
+                const item = mapLivePin(pin);
+                setPins((prev) => [...prev.filter((row) => row.id !== item.id || row.projectId !== item.projectId), item]);
+              }),
+              ...resolveItemsOnSuccess.commentIds.map((commentId) => resolveRequirementComment(targetProjectId, targetReq.id, commentId, true, projectWorkspaceContext)),
+            ]);
+            if (resolveItemsOnSuccess.commentIds.length > 0) refreshFeishuComments();
+            if (outcomes.some((outcome) => outcome.status === 'rejected')) {
+              pushNotice('warning', isZh ? '部分批注状态同步失败' : 'Some annotation statuses could not be synced');
+            }
+          }
+          pushNotice('success', draftChanged
+            ? (isZh ? '草稿已更新，修改前的检查点已保存' : 'Draft updated and previous checkpoint saved')
+            : mode === 'design'
+              ? (isZh ? '原型生成任务已完成' : 'Prototype generation completed')
+              : (isZh ? '代理已完成，草稿内容未变更' : 'Agent completed with no draft changes'));
         } catch (err) {
+          if (controller.signal.aborted) return;
           const message = err instanceof Error ? err.message : String(err);
           setChatByReq((prev) => ({
             ...prev,
-            [targetReq.id]: (prev[targetReq.id] ?? []).map((msg) =>
+            [activeChatKey]: (prev[activeChatKey] ?? []).map((msg) =>
               msg.id === assistantMsgId
                 ? {
                     ...msg,
@@ -1074,33 +1790,46 @@ export function WorkbenchApp({
           }));
           pushNotice('warning', isZh ? `AI 代理执行失败：${message}` : `AI agent run failed: ${message}`);
         } finally {
-          setIsSending(false);
           if (activeRunAbortRef.current === controller) {
+            setIsSending(false);
             activeRunAbortRef.current = null;
           }
         }
       })();
     },
-    [activeReq, activeAgent, chatByReq, isZh, route, locale, checkpointStore, pushNotice],
+    [activeReq, activeAgent, activeChatKey, chatByReq, isZh, route, locale, currentDetail, projectWorkspaceContext, pushNotice, refreshFeishuComments, refreshLivePrototypes],
   );
+
+  useEffect(() => {
+    const pending = intakeGeneration.current;
+    if (!pending) return;
+    if (route.page !== 'requirement' || route.projectId !== pending.projectId || route.reqId !== pending.reqId
+      || route.mode !== 'prototype' || route.version !== 'draft') {
+      intakeGeneration.current = null;
+      return;
+    }
+    if (!currentDetail) return;
+    intakeGeneration.current = null;
+    dispatchLiveAiRun(pending.prompt, isZh ? '生成草稿原型前' : 'Before generating the draft prototype');
+  }, [currentDetail, dispatchLiveAiRun, isZh, route]);
 
   const handleSendAiMessage = useCallback(
     (text: string) => {
       const userMsg: AiChatMessage = {
         id: `usr_${Date.now().toString(36)}`,
         role: 'user',
-        author: isZh ? '林舟' : 'Lin Zhou',
+        author: skipRemoteHydration ? (isZh ? '林舟' : 'Lin Zhou') : (isZh ? '我' : 'You'),
         text,
-        createdAt: '2026-12-02',
+        createdAt: skipRemoteHydration ? '2026-12-02' : new Date().toISOString().slice(0, 10),
       };
       setChatByReq((prev) => ({
         ...prev,
-        [activeReq.id]: [...(prev[activeReq.id] ?? []), userMsg],
+        [activeChatKey]: [...(prev[activeChatKey] ?? []), userMsg],
       }));
       if (route.page === 'requirement' && route.version !== 'draft') {
         navigate({ ...route, version: 'draft' });
       }
-      if (backendMode === 'live' && !skipRemoteHydration && daemonProjectIds.includes(activeProject.id)) {
+      if (!skipRemoteHydration) {
         dispatchLiveAiRun(text, text.slice(0, 32));
         return;
       }
@@ -1110,10 +1839,8 @@ export function WorkbenchApp({
     },
     [
       activeReq,
-      activeProject.id,
+      activeChatKey,
       applyAiRequirementUpdate,
-      backendMode,
-      daemonProjectIds,
       dispatchLiveAiRun,
       isZh,
       route,
@@ -1125,6 +1852,21 @@ export function WorkbenchApp({
 
   const handleRollback = useCallback(
     (checkpointId: string) => {
+      if (!skipRemoteHydration) {
+        if (!currentDetail || rollbackPending.current || activeRunAbortRef.current) return;
+        const { projectId, id: reqId } = currentDetail.item;
+        rollbackPending.current = true;
+        void rollbackWorkbenchCheckpoint(projectId, reqId, checkpointId, {
+          expectedContentSha256: currentDetail.status.contentSha256,
+        }).then(
+          () => pushNotice('success', isZh ? '需求草稿已回滚' : 'Requirement draft restored'),
+          (error: Error) => pushNotice('warning', isZh ? '回滚失败：' + error.message : 'Rollback failed: ' + error.message),
+        ).finally(() => {
+          rollbackPending.current = false;
+          setRequirementRefresh((value) => value + 1);
+        });
+        return;
+      }
       const restored = rollbackToCheckpoint(checkpointStore, activeReq.id, checkpointId);
       if (!restored) return;
       setCheckpointStore(restored.store);
@@ -1152,12 +1894,19 @@ export function WorkbenchApp({
       }));
       pushNotice('info', isZh ? '已回滚至所选检查点' : 'Rolled back to selected checkpoint');
     },
-    [checkpointStore, activeReq.id, isZh, pushNotice],
+    [checkpointStore, activeReq.id, isZh, pushNotice, currentDetail, skipRemoteHydration],
   );
 
   const handleAiCompleteMissingPrd = useCallback(
     (missingKeys: (PrdCheckKey | ReviewMissingCheckKey)[]) => {
       if (missingKeys.length === 0) return;
+      if (!skipRemoteHydration) {
+        dispatchLiveAiRun(
+          isZh ? `请补全需求草稿中的这些章节：${missingKeys.join('、')}` : `Complete these requirement sections: ${missingKeys.join(', ')}`,
+          isZh ? '补全需求草稿' : 'Complete requirement draft',
+        );
+        return;
+      }
       const nextSections = appendMissingPrdSections(missingKeys, activeReq.draftSections);
       applyAiRequirementUpdate(
         activeReq,
@@ -1166,13 +1915,22 @@ export function WorkbenchApp({
       );
       pushNotice('success', isZh ? `已自动补全 ${missingKeys.length} 项 PRD 要素并存档` : `Added ${missingKeys.length} missing PRD sections`);
     },
-    [activeReq, applyAiRequirementUpdate, isZh, pushNotice],
+    [activeReq, applyAiRequirementUpdate, dispatchLiveAiRun, isZh, pushNotice, skipRemoteHydration],
   );
 
   const handleTriageAnnotations = useCallback(() => {
     const unresolvedComments = activeComments.filter((c) => !c.resolved);
     if (unresolvedComments.length === 0) {
       pushNotice('info', isZh ? '当前没有待处理的未解决评论' : 'No open comments to triage');
+      return;
+    }
+    if (!skipRemoteHydration) {
+      const context = unresolvedComments.map((comment) => comment.body).join('\n');
+      dispatchLiveAiRun(
+        isZh ? `请根据评审评论修改需求草稿。\n${context}` : `Revise the requirement draft using these review comments.\n${context}`,
+        isZh ? '处理评审评论' : 'Address review comments',
+        { pinIds: [], commentIds: unresolvedComments.map((comment) => comment.id) },
+      );
       return;
     }
     const nextSections = buildRuleSectionsFromPrompt(
@@ -1183,23 +1941,18 @@ export function WorkbenchApp({
     setComments((prev) =>
       prev.map((c) => (c.reqId === activeReq.id && !c.resolved ? { ...c, resolved: true } : c)),
     );
-    if (!skipRemoteHydration && typeof fetch === 'function') {
-      for (const c of unresolvedComments) {
-        void resolveRequirementComment(activeReq.projectId, activeReq.id, c.id, true).catch(() => {});
-      }
-    }
     pushNotice(
       'success',
       isZh
         ? `已自动消化 ${unresolvedComments.length} 条评论并同步更新文档与原型`
         : `Triaged ${unresolvedComments.length} comments into draft & prototype`,
     );
-  }, [activeComments, activeReq, applyAiRequirementUpdate, skipRemoteHydration, isZh, pushNotice]);
+  }, [activeComments, activeReq, applyAiRequirementUpdate, dispatchLiveAiRun, skipRemoteHydration, isZh, pushNotice]);
 
   const handleBatchSendToAi = useCallback(
     ({ pinIds, commentIds }: { pinIds: string[]; commentIds: string[] }) => {
-      const selectedPins = pins.filter((p) => pinIds.includes(p.id));
-      const selectedComments = comments.filter((c) => commentIds.includes(c.id));
+      const selectedPins = (skipRemoteHydration ? pins : projectPins).filter((p) => pinIds.includes(p.id));
+      const selectedComments = (skipRemoteHydration ? comments : activeComments).filter((c) => commentIds.includes(c.id));
       const totalCount = selectedPins.length + selectedComments.length;
       if (totalCount === 0) {
         pushNotice('info', isZh ? '请至少选择一条疑问或标点' : 'Select at least one pin or comment');
@@ -1222,13 +1975,13 @@ export function WorkbenchApp({
       const userMsg: AiChatMessage = {
         id: `usr_batch_${Date.now().toString(36)}`,
         role: 'user',
-        author: isZh ? '林舟' : 'Lin Zhou',
+        author: skipRemoteHydration ? (isZh ? '林舟' : 'Lin Zhou') : (isZh ? '我' : 'You'),
         text: combinedPrompt,
-        createdAt: '2026-12-03',
+        createdAt: skipRemoteHydration ? '2026-12-03' : new Date().toISOString().slice(0, 10),
       };
       setChatByReq((prev) => ({
         ...prev,
-        [activeReq.id]: [...(prev[activeReq.id] ?? []), userMsg],
+        [activeChatKey]: [...(prev[activeChatKey] ?? []), userMsg],
       }));
 
       if (route.page === 'requirement') {
@@ -1240,11 +1993,12 @@ export function WorkbenchApp({
       }
       setContextPanelOpen(true);
 
-      if (backendMode === 'live' && !skipRemoteHydration && daemonProjectIds.includes(activeProject.id)) {
+      if (!skipRemoteHydration) {
         dispatchLiveAiRun(
           combinedPrompt,
           isZh ? `批量处理 ${totalCount} 条疑问` : `Batch resolve ${totalCount} items`,
-          { pinIds, commentIds },
+          { pinIds: selectedPins.filter((pin) => !pin.resolved).map((pin) => pin.id),
+            commentIds: selectedComments.filter((comment) => !comment.resolved).map((comment) => comment.id) },
         );
         return;
       }
@@ -1276,13 +2030,6 @@ export function WorkbenchApp({
         setComments((prev) =>
           prev.map((c) => (commentIdSet.has(c.id) ? { ...c, resolved: true } : c)),
         );
-        if (!skipRemoteHydration && typeof fetch === 'function') {
-          for (const cid of commentIds) {
-            void resolveRequirementComment(activeReq.projectId, activeReq.id, cid, true).catch(
-              () => {},
-            );
-          }
-        }
       }
 
       pushNotice(
@@ -1295,13 +2042,13 @@ export function WorkbenchApp({
     [
       pins,
       comments,
+      projectPins,
+      activeComments,
       locale,
       activeReq,
+      activeChatKey,
       applyAiRequirementUpdate,
       skipRemoteHydration,
-      backendMode,
-      daemonProjectIds,
-      activeProject.id,
       dispatchLiveAiRun,
       route,
       navigate,
@@ -1309,6 +2056,23 @@ export function WorkbenchApp({
       pushNotice,
     ],
   );
+
+  function finishRequirementConfirmation(projectId: string, reqId: string, result: RequirementsConfirmResponse) {
+    const { version } = result;
+    setFeishuWarning(result.feishuWarning ? {
+      projectId, reqId,
+      message: isZh ? '已保存需求版本，飞书同步需要处理' : 'Version saved. Feishu sync needs attention.',
+    } : null);
+    if (result.outcome === 'pending') {
+      pushNotice('warning', result.publishError?.message
+        ?? (isZh ? '已保存版本，等待发布' : 'Version saved and waiting to publish'));
+    } else {
+      pushNotice('success', result.outcome === 'in_review'
+        ? (isZh ? `v${version} 已提交评审` : `v${version} submitted for review`)
+        : (isZh ? `需求 v${version} 已确认` : `Requirement v${version} confirmed`));
+    }
+    setRequirementRefresh((value) => value + 1);
+  }
 
   const handleConfirmLock = useCallback(
     (payload: ConfirmLockPayload) => {
@@ -1348,15 +2112,6 @@ export function WorkbenchApp({
             : scr,
         ),
       );
-      if (!skipRemoteHydration) {
-        void confirmRequirements(activeReq.projectId, {
-          mode: payload.mrReviewMode ? 'review' : 'direct',
-          expectedContentSha256: '0'.repeat(64),
-          note: payload.note,
-        }).catch(() => {
-          // Local confirmation keeps state consistent
-        });
-      }
       if (route.page === 'requirement') {
         navigate({ ...route, version: nextVersion, mode: 'compare' });
       }
@@ -1376,11 +2131,92 @@ export function WorkbenchApp({
           : `Locked document + prototype baseline v${nextVersion}`,
       );
     },
-    [activeReq, feishuGate.accountName, skipRemoteHydration, route, navigate, pushNotice, isZh, botSettings],
+    [activeReq, feishuGate.accountName, route, navigate, pushNotice, isZh, botSettings],
   );
+
+  const liveIntakeProjectId = route.page === 'intake' ? liveWorkbenchProjectId : null;
+  const canWriteNewFeishuDoc = Boolean(liveIntakeProjectId && activeProject.feishuTarget && feishuGate.allowedWrite);
+  const canGenerateIntakePrototype = Boolean(liveIntakeProjectId && agents.some((agent) => agent.id === activeAgent && agent.status === 'connected'));
+
+  const saveIntakeDraft = useCallback(async (
+    saveDraft: (projectId: string) => Promise<{ reqId: string; sync: boolean; generationPrompt?: string }>,
+  ) => {
+    if (!liveIntakeProjectId) {
+      pushNotice('warning', isZh ? '请选择已连接的项目' : 'Select a connected project');
+      return;
+    }
+    if (intakePending.current || feishuDraftWritePending.current) return;
+    const projectId = liveIntakeProjectId;
+    const intakeUrl = window.location.href;
+    intakePending.current = true;
+    setIntakeSaving(true);
+    projectPlanEpoch.current += 1;
+    try {
+      const { reqId, sync, generationPrompt } = await saveDraft(projectId);
+      pushNotice('success', isZh ? '需求草稿已保存' : 'Requirement draft saved');
+      if (sync) await syncLiveDraftToFeishu(projectId, reqId);
+      if (window.location.href !== intakeUrl) return;
+      if (generationPrompt) intakeGeneration.current = { projectId, reqId, prompt: generationPrompt };
+      navigate({
+        page: 'requirement', projectId, reqId, version: 'draft', contextTab: 'ai',
+        mode: generationPrompt ? 'prototype' : 'document',
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '保存需求失败：' + message : 'Could not save requirement: ' + message);
+    } finally {
+      intakePending.current = false;
+      setIntakeSaving(false);
+    }
+  }, [isZh, liveIntakeProjectId, navigate, pushNotice, syncLiveDraftToFeishu]);
 
   const handleIntakeConfirm = useCallback(
     (payload: ConversationalIntakeConfirmPayload) => {
+      if (!skipRemoteHydration) {
+        void saveIntakeDraft(async (projectId) => {
+          let reqId: string;
+          let sync = canWriteNewFeishuDoc;
+          if (payload.strategy === 'merge_existing') {
+            const item = projectRequirements.find((row) => row.id === payload.targetReqId);
+            if (!item) throw new Error(isZh ? '请选择已有需求' : 'Select an existing requirement');
+            const status = await fetchWorkbenchRequirementStatus(projectId, item.id, undefined, projectWorkspaceContext);
+            const draft = await readWorkbenchRequirementDraft(projectId, status, undefined, projectWorkspaceContext);
+            const additions = payload.proposal.draftSections.slice(1);
+            const appendedMarkdown = renderWorkbenchSectionsToMarkdown(status.title, additions);
+            await saveWorkbenchRequirementDraft(projectId, item.id, {
+              expectedContentSha256: status.contentSha256,
+              content: draft.markdown.trim()
+                ? draft.markdown.trimEnd() + '\n\n' + appendedMarkdown.split('\n').slice(2).join('\n')
+                : appendedMarkdown,
+              sections: [...draft.sections, ...additions],
+            });
+            reqId = item.id;
+            sync ||= feishuGate.allowedWrite && Boolean(status.feishu?.docToken ?? status.feishuDoc?.token);
+          } else {
+            const groupId = payload.strategy === 'new_group' && payload.newGroupName
+              ? (await createWorkbenchFeatureGroup(projectId, { name: payload.newGroupName }, projectWorkspaceContext)).group.id
+              : payload.targetGroupId;
+            const draft = await createWorkbenchRequirement(projectId, {
+              title: payload.proposedTitle[locale],
+              titleI18n: payload.proposedTitle,
+              sections: payload.proposal.draftSections,
+              ...(groupId ? { groupId } : {}),
+            });
+            reqId = draft.id;
+          }
+          const references = payload.proposal.references
+            .filter((reference) => payload.selectedReferenceIds.includes(reference.id))
+            .map((reference) => `${reference.title[locale]}: ${reference.layoutHint}`);
+          const generationPrompt = canGenerateIntakePrototype ? [
+            isZh ? '根据已保存的需求草稿生成交互原型。' : 'Generate an interactive prototype from the saved requirement draft.',
+            payload.proposal.prompt,
+            ...references,
+          ].join('\n\n') : undefined;
+          setSelectedRefIdsByReq((prev) => ({ ...prev, [reqId]: payload.selectedReferenceIds }));
+          return { reqId, sync, generationPrompt };
+        });
+        return;
+      }
       let groupId = payload.targetGroupId;
       if (payload.strategy === 'new_group' && payload.newGroupName) {
         const newGrpId = `grp-${Date.now().toString(36)}`;
@@ -1470,7 +2306,11 @@ export function WorkbenchApp({
         contextTab: 'ai',
       });
     },
-    [activeProject.id, projectRequirements, applyAiRequirementUpdate, navigate, pushNotice, isZh],
+    [
+      activeProject.id, applyAiRequirementUpdate, canGenerateIntakePrototype, canWriteNewFeishuDoc, feishuGate.allowedWrite,
+      isZh, locale, navigate, projectRequirements, pushNotice, saveIntakeDraft, skipRemoteHydration,
+      projectWorkspaceContext,
+    ],
   );
 
   const handlePlacePin = useCallback(
@@ -1480,6 +2320,7 @@ export function WorkbenchApp({
       const grp = req ? projectGroups.find((g) => g.id === req.groupId) : undefined;
       setActivePinId(null);
       setPendingPin({
+        projectId: activeProject.id,
         screenId: payload.screenId,
         reqId: payload.reqId,
         groupName: grp?.name,
@@ -1490,25 +2331,69 @@ export function WorkbenchApp({
         yPct: payload.yPct,
       });
     },
-    [projectScreens, projectRequirements, projectGroups],
+    [activeProject.id, projectScreens, projectRequirements, projectGroups],
   );
 
+  const persistPin = useCallback(async (request: () => Promise<{ pin: WorkbenchPinDto }>) => {
+    if (pinMutationPending.current) return false;
+    pinMutationPending.current = true;
+    pinLoadEpoch.current += 1;
+    try {
+      const { pin } = await request();
+      const item = mapLivePin(pin);
+      setPins((prev) => [...prev.filter((row) => row.projectId !== item.projectId || row.id !== item.id), item]);
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '图钉操作失败：' + message : 'Pin action failed: ' + message);
+      return false;
+    } finally {
+      pinMutationPending.current = false;
+    }
+  }, [isZh, pushNotice]);
+
+  const handleToggleResolvePin = useCallback((id: string) => {
+    if (skipRemoteHydration) {
+      setPins((prev) => prev.map((pin) => pin.id === id ? { ...pin, resolved: !pin.resolved } : pin));
+      return;
+    }
+    const pin = projectPins.find((item) => item.id === id);
+    return pin ? persistPin(() => patchWorkbenchPin(pin.projectId, pin.id, { resolved: !pin.resolved })) : undefined;
+  }, [persistPin, projectPins, skipRemoteHydration]);
+
+  const handleReplyPin = useCallback(async (id: string, body: string) => {
+    const pin = projectPins.find((item) => item.id === id);
+    return pin ? persistPin(() => replyWorkbenchPin(pin.projectId, pin.id, body)) : false;
+  }, [persistPin, projectPins]);
+
   const handleSavePendingPin = useCallback(
-    (body: string) => {
-      if (!pendingPin) return;
+    async (body: string) => {
+      if (!visiblePendingPin) return false;
+      const { projectId, reqId, screenId, groupName, screenName, layerLabel, uiState, xPct, yPct } = visiblePendingPin;
+      if (!skipRemoteHydration) {
+        const saved = await persistPin(() => createWorkbenchPin(projectId, {
+          reqId, screenId, layerLabel, uiState: { ...uiState }, xPct, yPct, body,
+          ...(groupName ? { groupName } : {}), ...(screenName ? { screenName } : {}),
+        }));
+        if (saved) {
+          setPendingPin((current) => current === visiblePendingPin ? null : current);
+          pushNotice('success', isZh ? '图钉已保存' : 'Pin saved');
+        }
+        return saved;
+      }
       const nextNum = pins.reduce((max, item) => Math.max(max, item.pinNumber), 0) + 1;
       const newPin: LayerPinAnnotation = {
         id: `pin-${Date.now().toString(36)}`,
         pinNumber: nextNum,
-        projectId: activeProject.id,
-        screenId: pendingPin.screenId,
-        reqId: pendingPin.reqId,
-        groupName: pendingPin.groupName ?? { zh: '原型页面', en: 'Prototype' },
-        screenName: pendingPin.screenName ?? { zh: pendingPin.screenId, en: pendingPin.screenId },
-        layerLabel: pendingPin.layerLabel,
-        uiState: pendingPin.uiState,
-        xPct: pendingPin.xPct,
-        yPct: pendingPin.yPct,
+        projectId,
+        screenId,
+        reqId,
+        groupName: groupName ?? { zh: '原型页面', en: 'Prototype' },
+        screenName: screenName ?? { zh: screenId, en: screenId },
+        layerLabel,
+        uiState,
+        xPct,
+        yPct,
         body,
         author: feishuGate.accountName ?? 'Lin Zhou',
         createdAt: isZh ? '刚刚' : 'Just now',
@@ -1519,8 +2404,9 @@ export function WorkbenchApp({
       setActivePinId(null);
       setPinPlacementMode(false);
       pushNotice('success', isZh ? `已添加原位图钉 #${nextNum}` : `Added layer pin #${nextNum}`);
+      return true;
     },
-    [pendingPin, pins, activeProject.id, feishuGate.accountName, isZh, pushNotice],
+    [visiblePendingPin, pins, feishuGate.accountName, isZh, pushNotice, persistPin, skipRemoteHydration],
   );
 
   const handleJumpToPin = useCallback(
@@ -1580,13 +2466,16 @@ export function WorkbenchApp({
     const crumbs: WorkbenchBreadcrumb[] = [
       { label: isZh ? '工作台' : 'Workbench', route: { page: 'workbench' } },
     ];
-    if (route.page === 'project' || route.page === 'intake' || route.page === 'requirement') {
+    if ((route.page === 'project' || route.page === 'intake' || route.page === 'requirement')
+      && (skipRemoteHydration || activeProject.id === route.projectId)) {
       crumbs.push({
         label: tr(activeProject.name, locale),
         route: { page: 'project', projectId: activeProject.id },
       });
     }
-    if (route.page === 'intake') {
+    if (route.page === 'project' && route.view === 'prototype') {
+      crumbs.push({ label: isZh ? '原型工作区' : 'Prototype Workspace' });
+    } else if (route.page === 'intake') {
       crumbs.push({ label: isZh ? '对话式新建需求' : 'New Requirement' });
     } else if (route.page === 'requirement') {
       crumbs.push({ label: tr(activeReq.title, locale) });
@@ -1598,9 +2487,10 @@ export function WorkbenchApp({
       crumbs.push({ label: isZh ? '设置' : 'Settings' });
     }
     return crumbs;
-  }, [route.page, activeProject.id, activeProject.name, activeReq.title, locale, isZh]);
+  }, [route, skipRemoteHydration, activeProject.id, activeProject.name, activeReq.title, locale, isZh]);
 
   const activeShareLink = useMemo(() => {
+    if (!skipRemoteHydration) return null;
     const existing = shareLinks[activeProject.id];
     if (existing) return existing;
     return {
@@ -1614,7 +2504,49 @@ export function WorkbenchApp({
           ? `${window.location.origin}/share/${activeProject.id}?screen=${activeScreen?.id ?? ''}`
           : `/share/${activeProject.id}`,
     };
-  }, [shareLinks, activeProject.id, activeScreen?.id]);
+  }, [skipRemoteHydration, shareLinks, activeProject.id, activeScreen?.id]);
+
+  const livePrototypeStage = !skipRemoteHydration && route.page === 'requirement' ? (
+    <LivePrototypeStage
+      screen={activeScreen}
+      locale={locale}
+      {...(canAlignScreen ? { aligning: aligningScreen, onAlign: () => void alignLiveScreen() } : {})}
+      annotations={{
+        scopeKey: annotationScopeKey,
+        pins: projectPins,
+        placing: pinPlacementMode,
+        activePinId,
+        onClosePin: () => setActivePinId(null),
+        onReplyPin: handleReplyPin,
+        onToggleResolvePin: handleToggleResolvePin,
+        onTogglePinPlacement: () => {
+          setPinPlacementMode((previous) => !previous);
+          setPendingPin(null);
+        },
+        onPlacePin: (xPct, yPct) => {
+          if (!currentDetail || !activeScreen) return;
+          handlePlacePin({
+            screenId: activeScreen.id,
+            reqId: currentDetail.item.id,
+            layerLabel: activeScreen.name,
+            uiState: prototypeUiState,
+            xPct: Math.min(100, Math.max(0, xPct)),
+            yPct: Math.min(100, Math.max(0, yPct)),
+          });
+          setPinPlacementMode(false);
+          setContextPanelOpen(true);
+          navigate({ ...route, contextTab: 'annotations' });
+        },
+        onSelectPin: (pin) => {
+          setPendingPin(null);
+          setActivePinId(pin.id);
+          setContextPanelOpen(true);
+          navigate({ ...route, contextTab: 'annotations' });
+        },
+      }}
+    />
+  ) : null;
+  const canOpenProject = skipRemoteHydration || liveWorkbenchProjectId !== null;
 
   return (
     <WorkbenchShell
@@ -1652,26 +2584,20 @@ export function WorkbenchApp({
             ) {
               void (async () => {
                 try {
+                  if (requiresWorkspace && !workspaceContext) {
+                    pushNotice('warning', isZh ? '请先连接工作区再新建项目。' : 'Connect to a workspace before creating a project.');
+                    return;
+                  }
                   const created = await createProject({
                     name: prompt.trim().slice(0, 32) || (isZh ? '新建需求项目' : 'New Project'),
                     skillId: null,
-                    designSystemId: 'dce6',
+                    ...(requiresWorkspace ? { workspaceContext } : {}),
                     pendingPrompt: prompt,
                   });
                   const mapped = mapDaemonProjectsToWorkbench([created.project], projects)[0]!;
-                  const scaffold = buildDefaultScaffoldForDaemonProject(mapped);
                   conversationIdByProjectRef.current[mapped.id] = created.conversationId;
                   setDaemonProjectIds((prev) => (prev.includes(mapped.id) ? prev : [mapped.id, ...prev]));
                   setProjects((prev) => (prev.some((p) => p.id === mapped.id) ? prev : [mapped, ...prev]));
-                  setFeatureGroups((prev) =>
-                    prev.some((g) => g.projectId === mapped.id) ? prev : [...prev, scaffold.group],
-                  );
-                  setRequirements((prev) =>
-                    prev.some((r) => r.projectId === mapped.id) ? prev : [...prev, scaffold.requirement],
-                  );
-                  setScreens((prev) =>
-                    prev.some((s) => s.projectId === mapped.id) ? prev : [...prev, scaffold.screen],
-                  );
                   navigate({ page: 'intake', projectId: mapped.id, initialPrompt: prompt });
                 } catch (err) {
                   const msg = err instanceof Error ? err.message : String(err);
@@ -1699,8 +2625,46 @@ export function WorkbenchApp({
         />
       ) : null}
 
-      {route.page === 'project' ? (
+      {(route.page === 'project' || route.page === 'intake') && !canOpenProject ? (
+        <section className="wb-stage-col" role="status">
+          <p>{loadingProject
+            ? (isZh ? '正在读取项目…' : 'Loading project…')
+            : (isZh ? '无法访问此项目。' : 'This project is unavailable.')}</p>
+          {retryLinkedProject}
+        </section>
+      ) : null}
+
+      {route.page === 'project' && route.view === 'prototype' && canOpenProject ? (
+        <section className="wb-stage-col wb-project-preview" aria-label={isZh ? '原型工作区' : 'Prototype Workspace'}>
+          {projectPreviewStatus === 'loading' ? (
+            <p role="status">{isZh ? '正在读取项目原型…' : 'Loading project prototypes…'}</p>
+          ) : null}
+          {projectPreviewStatus === 'error' ? (
+            <button className="wb-btn" type="button" onClick={() => {
+              setPrototypeListResult(null);
+              refreshLivePrototypes(prototypeProjectId);
+            }}>{isZh ? '重试读取原型' : 'Retry loading prototypes'}</button>
+          ) : null}
+          {projectPreviewStatus === 'ready' ? (
+            <LivePrototypeStage
+              screen={activeScreen}
+              locale={locale}
+              pagePicker={projectScreens.length > 1 ? (
+                <WorkbenchDropdown
+                  value={activeScreen?.id ?? ''}
+                  options={projectScreens.map((screen) => ({ value: screen.id, label: screen.name[locale] }))}
+                  onChange={(screenId) => navigate({ ...route, screenId })}
+                  ariaLabel={isZh ? '切换原型页面' : 'Select prototype page'}
+                />
+              ) : null}
+            />
+          ) : null}
+        </section>
+      ) : null}
+
+      {route.page === 'project' && route.view !== 'prototype' && canOpenProject ? (
         <ProjectOverviewView
+          key={activeProject.id}
           locale={locale}
           project={activeProject}
           department={departments.find((d) => d.id === activeProject.deptId)}
@@ -1708,8 +2672,12 @@ export function WorkbenchApp({
           requirements={projectRequirements}
           screens={projectScreens}
           userFlow={projectUserFlow}
+          {...(userFlowStatus ? { userFlowStatus } : {})}
           feishuGate={feishuGate}
           onNewRequirement={() => navigate({ page: 'intake', projectId: activeProject.id })}
+          {...(liveWorkbenchProjectId ? {
+            onSaveFeatureGroup: (name: LocalizedText, groupId?: string) => saveProjectFeatureGroup(liveWorkbenchProjectId, name, groupId),
+          } : {})}
           onOpenRequirement={(reqId) =>
             navigate({
               page: 'requirement',
@@ -1720,34 +2688,43 @@ export function WorkbenchApp({
               contextTab: 'ai',
             })
           }
-          onOpenPrototypeWorkspace={(reqId, screenId) =>
-            navigate({
-              page: 'requirement',
-              projectId: activeProject.id,
-              reqId: reqId ?? projectRequirements[0]?.id ?? 'scale-policy',
-              mode: 'prototype',
-              version: 'draft',
-              ...(screenId ? { screenId } : {}),
-              contextTab: 'annotations',
-            })
-          }
+          onOpenPrototypeWorkspace={(reqId, screenId) => {
+            const screenSelection = screenId ? { screenId } : {};
+            const hasRequirement = reqId && (projectRequirements.some((requirement) => requirement.id === reqId)
+              || projectScreens.find((screen) => screen.id === screenId)?.dependencies.some((link) => link.reqId === reqId));
+            if (skipRemoteHydration || hasRequirement) {
+              navigate({
+                page: 'requirement',
+                projectId: activeProject.id,
+                reqId: reqId ?? projectRequirements[0]?.id ?? 'scale-policy',
+                mode: 'prototype',
+                version: 'draft',
+                ...screenSelection,
+                contextTab: 'annotations',
+              });
+            } else {
+              navigate({ page: 'project', projectId: activeProject.id, view: 'prototype', ...screenSelection });
+            }
+          }}
           onUpdateFeishuTarget={(nextTarget) => {
             setProjects((prev) =>
               prev.map((p) => (p.id === activeProject.id ? { ...p, feishuTarget: nextTarget } : p)),
             );
-            if (!skipRemoteHydration && typeof fetch === 'function') {
-              void updateProjectFeishuTarget(activeProject.id, {
-                spaceId: nextTarget.spaceId,
-                parentNodeToken: nextTarget.parentNodeToken,
-              }).catch(() => {});
-            }
             pushNotice('success', isZh ? '已更新项目飞书目标目录' : 'Updated Feishu folder target');
           }}
-          onOpenFeishuSettings={() => navigate({ page: 'settings', section: 'feishu' })}
+          {...(!skipRemoteHydration ? { renderFeishuTargetPicker: (onClose: () => void) => (
+            <FeishuProjectTargetPicker
+              key={activeProject.id}
+              locale={locale}
+              onSave={(target) => saveProjectFeishuLocation(activeProject.id, target)}
+              onClose={onClose}
+            />
+          ) } : {})}
+          onOpenFeishuSettings={() => navigate({ page: 'settings', section: 'feishu', projectId: activeProject.id })}
         />
       ) : null}
 
-      {route.page === 'intake' ? (
+      {route.page === 'intake' && canOpenProject ? (
         <ConversationalIntakeView
           locale={locale}
           project={activeProject}
@@ -1777,11 +2754,42 @@ export function WorkbenchApp({
                 currentProjectId: activeProject.id,
                 allProjects: projects,
                 allDepartments: departments,
-                allScreens: screens,
+                allScreens: referenceScreens,
                 promotedComponents,
               },
             )
           }
+          {...(!skipRemoteHydration ? { onImportSource: (source) => {
+            if (!liveIntakeProjectId) {
+              return Promise.reject(new Error(isZh ? '请选择已连接的项目' : 'Select a connected project'));
+            }
+            return importWorkbenchIntake(liveIntakeProjectId, source);
+          } } : {})}
+          {...(!skipRemoteHydration ? {
+            liveActions: {
+              ready: Boolean(liveIntakeProjectId),
+              saving: intakeSaving || feishuDraftWriting,
+              canGenerate: canGenerateIntakePrototype,
+              canCreateFeishuDoc: canWriteNewFeishuDoc,
+              renderFolderPicker: (onClose: () => void) => liveIntakeProjectId ? (
+                <FeishuProjectTargetPicker
+                  key={liveIntakeProjectId}
+                  locale={locale}
+                  onSave={(target) => saveProjectFeishuLocation(liveIntakeProjectId, target)}
+                  onClose={onClose}
+                />
+              ) : null,
+            },
+            onCreateEmptyFeishuDoc: (title: string, groupId: string) => {
+              if (!canWriteNewFeishuDoc) return;
+              void saveIntakeDraft(async (projectId) => {
+                const draft = await createWorkbenchRequirement(projectId, {
+                  title, content: `# ${title}\n`, ...(groupId ? { groupId } : {}),
+                });
+                return { reqId: draft.id, sync: true };
+              });
+            },
+          } : {})}
           onConfirmPlacement={handleIntakeConfirm}
           onOpenRequirement={(reqId) =>
             navigate({
@@ -1800,26 +2808,68 @@ export function WorkbenchApp({
       {route.page === 'memory' ? (
         <MemoryView
           locale={locale}
-          projects={projects}
-          selectedProjectId={activeProject.id}
-          memories={memories}
+          projects={skipRemoteHydration ? projects : liveProjects}
+          selectedProjectId={skipRemoteHydration ? activeProject.id : memoryProjectId}
+          memories={skipRemoteHydration ? memories : remoteMemories}
+          busy={memoryBusy}
+          accountMemory={!skipRemoteHydration ? (
+            <I18nProvider key={locale} initial={isZh ? 'zh-CN' : 'en'}>
+              <Suspense fallback={<p className="wb-muted" role="status">{isZh ? '正在加载账户记忆…' : 'Loading account memory…'}</p>}>
+                <AccountMemory />
+              </Suspense>
+            </I18nProvider>
+          ) : undefined}
+          {...(!skipRemoteHydration ? { onSelectProject: (id) => navigate({ page: 'memory', projectId: id }) } : {})}
           onAddMemory={(entry) => {
+            if (!skipRemoteHydration) {
+              return mutateMemory(async (projectId) => {
+                const { memory } = await createWorkbenchMemory(projectId, {
+                  title: entry.title, description: entry.description,
+                });
+                setRemoteMemories((previous) => [memory, ...previous]);
+              });
+            }
             setMemories((prev) => [
               { id: `mem-${Date.now().toString(36)}`, ...entry, source: 'manual', updatedAt: '2026-12-02' },
               ...prev,
             ]);
           }}
-          onDeleteMemory={(id) => setMemories((prev) => prev.filter((m) => m.id !== id))}
+          onDeleteMemory={(id) => {
+            if (!skipRemoteHydration) {
+              void mutateMemory(async (projectId) => {
+                await deleteWorkbenchMemory(projectId, id);
+                setRemoteMemories((previous) => previous.filter((entry) => entry.id !== id || entry.projectId !== projectId));
+              });
+              return;
+            }
+            setMemories((prev) => prev.filter((m) => m.id !== id));
+          }}
         />
       ) : null}
 
       {route.page === 'automation' ? (
         <AutomationView
           locale={locale}
-          projects={projects}
-          selectedProjectId={activeProject.id}
-          rules={rules}
-          onCreateRuleFromPrompt={(projectId, prompt) => {
+          projects={skipRemoteHydration ? projects : liveProjects}
+          selectedProjectId={skipRemoteHydration ? activeProject.id : automationProject?.id}
+          rules={skipRemoteHydration ? rules : visibleLiveRules}
+          scheduled={!skipRemoteHydration}
+          busy={routinePending}
+          onCreateRuleFromPrompt={(projectId, prompt, time) => {
+            if (!skipRemoteHydration) {
+              if (!time || !daemonProjectIds.includes(projectId)) return;
+              return mutateRoutine(async () => {
+                const { routine } = await createWorkbenchRoutine({
+                  name: prompt.slice(0, 60),
+                  prompt,
+                  schedule: { kind: 'daily', time, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+                  target: { mode: 'reuse', projectId },
+                  agentId: activeAgent,
+                  enabled: false,
+                });
+                replaceLiveRoutine(routine);
+              });
+            }
             setRules((prev) => [
               {
                 id: `rule-${Date.now().toString(36)}`,
@@ -1834,16 +2884,43 @@ export function WorkbenchApp({
               ...prev,
             ]);
           }}
-          onToggleRule={(id) =>
-            setRules((prev) => prev.map((r) => (r.id === id ? { ...r, active: !r.active } : r)))
-          }
-          onRunRule={(id) =>
+          onToggleRule={(id) => {
+            if (!skipRemoteHydration) {
+              const row = liveRoutines.find((routine) => routine.id === id);
+              if (row) void mutateRoutine(async () => {
+                const { routine } = await updateWorkbenchRoutine(id, { enabled: !row.enabled });
+                replaceLiveRoutine(routine);
+              });
+              return;
+            }
+            setRules((prev) => prev.map((r) => (r.id === id ? { ...r, active: !r.active } : r)));
+          }}
+          onRunRule={(id) => {
+            if (!skipRemoteHydration) {
+              void mutateRoutine(async () => {
+                const { routine } = await runWorkbenchRoutine(id);
+                replaceLiveRoutine(routine);
+                pushNotice('success', isZh ? '自动化任务已启动' : 'Automation run started');
+              });
+              return;
+            }
             setRules((prev) =>
               prev.map((r) => (r.id === id ? { ...r, lastRunAt: '2026-12-02' } : r)),
-            )
-          }
-          onDeleteRule={(id) => setRules((prev) => prev.filter((r) => r.id !== id))}
-        />
+            );
+          }}
+          onDeleteRule={(id) => {
+            if (!skipRemoteHydration) {
+              void mutateRoutine(async () => {
+                await deleteWorkbenchRoutine(id);
+                setLiveRoutines((previous) => previous.filter((row) => row.id !== id));
+              });
+              return;
+            }
+            setRules((prev) => prev.filter((r) => r.id !== id));
+          }}
+        >
+          {!skipRemoteHydration && <AutomationProposalReview locale={locale} />}
+        </AutomationView>
       ) : null}
 
       {route.page === 'settings' ? (
@@ -1852,7 +2929,31 @@ export function WorkbenchApp({
           initialSection={route.section}
           agents={agents}
           feishuGate={feishuGate}
-          botSettings={botSettings}
+          {...(!skipRemoteHydration ? {
+            liveAgentSettings: (
+              <Suspense fallback={<p role="status">{isZh ? '正在读取账号与凭据…' : 'Loading account and credentials…'}</p>}>
+                <AccountSection />
+              </Suspense>
+            ),
+            liveDesignSystemSettings: <LiveWorkbenchDesignSystems locale={locale} />,
+          } : {})}
+          botSettings={skipRemoteHydration ? botSettings : currentBot?.config ?? {
+            notifyOnReviewReady: false, notifyOnPrototypeOutdated: false, notifyOnCommentMention: false, enableBotChatCommand: false,
+          }}
+          {...(!skipRemoteHydration ? { liveBot: {
+            projects: botProjects, ...(botProjectId ? { projectId: botProjectId } : {}), config: currentBot?.config ?? null,
+            ...(settingsProjectId ? { returnProjectId: settingsProjectId } : {}),
+            busy: isBotBusy,
+            ...(settingsProjectId && !botProjectId ? { projectNotice: (
+              <>
+                <p role="status">{loadingProject ? (isZh ? '正在读取项目…' : 'Loading project…')
+                  : (isZh ? '无法访问此项目。' : 'This project is unavailable.')}</p>
+                {retryLinkedProject}
+              </>
+            ) } : {}),
+            onSelectProject: (projectId: string) => navigate({ page: 'settings', section: 'feishu', projectId }),
+            onSave: saveLiveBot,
+          } } : {})}
           importedDesignSystems={importedDesignSystems}
           onConnectAgent={(id, payload) => {
             setAgents((prev) =>
@@ -1874,12 +2975,11 @@ export function WorkbenchApp({
           onDisconnectAgent={(id) => {
             setAgents((prev) => prev.map((a) => (a.id === id ? { ...a, status: 'unconnected' } : a)));
           }}
+          onFeishuStatusChange={syncFeishuStatus}
           onFeishuQrBind={() => {
-            if (!skipRemoteHydration) void beginFeishuOnboard().catch(() => {});
             setFeishuGate((prev) => ({ ...prev, step: 1, accountName: 'Lin Zhou' }));
           }}
           onFeishuGrantScopes={() => {
-            if (!skipRemoteHydration) void beginFeishuAuthorize().catch(() => {});
             setFeishuGate((prev) => ({
               ...prev,
               step: 2,
@@ -1889,7 +2989,6 @@ export function WorkbenchApp({
             }));
           }}
           onFeishuDisconnect={() => {
-            if (!skipRemoteHydration) void unlinkFeishu().catch(() => {});
             setFeishuGate((prev) => ({
               ...prev,
               step: 0,
@@ -1898,10 +2997,28 @@ export function WorkbenchApp({
               accountName: null,
             }));
           }}
-          onUpdateBotSettings={setBotSettings}
-          notifications={feishuNotifications}
+          onUpdateBotSettings={(next) => {
+            if (skipRemoteHydration) setBotSettings(next);
+            else void saveLiveBot(next);
+          }}
+          notifications={skipRemoteHydration ? feishuNotifications : currentBot?.log ?? []}
           promotedComponents={promotedComponents}
           onTriggerTestNotification={() => {
+            if (!skipRemoteHydration) {
+              void mutateFeishuBot(async (projectId) => {
+                const result = await notifyWorkbenchFeishuBot(projectId, {
+                  eventType: 'test',
+                  title: isZh ? 'Design Loom 测试通知' : 'Design Loom test notification',
+                  body: isZh ? '这是一条手动发出的投递测试。' : 'This is a manually requested delivery test.',
+                });
+                const item = mapWorkbenchNotification(result.notification);
+                setRemoteBot((state) => state?.config.projectId === projectId ? { ...state, log: [item, ...state.log] } : state);
+                pushNotice(result.delivered ? 'success' : 'warning', result.delivered
+                  ? (isZh ? '飞书测试通知已投递' : 'Feishu test notification delivered')
+                  : (result.reason ?? (isZh ? '飞书投递未成功' : 'Feishu delivery failed')));
+              });
+              return;
+            }
             const event = buildFeishuBotNotification('review_ready', botSettings, {
               titleZh: `测试通知 · ${activeProject.name.zh}`,
               titleEn: `Test Notification · ${activeProject.name.en}`,
@@ -1921,17 +3038,31 @@ export function WorkbenchApp({
             );
           }}
           onImportDesignSystem={(name) => setImportedDesignSystems((prev) => [...prev, name])}
-          onResetLocalDraft={handleResetLocalDraft}
+          {...(skipRemoteHydration ? { onResetLocalDraft: handleResetLocalDraft } : {})}
         />
       ) : null}
 
-      {route.page === 'requirement' ? (
-        <div className="wb-3col" style={{ flex: 1, minHeight: 0 }}>
+      {route.page === 'requirement' && !skipRemoteHydration && (!currentDetail || detailError) ? (
+        <section className="wb-stage-col" aria-live="polite">
+          <p>{detailError ?? (!loadingProject && !liveProjectId
+            ? (isZh ? '无法访问此项目的需求' : 'This project is unavailable')
+            : (isZh ? '正在读取需求…' : 'Loading requirement…'))}</p>
+          {detailError ? (
+            <button className="wb-btn" type="button" onClick={() => setRequirementRefresh((value) => value + 1)}>
+              {isZh ? '重试' : 'Retry'}
+            </button>
+          ) : null}
+          {retryLinkedProject}
+        </section>
+      ) : null}
+
+      {route.page === 'requirement' && (skipRemoteHydration || (currentDetail && !detailError)) ? (
+        <div className={`wb-3col${contextPanelOpen ? '' : ' wb-3col--no-context'}`} style={{ flex: 1, minHeight: 0 }}>
           <aside className="wb-tree-col">
             <ProductFeatureTree
               locale={locale}
               groups={projectGroups}
-              requirements={projectRequirements}
+              requirements={projectRequirements.map((item) => item.id === activeReq.id ? activeReq : item)}
               screens={projectScreens}
               annotations={projectPins}
               selectedReqId={activeReq.id}
@@ -2003,7 +3134,7 @@ export function WorkbenchApp({
                     { value: 'draft', label: isZh ? '当前草稿' : 'Draft' },
                     ...activeReq.versions.map((v) => ({
                       value: String(v.version),
-                      label: `v${v.version} (${isZh ? '已确认' : 'Confirmed'})`,
+                      label: `v${v.version} (${v.status === 'in_review' ? (isZh ? '待评审' : 'Pending') : (isZh ? '已确认' : 'Confirmed')})`,
                     })),
                   ]}
                   onChange={(raw) => {
@@ -2057,6 +3188,7 @@ export function WorkbenchApp({
                 <button
                   type="button"
                   className="wb-btn wb-btn-sm"
+                  aria-expanded={contextPanelOpen}
                   onClick={() => setContextPanelOpen((prev) => !prev)}
                 >
                   {contextPanelOpen
@@ -2091,6 +3223,11 @@ export function WorkbenchApp({
                   }}
                   comments={activeComments}
                   feishuGate={feishuGate}
+                  {...(!skipRemoteHydration && currentDetail && activeVersion === 'draft'
+                    && feishuGate.allowedWrite && (feishuDocToken || activeProject.feishuTarget) ? {
+                      onSyncFeishu: () => void syncLiveDraftToFeishu(currentDetail.item.projectId, currentDetail.item.id),
+                      feishuSyncBusy: feishuDraftWriting,
+                    } : {})}
                   highlightedSectionId={highlightedDocSectionId}
                   activeCommentId={activeCommentId}
                   onAiCompletePrd={handleAiCompleteMissingPrd}
@@ -2111,7 +3248,7 @@ export function WorkbenchApp({
                 />
               ) : null}
 
-              {activeMode === 'prototype' ? (
+              {activeMode === 'prototype' ? (livePrototypeStage ?? (
                 <PrototypeStage
                   screen={activeScreen}
                   version={activeVersion}
@@ -2133,9 +3270,7 @@ export function WorkbenchApp({
                     setPendingPin(null);
                     setActivePinId((prev) => (prev === pin.id ? null : pin.id));
                   }}
-                  onToggleResolvePin={(pinId) =>
-                    setPins((prev) => prev.map((p) => (p.id === pinId ? { ...p, resolved: !p.resolved } : p)))
-                  }
+                  onToggleResolvePin={handleToggleResolvePin}
                   onCloseActivePin={() => setActivePinId(null)}
                   onOpenSketch={() => setSketchModalOpen(true)}
                   onOpenHandoff={() => setHandoffModalOpen(true)}
@@ -2158,14 +3293,6 @@ export function WorkbenchApp({
                     setScreens((prev) =>
                       prev.map((s) => (s.id === screenId ? { ...s, status: 'aligned', changedSections: undefined } : s)),
                     );
-                    if (!skipRemoteHydration && typeof fetch === 'function') {
-                      void alignPageWithRequirements(
-                        activeReq.projectId,
-                        `${screenId}.html`,
-                        null,
-                        activeReq.id,
-                      ).catch(() => {});
-                    }
                     pushNotice('success', isZh ? '原型页面已标记对齐' : 'Screen marked aligned');
                   }}
                   onRegenerateScreen={(screenId) => {
@@ -2186,7 +3313,7 @@ export function WorkbenchApp({
                     }
                   }}
                 />
-              ) : null}
+              )) : null}
 
               {activeMode === 'compare' ? (
                 <CompareStage
@@ -2209,7 +3336,7 @@ export function WorkbenchApp({
                     setHighlightedDocSectionId(null);
                     setLinkedHighlight(null);
                   }}
-                  renderPrototypePane={(ctx) => (
+                  renderPrototypePane={(ctx) => livePrototypeStage ?? (
                     <PrototypeStage
                       compact
                       screen={activeScreen}
@@ -2232,11 +3359,7 @@ export function WorkbenchApp({
                         setPendingPin(null);
                         setActivePinId((prev) => (prev === pin.id ? null : pin.id));
                       }}
-                      onToggleResolvePin={(pinId) =>
-                        setPins((prev) =>
-                          prev.map((p) => (p.id === pinId ? { ...p, resolved: !p.resolved } : p)),
-                        )
-                      }
+                      onToggleResolvePin={handleToggleResolvePin}
                       onCloseActivePin={() => setActivePinId(null)}
                     />
                   )}
@@ -2247,14 +3370,29 @@ export function WorkbenchApp({
                 <ReviewStage
                   locale={locale}
                   requirement={activeReq}
+                  {...(currentDetail ? { nextVersion: nextRequirementsVersion(currentDetail.status).version } : {})}
                   completeness={activeCompleteness}
                   linkedScreens={activeLinkedScreens}
                   comments={activeComments}
-                  feishuGate={feishuGate}
-                  feishuWarning={feishuWarning}
+                  feishuCommentsStatus={feishuCommentsStatus}
+                  onRefreshFeishuComments={refreshFeishuComments}
+                  feishuGate={skipRemoteHydration || currentDetail?.status.feishu ? feishuGate : null}
+                  feishuWarning={feishuWarning?.projectId === activeReq.projectId && feishuWarning.reqId === activeReq.id ? feishuWarning : null}
+                  feishuDrift={liveProjectId && liveReqId && currentDetail?.status.feishu ? (
+                    <LiveRequirementFeishuDrift
+                      key={JSON.stringify([liveProjectId, liveReqId, currentDetail.status.feishu.docToken, currentDetail.status.current])}
+                      projectId={liveProjectId}
+                      reqId={liveReqId}
+                      locale={locale}
+                      workspaceContext={projectWorkspaceContext}
+                    />
+                  ) : null}
                   note={reviewNote}
+                  live={!skipRemoteHydration}
+                  canLock={skipRemoteHydration || Boolean(currentDetail?.status.permissions.canConfirm && activeVersion === 'draft'
+                    && (currentDetail.status.feishu || (currentDetail.status.contentSha256 && currentDetail.status.status === 'draft')))}
                   onNoteChange={setReviewNote}
-                  mrReviewAvailable
+                  mrReviewAvailable={skipRemoteHydration || currentDetail?.status.team}
                   mrReviewEnabled={mrReviewEnabled}
                   onMrReviewChange={setMrReviewEnabled}
                   onAiAutoComplete={handleAiCompleteMissingPrd}
@@ -2264,11 +3402,20 @@ export function WorkbenchApp({
                     setContextPanelOpen(true);
                   }}
                   onOpenCompare={() => navigate({ ...route, mode: 'compare' })}
-                  onRetryFeishu={() => {
-                    setFeishuWarning(null);
-                    pushNotice('success', isZh ? '已重试同步飞书快照' : 'Retried Feishu snapshot sync');
-                  }}
                   onConfirmLock={handleConfirmLock}
+                  {...(!skipRemoteHydration && currentDetail ? { renderConfirmation: (payload: ConfirmLockPayload, onClose: () => void) => (
+                    <LiveRequirementConfirm
+                      key={currentDetail.status.feishu?.docToken ?? 'local'}
+                      projectId={currentDetail.item.projectId}
+                      reqId={currentDetail.item.id}
+                      workspaceContext={projectWorkspaceContext}
+                      mode={currentDetail.status.team && payload.mrReviewMode ? 'review' : 'direct'}
+                      note={payload.note}
+                      locale={locale}
+                      onConfirmed={(result) => finishRequirementConfirmation(currentDetail.item.projectId, currentDetail.item.id, result)}
+                      onClose={onClose}
+                    />
+                  ) } : {})}
                   verificationReport={activeVerificationReport}
                   onJumpToVerificationItem={(chk: VerificationCheckItem) => {
                     if (chk.screenId) {
@@ -2280,42 +3427,9 @@ export function WorkbenchApp({
                   }}
                   ticketDrafts={activeTicketDrafts}
                   devTickets={activeDevTickets}
-                  onCreateDevTicket={(draft, provider: DevTicketProvider) => {
-                    const created = createDevTicketFromDraft(
-                      draft,
-                      provider,
-                      activeProject,
-                      devTickets.length + 1,
-                    );
-                    setDevTickets((prev) => [...prev, created]);
-                    pushNotice(
-                      'success',
-                      isZh
-                        ? `已手动创建研发任务单 ${created.externalId}`
-                        : `Manually created ticket ${created.externalId}`,
-                    );
-                  }}
-                  onPushDevTicketStatus={(ticketId, status: DevTicketStatus) => {
-                    setDevTickets((prev) =>
-                      prev.map((item) =>
-                        item.id === ticketId ? syncDevTicketStatus(item, status, 'pushed') : item,
-                      ),
-                    );
-                  }}
-                  onPullDevTicketStatus={(ticketId) => {
-                    const order: readonly DevTicketStatus[] = ['todo', 'in_progress', 'in_review', 'done'];
-                    setDevTickets((prev) =>
-                      prev.map((item) => {
-                        if (item.id !== ticketId) return item;
-                        const nextIdx = (order.indexOf(item.status) + 1) % order.length;
-                        return syncDevTicketStatus(item, order[nextIdx]!, 'pulled');
-                      }),
-                    );
-                    pushNotice(
-                      'info',
-                      isZh ? '已拉取远端研发任务单状态并双向同步' : 'Pulled remote ticket status update',
-                    );
-                  }}
+                  onCreateDevTicket={handleCreateTicket}
+                  onPushDevTicketStatus={handleSyncTicket}
+                  onPullDevTicketStatus={handleSyncTicket}
                 />
               ) : null}
             </div>
@@ -2324,6 +3438,7 @@ export function WorkbenchApp({
           {contextPanelOpen ? (
             <aside className="wb-context-col">
               <ContextPanel
+                key={activeChatKey}
                 locale={locale}
                 activeTab={activeContextTab}
                 onTabChange={(tab) => navigate({ ...route, contextTab: tab })}
@@ -2337,8 +3452,11 @@ export function WorkbenchApp({
                     return { ...prev, [activeReq.id]: next };
                   });
                 }}
-                messages={chatByReq[activeReq.id] ?? []}
-                checkpoints={checkpointStore[activeReq.id] ?? []}
+                messages={chatByReq[activeChatKey] ?? []}
+                liveDraft={!skipRemoteHydration}
+                checkpoints={skipRemoteHydration ? checkpointStore[activeReq.id] ?? []
+                  : remoteCheckpoints?.projectId === activeReq.projectId && remoteCheckpoints.reqId === activeReq.id
+                    ? remoteCheckpoints.items : []}
                 agentProvider={activeAgent}
                 onAgentProviderChange={setActiveAgent}
                 onSendMessage={handleSendAiMessage}
@@ -2348,6 +3466,8 @@ export function WorkbenchApp({
                 sketchSummary={pendingSketchSummary}
                 onTriageAnnotations={handleTriageAnnotations}
                 comments={activeComments}
+                feishuCommentsStatus={feishuCommentsStatus}
+                onRefreshFeishuComments={refreshFeishuComments}
                 pins={projectPins}
                 scopeFilter={scopeFilter}
                 onScopeFilterChange={setScopeFilter}
@@ -2360,23 +3480,26 @@ export function WorkbenchApp({
                     navigate({ ...route, mode: 'prototype', contextTab: 'annotations' });
                   }
                 }}
-                pendingPin={pendingPin}
+                pendingPin={visiblePendingPin}
+                annotationScopeKey={annotationScopeKey}
                 onSavePendingPin={handleSavePendingPin}
                 onCancelPendingPin={() => setPendingPin(null)}
                 activePinId={activePinId}
                 onJumpToComment={handleJumpToComment}
                 onJumpToPin={handleJumpToPin}
                 onToggleResolveComment={(cid) => {
-                  const target = comments.find((c) => c.id === cid);
-                  const nextSolved = target ? !target.resolved : true;
-                  setComments((prev) => prev.map((c) => (c.id === cid ? { ...c, resolved: !c.resolved } : c)));
-                  if (!skipRemoteHydration && typeof fetch === 'function') {
-                    void resolveRequirementComment(activeReq.projectId, activeReq.id, cid, nextSolved).catch(
-                      () => {},
-                    );
+                  const target = activeComments.find((comment) => comment.id === cid);
+                  if (!target) return;
+                  if (!skipRemoteHydration) {
+                    void mutateLiveComment(() => resolveRequirementComment(activeReq.projectId, activeReq.id, cid, !target.resolved, projectWorkspaceContext));
+                    return;
                   }
+                  setComments((prev) => prev.map((c) => (c.id === cid ? { ...c, resolved: !c.resolved } : c)));
                 }}
                 onReplyComment={(cid, body) => {
+                  if (!skipRemoteHydration) {
+                    return mutateLiveComment(() => postRequirementComment(activeReq.projectId, activeReq.id, { text: body, replyTo: cid }, projectWorkspaceContext));
+                  }
                   setComments((prev) =>
                     prev.map((c) =>
                       c.id === cid
@@ -2390,16 +3513,9 @@ export function WorkbenchApp({
                         : c,
                     ),
                   );
-                  if (!skipRemoteHydration && typeof fetch === 'function') {
-                    void postRequirementComment(activeReq.projectId, activeReq.id, {
-                      text: body,
-                      replyTo: cid,
-                    }).catch(() => {});
-                  }
                 }}
-                onToggleResolvePin={(pinId) =>
-                  setPins((prev) => prev.map((p) => (p.id === pinId ? { ...p, resolved: !p.resolved } : p)))
-                }
+                onToggleResolvePin={handleToggleResolvePin}
+                onReplyPin={skipRemoteHydration ? undefined : handleReplyPin}
                 onBatchSendToAi={handleBatchSendToAi}
               />
             </aside>
@@ -2431,7 +3547,7 @@ export function WorkbenchApp({
         onExportComplete={() => pushNotice('success', isZh ? '交付包 ZIP 已导出' : 'Handoff ZIP exported')}
       />
 
-      <ShareLinkModal
+      {activeShareLink && <ShareLinkModal
         open={shareModalOpen}
         locale={locale}
         shareLink={activeShareLink}
@@ -2447,7 +3563,20 @@ export function WorkbenchApp({
             },
           }));
         }}
-      />
+      />}
+      {!skipRemoteHydration && shareModalOpen && currentDetail && (
+        <LiveShareLinkModal
+          key={`${currentDetail.item.projectId}/${currentDetail.item.id}`}
+          projectId={currentDetail.item.projectId}
+          reqId={currentDetail.item.id}
+          screenId={activeScreen?.projectId === currentDetail.item.projectId ? activeScreen.id : undefined}
+          screens={projectScreens}
+          title={currentDetail.item.title[locale]}
+          locale={locale}
+          refreshKey={shareRefresh}
+          onClose={() => setShareModalOpen(false)}
+        />
+      )}
     </WorkbenchShell>
   );
 }

@@ -992,6 +992,7 @@ export async function composeGitLab(host: GitLabComposeContext) {
   if (host.multiUser) {
     host.projectHistory.setGitLabHooks({
       isScaffoldReady,
+      currentOwnRef: (actor, projectId) => gitlabOwnLine.currentBranch(actor, projectId).ref,
       ownRepo: async (actor, project) => {
         const record = gitlabProjectRecord(project.id);
         if (!record) throw new Error('project is not GitLab-backed');

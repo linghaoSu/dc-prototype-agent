@@ -15,14 +15,16 @@
  *
  * The callback is the redirect URL registered in the Feishu console. It runs
  * in the browser's own session, so the hub can refuse a state another user
- * created (login CSRF). Code and state are forwarded once and never logged,
- * stored or echoed; the redirect carries only a result word.
+ * created (login CSRF). Code and state are forwarded once. The daemon keeps
+ * only a state hash when Workbench supplies a project selection to restore.
  */
+import { createHash } from 'node:crypto';
 import express, { type Express, type Request, type Response } from 'express';
 import {
   ADMIN_FEISHU_WRITE_ALLOWLIST_PATH,
   FEISHU_DOC_ERROR_CODES,
   FEISHU_LINK_ERROR_CODES,
+  isFeishuAuthorizationExtension,
   isFeishuDocOp,
   pickFeishuAuthorizeSession,
   USER_FEISHU_AUTHORIZE_PATH,
@@ -41,7 +43,7 @@ import {
 } from '@open-design/contracts';
 
 import { isHubUnavailable, type HubHttpResult } from '../auth/hub-client.js';
-import type { HubTarget } from '../auth/hub-target.js';
+import type { HubTarget, HubTargetPrincipal } from '../auth/hub-target.js';
 import { sendApiError } from '../http/api-errors.js';
 import { mapHubFailure, type RegisterUserSettingsRoutesDeps } from './user-settings.js';
 
@@ -56,6 +58,15 @@ export type RegisterFeishuLinkRoutesDeps = Pick<RegisterUserSettingsRoutesDeps, 
 
 const SCOPE_GROUP_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
 const ONBOARD_ID_PATTERN = /^[0-9a-f]{32}$/;
+const PROJECT_ID_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
+const SETTINGS_RETURN_TTL_MS = 10 * 60_000;
+const SETTINGS_RETURN_LIMIT = 5_000;
+
+type FeishuTarget = { target: HubTarget; principal: HubTargetPrincipal };
+
+function oauthStateHash(state: string): string {
+  return createHash('sha256').update(state).digest('hex');
+}
 
 function hubError(result: HubHttpResult): FeishuHubErrorCode | null {
   if (result.status === 0) return null;
@@ -74,9 +85,10 @@ function body(result: HubHttpResult): unknown {
 
 export function registerFeishuLinkRoutes(app: Express, deps: RegisterFeishuLinkRoutesDeps): void {
   const mode = deps.multiUser ? 'multi-user' : 'local';
+  const settingsReturns = new Map<string, { projectId: string; hubUserId: string; sessionId: string; expiresAt: number }>();
 
   /** Resolve the caller's hub target, or answer and return null. */
-  function target(req: Request, res: Response): { target: HubTarget; viaCookie: boolean } | null {
+  function target(req: Request, res: Response): FeishuTarget | null {
     res.setHeader('Cache-Control', 'no-store');
     // A single-user daemon admits every loopback request, including an agent
     // child's (process isolation shares the host), and acts with the machine
@@ -97,14 +109,14 @@ export function registerFeishuLinkRoutes(app: Express, deps: RegisterFeishuLinkR
       sendApiError(res, 404, 'FEISHU_NOT_CONFIGURED', 'this hub has no Feishu integration');
       return null;
     }
-    return { target: outcome.target, viaCookie: outcome.principal.via === 'cookie' };
+    return outcome;
   }
 
   /** Forward a non-2xx hub answer (a 401 also kills the credential that produced it). */
-  function fail(res: Response, ctx: { target: HubTarget; viaCookie: boolean }, result: HubHttpResult): void {
+  function fail(res: Response, ctx: FeishuTarget, result: HubHttpResult): void {
     if (result.status === 401) {
       ctx.target.onUnauthorized();
-      if (ctx.viaCookie) deps.clearSessionCookie(res);
+      if (ctx.principal.via === 'cookie') deps.clearSessionCookie(res);
     }
     const known = hubError(result);
     if (known && !isHubUnavailable(result)) {
@@ -126,9 +138,12 @@ export function registerFeishuLinkRoutes(app: Express, deps: RegisterFeishuLinkR
   app.post(USER_FEISHU_LINK_PATH, express.json({ limit: '2kb' }), async (req, res) => {
     const ctx = target(req, res);
     if (!ctx) return;
-    const raw = req.body && typeof req.body === 'object' ? (req.body as { scopeGroups?: unknown }).scopeGroups : undefined;
+    const { scopeGroups: raw, returnProjectId } = (req.body ?? {}) as { scopeGroups?: unknown; returnProjectId?: unknown };
     if (raw !== undefined && (!Array.isArray(raw) || raw.length > 16 || !raw.every((g) => typeof g === 'string' && SCOPE_GROUP_PATTERN.test(g)))) {
       return sendApiError(res, 400, 'VALIDATION_FAILED', 'scopeGroups must be a list of scope group names');
+    }
+    if (returnProjectId !== undefined && (typeof returnProjectId !== 'string' || !PROJECT_ID_PATTERN.test(returnProjectId))) {
+      return sendApiError(res, 400, 'VALIDATION_FAILED', 'returnProjectId must be a project id');
     }
     const result = await ctx.target.hub.feishu!(ctx.target.controlKey, { method: 'POST', path: '/link', body: raw === undefined ? {} : { scopeGroups: raw } });
     if (!is2xx(result)) return fail(res, ctx, result);
@@ -136,7 +151,28 @@ export function registerFeishuLinkRoutes(app: Express, deps: RegisterFeishuLinkR
     if (typeof b?.authorizeUrl !== 'string' || !/^https?:\/\//.test(b.authorizeUrl)) {
       return sendApiError(res, 503, 'HUB_UNAVAILABLE', 'the hub returned no authorization URL');
     }
-    res.json({ authorizeUrl: b.authorizeUrl, expiresAt: typeof b.expiresAt === 'string' ? b.expiresAt : '' });
+    const expiresAt = typeof b.expiresAt === 'string' ? b.expiresAt : '';
+    if (returnProjectId && ctx.principal.via === 'cookie' && URL.canParse(b.authorizeUrl)) {
+      const state = new URL(b.authorizeUrl).searchParams.get('state');
+      const now = Date.now();
+      const deadline = Math.min(Date.parse(expiresAt), now + SETTINGS_RETURN_TTL_MS);
+      if (state && state.length <= 256 && deadline > now) {
+        for (const [key, pending] of settingsReturns) {
+          if (pending.expiresAt <= now) settingsReturns.delete(key);
+        }
+        if (settingsReturns.size >= SETTINGS_RETURN_LIMIT) {
+          const oldest = settingsReturns.keys().next();
+          if (!oldest.done) settingsReturns.delete(oldest.value);
+        }
+        settingsReturns.set(oauthStateHash(state), {
+          projectId: returnProjectId,
+          hubUserId: ctx.target.hubUserId,
+          sessionId: ctx.principal.sessionId,
+          expiresAt: deadline,
+        });
+      }
+    }
+    res.json({ authorizeUrl: b.authorizeUrl, expiresAt });
   });
 
   // QR method: the hub runs Feishu's registration device flow; the session
@@ -173,7 +209,7 @@ export function registerFeishuLinkRoutes(app: Express, deps: RegisterFeishuLinkR
   // The hub runs every Feishu call; these routes forward the signed-in user's
   // request and the hub's answer. A run's tool token is a service principal,
   // refused by `hubTargetFor`; no Feishu token ever passes through here.
-  function failDoc(res: Response, ctx: { target: HubTarget; viaCookie: boolean }, result: HubHttpResult): void {
+  function failDoc(res: Response, ctx: FeishuTarget, result: HubHttpResult): void {
     const b = body(result) as { error?: unknown; reason?: unknown; missing?: unknown; retryAfterSec?: unknown; feishuCode?: unknown } | null;
     const code = typeof b?.error === 'string' && Object.prototype.hasOwnProperty.call(FEISHU_DOC_ERROR_CODES, b.error) ? (b.error as FeishuDocHubErrorCode) : null;
     if (!code || isHubUnavailable(result) || result.status === 401) return fail(res, ctx, result);
@@ -195,11 +231,18 @@ export function registerFeishuLinkRoutes(app: Express, deps: RegisterFeishuLinkR
     res.json(session);
   };
 
-  app.post(USER_FEISHU_AUTHORIZE_PATH, async (req, res) => {
-    req.resume();
+  app.post(USER_FEISHU_AUTHORIZE_PATH, express.json({ limit: '1kb' }), async (req, res) => {
     const ctx = target(req, res);
     if (!ctx) return;
-    const result = await ctx.target.hub.feishu!(ctx.target.controlKey, { method: 'POST', path: '/authorize', body: {} });
+    const extension = (req.body as { extension?: unknown } | undefined)?.extension;
+    if (extension !== undefined && !isFeishuAuthorizationExtension(extension)) {
+      return sendApiError(res, 400, 'FEISHU_INVALID_REQUEST', 'extension must be tickets or intake');
+    }
+    const result = await ctx.target.hub.feishu!(ctx.target.controlKey, {
+      method: 'POST',
+      path: '/authorize',
+      body: extension ? { extension } : {},
+    });
     if (!is2xx(result)) return failDoc(res, ctx, result);
     sendAuthorize(res, result);
   });
@@ -255,13 +298,12 @@ export function registerFeishuLinkRoutes(app: Express, deps: RegisterFeishuLinkR
 
   if (deps.authorizeProject) {
     const authorize = deps.authorizeProject;
-    const PROJECT_ID = /^[A-Za-z0-9_.-]{1,128}$/;
     for (const method of ['GET', 'PUT'] as const) {
       const register = method === 'GET' ? app.get.bind(app) : app.put.bind(app);
       register('/api/projects/:id/feishu/target', express.json({ limit: '2kb' }), async (req: Request, res: Response) => {
         res.setHeader('Cache-Control', 'no-store');
         const id = String(req.params.id);
-        if (!PROJECT_ID.test(id)) return sendApiError(res, 400, 'BAD_REQUEST', 'invalid project id');
+        if (!PROJECT_ID_PATTERN.test(id)) return sendApiError(res, 400, 'BAD_REQUEST', 'invalid project id');
         if (!deps.multiUser) return sendApiError(res, 404, 'NOT_AVAILABLE_IN_LOCAL_MODE', 'Feishu is available on a multi-user Design Loom server only');
         if (!(await authorize(req, res, id, method === 'GET' ? 'read' : 'manage'))) return;
         const ctx = target(req, res);
@@ -292,7 +334,14 @@ export function registerFeishuLinkRoutes(app: Express, deps: RegisterFeishuLinkR
   app.get(USER_FEISHU_CALLBACK_PATH, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    const back = (result: FeishuReturnResult) => res.redirect(302, `${FEISHU_RETURN_PATH}?${FEISHU_RETURN_QUERY}=${result}`);
+    const back = (result: FeishuReturnResult, projectId?: string) => {
+      const query = new URLSearchParams({ [FEISHU_RETURN_QUERY]: result });
+      if (projectId) {
+        query.set('section', 'feishu');
+        query.set('projectId', projectId);
+      }
+      return res.redirect(302, `${FEISHU_RETURN_PATH}?${query}`);
+    };
     const q = (name: string) => (typeof req.query[name] === 'string' ? (req.query[name] as string) : '');
     const state = q('state');
     const code = q('code');
@@ -303,19 +352,24 @@ export function registerFeishuLinkRoutes(app: Express, deps: RegisterFeishuLinkR
     if (!outcome.ok) return back('sign_in_required');
     const t = outcome.target;
     if (!t.hub.feishu) return back('not_configured');
+    const stateHash = oauthStateHash(state);
+    const pending = outcome.principal.via === 'cookie' ? settingsReturns.get(stateHash) : undefined;
+    const projectId = pending && outcome.principal.via === 'cookie' && pending.sessionId === outcome.principal.sessionId
+      && pending.hubUserId === t.hubUserId && pending.expiresAt > Date.now() ? pending.projectId : undefined;
+    if (projectId) settingsReturns.delete(stateHash);
     const result = await t.hub.feishu(t.controlKey, {
       method: 'POST',
       path: '/callback',
       body: { state, ...(code ? { code } : {}), ...(error ? { error } : {}) },
     });
-    if (is2xx(result)) return back('linked');
+    if (is2xx(result)) return back('linked', projectId);
     if (result.status === 401) {
       t.onUnauthorized();
       if (outcome.principal.via === 'cookie') deps.clearSessionCookie(res);
       return back('sign_in_required');
     }
     const known = hubError(result);
-    if (known && !isHubUnavailable(result)) return back(FEISHU_LINK_ERROR_CODES[known].result);
-    return back(isHubUnavailable(result) ? 'unavailable' : 'failed');
+    if (known && !isHubUnavailable(result)) return back(FEISHU_LINK_ERROR_CODES[known].result, projectId);
+    return back(isHubUnavailable(result) ? 'unavailable' : 'failed', projectId);
   });
 }

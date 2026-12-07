@@ -6,12 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../../src/i18n';
 import { FeishuLinkBlock } from '../../../src/components/settings/account/FeishuLinkBlock';
 import { FeishuQrCode } from '../../../src/components/settings/account/FeishuQrCode';
+import { parseWorkbenchRoute } from '../../../src/workbench/workbench-router';
 
 const UNLINKED = {
   configured: true, methods: ['qr'], method: null, tenantBrand: null, appId: null, canConfigure: false, setupIssue: null, linked: false, status: null,
   name: null, avatarUrl: null, email: null, gitlabEmail: 'alice@example.test', emailMismatch: false, scopes: [], linkedAt: null, reauthReason: null,
 };
 const LINKED = { ...UNLINKED, linked: true, status: 'linked', method: 'qr_app', tenantBrand: 'feishu', appId: 'cli_personal_1', linkedAt: '2026-11-19T00:00:00.000Z' };
+const OAUTH_METHODS = ['qr', 'oauth'];
+const OAUTH_LINKED = { ...LINKED, methods: OAUTH_METHODS, method: 'oauth', appId: null, scopes: ['offline_access'] };
+const OAUTH_CONSENT = { authorizeUrl: 'https://accounts.feishu.cn/open-apis/authen/v1/authorize?state=fixture', expiresAt: '2026-11-19T00:10:00.000Z' };
 const ID = 'a'.repeat(32);
 const QR = 'https://open.feishu.cn/page/launcher?user_code=X&from=onboard';
 const pending = { id: ID, status: 'pending', qrUrl: QR, expiresAt: '2026-11-19T00:10:00.000Z', intervalSec: 5, error: null };
@@ -48,6 +52,8 @@ describe('FeishuQrCode', () => {
     render(<FeishuQrCode text={QR} label="Scan with Feishu" />);
     const svg = screen.getByTestId('feishu-qr-code');
     expect(svg.getAttribute('aria-label')).toBe('Scan with Feishu');
+    expect(svg.querySelector('rect')).toHaveAttribute('fill', 'var(--qr-ground)');
+    expect(svg.querySelector('path')).toHaveAttribute('fill', 'var(--qr-ink)');
     expect(svg.querySelector('path')!.getAttribute('d')!.length).toBeGreaterThan(100);
   });
 });
@@ -96,9 +102,10 @@ describe('FeishuLinkBlock', () => {
     let authorized = false;
     handler = (method, url) => {
       if (url.endsWith('/api/user/feishu') && method === 'GET') {
+        const linked = { ...LINKED, methods: OAUTH_METHODS };
         return { body: authorized
-          ? { ...LINKED, name: 'Alice Feishu', userAuth: { status: 'authorized', reason: null, scopes: ['docx:document:readonly'], missingScopes: [], authorizedAt: '2026-11-19T00:01:00.000Z' } }
-          : LINKED };
+          ? { ...linked, name: 'Alice Feishu', userAuth: { status: 'authorized', reason: null, scopes: ['docx:document:readonly'], missingScopes: [], authorizedAt: '2026-11-19T00:01:00.000Z' } }
+          : linked };
       }
       if (url.endsWith('/authorize') && method === 'POST') return { body: authPending };
       authorized = true;
@@ -106,12 +113,26 @@ describe('FeishuLinkBlock', () => {
     };
     renderBlock();
     expect((await screen.findByTestId('feishu-doc-access')).getAttribute('data-status')).toBe('none');
+    expect(screen.queryByRole('button', { name: 'Authorize group notifications' })).toBeNull();
     fireEvent.click(screen.getByTestId('feishu-doc-access-start'));
     expect(await screen.findByTestId('feishu-qr-code')).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     await waitFor(() => expect(screen.getByTestId('feishu-doc-access').getAttribute('data-status')).toBe('authorized'));
     expect(screen.getByTestId('feishu-link-name').textContent).toBe('Alice Feishu · Feishu');
     expect(screen.queryByTestId('feishu-doc-access-start')).toBeNull();
+  });
+
+  it('requests task scopes when the linked user chooses task access', async () => {
+    handler = (method, url) => {
+      if (url.endsWith('/api/user/feishu') && method === 'GET') return { body: LINKED };
+      return { body: authPending };
+    };
+    renderBlock();
+    fireEvent.click(await screen.findByRole('button', { name: 'Authorize Feishu task access' }));
+    expect(await screen.findByText('Scan with Feishu to let the Workbench create, read, and sync Feishu tasks.')).toBeTruthy();
+    expect(calls.filter((call) => call.method === 'POST')).toEqual([
+      { method: 'POST', url: '/api/user/feishu/authorize', body: { extension: 'tickets' } },
+    ]);
   });
 
   it('a failed session read cancels the hub session and offers a new code', async () => {
@@ -144,6 +165,64 @@ describe('FeishuLinkBlock', () => {
     fireEvent.click(await screen.findByTestId('feishu-link-unlink'));
     fireEvent.click(await screen.findByTestId('confirm-danger-accept'));
     await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/api/user/feishu'))).toBe(true));
+  });
+
+  it.each([
+    { locale: 'en', button: 'Authorize group notifications' },
+    { locale: 'zh-CN', button: '授权群聊通知' },
+  ] as const)('offers explicit group-notification consent to an existing OAuth link in $locale', async ({ locale, button }) => {
+    handler = (method) => ({ body: method === 'GET' ? OAUTH_LINKED : OAUTH_CONSENT });
+    const navigate = vi.fn();
+    render(<I18nProvider initial={locale}><FeishuLinkBlock navigate={navigate} /></I18nProvider>);
+    const action = await screen.findByRole('button', { name: button });
+    expect(calls.filter((call) => call.method === 'POST')).toEqual([]);
+    fireEvent.click(action);
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(OAUTH_CONSENT.authorizeUrl));
+    expect(calls.filter((call) => call.method === 'POST')).toEqual([
+      { method: 'POST', url: '/api/user/feishu/link', body: { scopeGroups: ['im'] } },
+    ]);
+  });
+
+  it('uses default scopes for ordinary browser linking', async () => {
+    handler = (method) => ({ body: method === 'GET' ? { ...UNLINKED, methods: OAUTH_METHODS } : OAUTH_CONSENT });
+    const navigate = vi.fn();
+    render(<I18nProvider initial="en"><FeishuLinkBlock navigate={navigate} /></I18nProvider>);
+    fireEvent.click(await screen.findByTestId('feishu-link-oauth'));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(OAUTH_CONSENT.authorizeUrl));
+    expect(calls.filter((call) => call.method === 'POST')).toEqual([
+      { method: 'POST', url: '/api/user/feishu/link', body: {} },
+    ]);
+  });
+
+  it('keeps the project-scoped Settings route after consuming the OAuth result', async () => {
+    const before = window.location.href;
+    handler = (method) => ({ body: method === 'GET' ? { ...UNLINKED, methods: OAUTH_METHODS } : OAUTH_CONSENT });
+    const navigate = vi.fn();
+    const { unmount } = render(<I18nProvider initial="en"><FeishuLinkBlock navigate={navigate} returnProjectId="team-project" /></I18nProvider>);
+    fireEvent.click(await screen.findByTestId('feishu-link-oauth'));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(OAUTH_CONSENT.authorizeUrl));
+    expect(calls.find((call) => call.method === 'POST')?.body).toEqual({ returnProjectId: 'team-project' });
+    unmount();
+
+    try {
+      handler = () => ({ body: OAUTH_LINKED });
+      window.history.replaceState(null, '', '/settings?feishu=linked&section=feishu&projectId=team-project');
+      renderBlock();
+      expect((await screen.findByTestId('feishu-link-result')).textContent).toBe('Feishu account linked.');
+      expect(window.location.search).toBe('?section=feishu&projectId=team-project');
+      expect(parseWorkbenchRoute(window.location.pathname, window.location.search)).toEqual({
+        page: 'settings', section: 'feishu', projectId: 'team-project',
+      });
+    } finally {
+      window.history.replaceState(null, '', before);
+    }
+  });
+
+  it('shows the group information grant after shared OAuth consent', async () => {
+    handler = () => ({ body: { ...OAUTH_LINKED, scopes: ['offline_access', 'im:chat:readonly'] } });
+    renderBlock();
+    expect(await screen.findByText('View group information')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Authorize group notifications' })).toBeNull();
   });
 
   it('warns, without blocking, when the OAuth link email differs from GitLab', async () => {

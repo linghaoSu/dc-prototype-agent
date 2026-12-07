@@ -44,6 +44,7 @@ export class FakeFeishu {
   /** Every request, for "no token in the URL" checks and call counts. */
   requests: Array<{ method: string; path: string; auth: string | null }> = [];
   deviceAnswers: Answer[] = [];
+  oauthCode: string | null = null;
   /** Per-call overrides for the refresh grant; empty → rotate normally. */
   refreshAnswers: Answer[] = [];
   refreshCalls = 0;
@@ -66,6 +67,12 @@ export class FakeFeishu {
   omitUnionId = false;
   readonly docs = new Map<string, Doc>();
   readonly comments = new Map<string, Array<{ comment_id: string; is_solved: boolean; reply_list: { replies: Array<Record<string, unknown>> } }>>();
+  readonly webhookMessages: Array<{ hookId: string; body: Record<string, unknown> }> = [];
+  readonly imMessages: Array<{ messageId: string; chatId: string; msgType: string; content: string; senderId: string; senderType: string; createTime: string }> = [];
+  readonly imChats: Array<{ chat_id: string; name: string; description: string; chat_mode: string }> = [
+    { chat_id: 'oc_group_alpha', name: '产研需求对齐群', description: 'Demand intake group', chat_mode: 'group' },
+  ];
+  readonly tasks = new Map<string, { guid: string; task_id: string; summary: string; description: string | null; completed_at: string; url: string; owner: string }>();
   private seq = 0;
 
   async start(): Promise<void> {
@@ -241,6 +248,14 @@ export class FakeFeishu {
       return this.send(res, 200, {});
     }
     // ---- identity ----
+    if (p === '/oauth/v3/token' && req.method === 'POST' && this.oauthCode !== null) {
+      const grant = form();
+      if (grant.grant_type !== 'authorization_code' || grant.code !== this.oauthCode) {
+        return this.send(res, 400, { code: 20003, error: 'invalid_grant' });
+      }
+      this.oauthCode = null;
+      return this.send(res, 200, this.issue(this.scanner));
+    }
     if (p === '/open-apis/authen/v2/oauth/token') {
       const body = json();
       if (body.grant_type === 'urn:ietf:params:oauth:grant-type:device_code') {
@@ -265,7 +280,31 @@ export class FakeFeishu {
       this.tenantTokens.set(token, String(body.app_id));
       return this.send(res, 200, { code: 0, tenant_access_token: token, expire: 7200 });
     }
+    // ---- custom bot webhook (no Bearer token) ----
+    if (/^\/open-apis\/bot\/v2\/hook\/([^/]+)$/.exec(p) && req.method === 'POST') {
+      const hookId = p.split('/').pop()!;
+      const body = json();
+      this.webhookMessages.push({ hookId, body });
+      return this.send(res, 200, { code: 0, msg: 'success', StatusCode: 0, StatusMessage: 'success' });
+    }
     const bearer = auth?.startsWith('Bearer ') ? auth.slice(7) : '';
+    // ---- app bot IM send (tenant token) ----
+    if (p === '/open-apis/im/v1/messages' && req.method === 'POST') {
+      if (!this.tenantTokens.has(bearer)) return this.send(res, 400, { code: 99991663, msg: 'tenant token required' });
+      const body = json();
+      const chatId = String(body.receive_id ?? '');
+      const messageId = this.next('om_');
+      this.imMessages.push({
+        messageId,
+        chatId,
+        msgType: String(body.msg_type ?? 'interactive'),
+        content: String(body.content ?? ''),
+        senderId: 'cli_app',
+        senderType: 'app',
+        createTime: String(Date.now()),
+      });
+      return this.ok(res, { message_id: messageId });
+    }
     if (p === '/open-apis/authen/v1/user_info') {
       const person = this.userTokens.get(bearer);
       if (!person) return this.send(res, 401, { code: 99991663, msg: 'invalid token' });
@@ -426,6 +465,51 @@ export class FakeFeishu {
       }
       comment.is_solved = json().is_solved === true;
       return this.ok(res, {});
+    }
+    if (p === '/open-apis/im/v1/chats' && req.method === 'GET') {
+      return this.ok(res, { items: this.imChats, has_more: false });
+    }
+    if (p === '/open-apis/im/v1/messages' && req.method === 'GET') {
+      const chatId = url.searchParams.get('container_id') ?? '';
+      const items = this.imMessages
+        .filter((msg) => !chatId || msg.chatId === chatId)
+        .map((msg) => ({
+          message_id: msg.messageId,
+          msg_type: msg.msgType,
+          create_time: msg.createTime,
+          sender: { id: msg.senderId, sender_type: msg.senderType },
+          body: { content: msg.content },
+        }));
+      return this.ok(res, { items, has_more: false });
+    }
+    if (p === '/open-apis/task/v2/tasks' && req.method === 'POST') {
+      const body = json();
+      const guid = this.next('task_');
+      const task = {
+        guid,
+        task_id: `T-${guid.slice(-4)}`,
+        summary: String(body.summary ?? ''),
+        description: typeof body.description === 'string' ? body.description : null,
+        completed_at: '0',
+        url: `${this.url}/tasks/${guid}`,
+        owner: person.openId,
+      };
+      this.tasks.set(guid, task);
+      return this.ok(res, { task });
+    }
+    if ((m = /^\/open-apis\/task\/v2\/tasks\/([^/]+)$/.exec(p))) {
+      const task = this.tasks.get(decodeURIComponent(m[1]!));
+      if (!task) return this.send(res, 404, { code: 1470404, msg: 'task not found' });
+      if (task.owner !== person.openId) return this.send(res, 403, { code: 1770032, msg: 'forbidden' });
+      if (req.method === 'GET') return this.ok(res, { task });
+      if (req.method === 'PATCH') {
+        const body = json();
+        const patch = (body.task as Record<string, unknown> | undefined) ?? {};
+        if (typeof patch.summary === 'string') task.summary = patch.summary;
+        if (typeof patch.description === 'string') task.description = patch.description;
+        if (typeof patch.completed_at === 'string') task.completed_at = patch.completed_at;
+        return this.ok(res, { task });
+      }
     }
     this.send(res, 404, { code: 404, msg: `no route ${req.method} ${p}` });
   }

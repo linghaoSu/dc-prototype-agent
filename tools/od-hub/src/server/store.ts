@@ -5,6 +5,7 @@
  */
 
 import type { ManifestEntry, ResourceKind } from '../shared/manifest.js';
+import type { FeishuIntakeStore } from './feishu-intake-store.js';
 
 export type { ManifestEntry, ResourceKind };
 
@@ -674,6 +675,7 @@ export type PutWorkspaceSettingsOutcome =
  * without the row change that caused it (or vice versa).
  */
 export interface HubStore {
+  readonly feishuIntake?: FeishuIntakeStore;
   // ---- reads used by the server ----
   authenticate(bearerToken: string, now?: Date, options?: AuthenticateOptions): Promise<AuthenticatedPrincipal | null>;
   /** Every persisted membership row of the user. */

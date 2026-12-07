@@ -11,7 +11,9 @@ import {
   USER_FEISHU_LINK_PATH,
   USER_FEISHU_ONBOARD_PATH,
   USER_FEISHU_PATH,
+  type FeishuAuthorizationExtension,
   type FeishuAuthorizeSession,
+  type FeishuLinkStartRequest,
   type FeishuLinkStartResponse,
   type FeishuLinkStatus,
   type FeishuOnboardSession,
@@ -48,8 +50,8 @@ export async function fetchFeishuLinkStatus(): Promise<FeishuLinkStatus> {
   return pickFeishuLinkStatus(await request('GET', USER_FEISHU_PATH));
 }
 
-export async function startFeishuLink(): Promise<FeishuLinkStartResponse> {
-  const body = (await request('POST', USER_FEISHU_LINK_PATH, {})) as Partial<FeishuLinkStartResponse> | null;
+export async function startFeishuLink(input: FeishuLinkStartRequest = {}): Promise<FeishuLinkStartResponse> {
+  const body = (await request('POST', USER_FEISHU_LINK_PATH, input)) as Partial<FeishuLinkStartResponse> | null;
   if (typeof body?.authorizeUrl !== 'string' || !/^https?:\/\//.test(body.authorizeUrl)) throw new FeishuRequestError(503, 'HUB_UNAVAILABLE', 'no authorization URL');
   return { authorizeUrl: body.authorizeUrl, expiresAt: typeof body.expiresAt === 'string' ? body.expiresAt : '' };
 }
@@ -80,8 +82,8 @@ function authorizeSession(raw: unknown): FeishuAuthorizeSession {
 }
 
 /** Second scan (specs/current/feishu-requirements.md §2): allow access to requirement documents. */
-export async function beginFeishuAuthorize(): Promise<FeishuAuthorizeSession> {
-  return authorizeSession(await request('POST', USER_FEISHU_AUTHORIZE_PATH));
+export async function beginFeishuAuthorize(extension?: FeishuAuthorizationExtension): Promise<FeishuAuthorizeSession> {
+  return authorizeSession(await request('POST', USER_FEISHU_AUTHORIZE_PATH, extension ? { extension } : undefined));
 }
 
 export async function readFeishuAuthorize(id: string): Promise<FeishuAuthorizeSession> {

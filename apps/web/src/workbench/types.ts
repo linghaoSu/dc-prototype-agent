@@ -18,7 +18,7 @@ export type AgentConnectionStatus = 'unconnected' | 'connected' | 'expired';
 
 export type WorkbenchRoute =
   | { page: 'workbench' }
-  | { page: 'project'; projectId: string }
+  | { page: 'project'; projectId: string; view?: 'prototype'; screenId?: string }
   | { page: 'intake'; projectId: string; initialPrompt?: string }
   | {
       page: 'requirement';
@@ -31,7 +31,7 @@ export type WorkbenchRoute =
     }
   | { page: 'memory'; projectId?: string }
   | { page: 'automation'; projectId?: string }
-  | { page: 'settings'; section?: 'agents' | 'feishu' | 'design-system' };
+  | { page: 'settings'; section?: 'agents' | 'feishu' | 'design-system'; projectId?: string };
 
 export interface LocalizedText {
   zh: string;
@@ -100,6 +100,7 @@ export interface RequirementItem {
   feishuTitle: string | null;
   updatedAt: string;
   draftSections: RequirementSection[];
+  contentSha256?: string | null;
   draftPrototypeData: Record<string, Record<string, unknown>>;
   versions: RequirementVersionSnapshot[];
 }
@@ -127,6 +128,7 @@ export interface PrototypeScreen {
   description: LocalizedText;
   status: PrototypeScreenStatus;
   kind: 'screen' | 'drawer' | 'dialog';
+  previewMtime?: number;
   dependencies: PrototypeDependencyRef[];
   changedSections?: Array<{ reqId: string; toVersion: number; sectionTitles: string[] }>;
   /** Data-driven schema rows separated from template markup. */
@@ -159,7 +161,10 @@ export interface LayerPinAnnotation {
   author: string;
   createdAt: string;
   resolved: boolean;
+  replies?: Array<{ id: string; author: string; body: string; createdAt: string }>;
 }
+
+export type FeishuCommentsStatus = 'unbound' | 'loading' | 'unavailable' | 'ready';
 
 export interface FeishuCommentItem {
   id: string;
@@ -347,14 +352,15 @@ export type FeishuNotificationChannel =
   | 'review_ready'
   | 'prototype_outdated'
   | 'comment_mention'
-  | 'bot_intake';
+  | 'bot_intake'
+  | 'test';
 
 export interface FeishuNotificationEvent {
   id: string;
   channel: FeishuNotificationChannel;
   title: LocalizedText;
   summary: LocalizedText;
-  status: 'sent' | 'simulated' | 'disabled';
+  status: 'sent' | 'simulated' | 'disabled' | 'failed' | 'unconfigured';
   createdAt: string;
 }
 

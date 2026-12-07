@@ -649,7 +649,7 @@ describe('SqliteHubStore migrations', () => {
     putCredential.run('cred-key', 'shared key', 'native-api-key', '["opencode","codex"]', now, now);
     // A binding to the OpenCode login under a runner that is still shipped goes too.
     db.prepare("INSERT INTO credential_bindings (id, scope_kind, scope_ref, runner, credential_id, position, created_by, created_at) VALUES ('b-oc-login', 'system', '', 'claude', 'cred-oc-login', 1, 'u1', ?)").run(now);
-    expect(applyMigrations(db, full)).toEqual([4, 5, 6]);
+    expect(applyMigrations(db, full)).toEqual([4, 5, 6, 7]);
     expect(db.prepare('SELECT id FROM credentials ORDER BY id').all()).toEqual([{ id: 'cred-codex-login' }, { id: 'cred-key' }]);
     expect(db.prepare('SELECT agent, file_key FROM user_credential_files ORDER BY agent').all()).toEqual([{ agent: 'codex', file_key: 'auth.json' }]);
     expect(db.prepare('SELECT id FROM credential_bindings').all()).toEqual([{ id: 'b-codex' }]);
@@ -663,7 +663,7 @@ describe('SqliteHubStore migrations', () => {
     expect(dir.endsWith(`${path.sep}migrations`)).toBe(true);
     const db = new Database(':memory:');
     // 0002 = P1 credential scopes (credentials, credential_bindings); 0003 = credential owner standing.
-    expect(applyMigrations(db, dir)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(applyMigrations(db, dir)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>)
       .map((r) => r.name);
     expect(tables).toEqual(expect.arrayContaining([HUB_SCHEMA_EPOCH_TABLE, 'schema_migrations', 'users', 'api_keys', 'workspaces', 'workspace_members', 'sync_digests', 'device_auths', 'oauth_grants', 'events_outbox', 'audit_log', 'browser_sessions', 'user_secrets', 'user_settings', 'workspace_settings', 'user_credential_files', 'messages', 'credentials', 'credential_bindings', 'credential_owner_standing', 'feishu_links', 'feishu_link_states']));
@@ -695,7 +695,7 @@ describe('SqliteHubStore migrations', () => {
     expect(indexes).toContain('audit_log_action');
     // Second pass is a no-op.
     expect(applyMigrations(db, dir)).toEqual([]);
-    expect(db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get()).toEqual({ n: 6 });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get()).toEqual({ n: 7 });
     expect(db.prepare(`SELECT singleton, epoch FROM ${HUB_SCHEMA_EPOCH_TABLE}`).get()).toEqual({ singleton: 1, epoch: HUB_SCHEMA_EPOCH });
     db.close();
   });

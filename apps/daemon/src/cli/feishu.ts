@@ -6,6 +6,7 @@
 //                                    qr (default): prints a QR code to scan with
 //                                    Feishu and waits for the result; oauth:
 //                                    prints the URL to open in a signed-in browser
+//   od feishu link --method oauth --group-notifications   grant group access
 //   od feishu unlink [--yes] [--json]
 //   od feishu authorize [--no-wait] [--json]   second scan: document access
 //                                    (specs/current/feishu-requirements.md §2)
@@ -37,6 +38,7 @@ import {
   USER_FEISHU_ONBOARD_PATH,
   USER_FEISHU_PATH,
   type FeishuGateStatus,
+  type FeishuLinkStartRequest,
   type FeishuLinkStatus,
   type FeishuOnboardSession,
 } from '@open-design/contracts';
@@ -47,7 +49,8 @@ const CLI = DESIGN_LOOM_PRODUCT.cliName;
 export const FEISHU_CLI_HELP = `Usage:
   ${CLI} feishu status [--json]
   ${CLI} feishu gate [--op read|write|confirm|comment|generate] [--json]
-  ${CLI} feishu link [--method qr|oauth] [--relink] [--no-wait] [--json]
+  ${CLI} feishu link [--method qr] [--relink] [--no-wait] [--json]
+  ${CLI} feishu link --method oauth [--group-notifications] [--json]
   ${CLI} feishu unlink [--yes] [--json]
   ${CLI} feishu authorize [--no-wait] [--json]
   ${CLI} feishu doc <op> [flags] [--dry-run] [--json]
@@ -67,6 +70,8 @@ When you are already linked, link refuses (exit 2); --relink replaces the link.
 link --method oauth (only when the server has its own Feishu app) prints a
 Feishu authorization URL. Open it in a browser where you are signed in to the
 Design Loom web app as yourself. The URL is valid for 10 minutes.
+Add --group-notifications to allow Design Loom to verify that you belong to
+the destination group before the shared app sends a notification there.
 
 unlink deletes the stored Feishu authorization. Without --yes it asks first,
 and on a non-interactive terminal it prints what it would do and exits 2.
@@ -161,6 +166,9 @@ function describe(status: FeishuLinkStatus): string {
         : `not authorized — run \`${CLI} feishu authorize\``}`,
     ...(status.method === 'oauth' && status.scopes.length > 0 ? [`Permissions: ${status.scopes.join(', ')}`] : []),
   ];
+  if (status.method === 'oauth' && status.methods.includes('oauth') && !status.scopes.includes('im:chat:readonly')) {
+    lines.push(`To authorize group notifications, run \`${CLI} feishu link --method oauth --group-notifications\`.`);
+  }
   if (status.emailMismatch) lines.push(`Warning: the Feishu email differs from your GitLab email (${status.gitlabEmail ?? '-'}). The link still works.`);
   if (status.linkedAt) lines.push(`Linked: ${status.linkedAt}`);
   return `${lines.join('\n')}\n`;
@@ -180,12 +188,14 @@ export async function runFeishuCli(args: string[], deps: FeishuCliDeps): Promise
   let json = false;
   let yes = false;
   let wait = true;
+  let groupNotifications = false;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
     if (arg === '--json') json = true;
     else if (arg === '--yes' || arg === '-y') yes = true;
     else if (arg === '--no-wait') wait = false;
     else if (arg === '--relink') flags.relink = '1';
+    else if (arg === '--group-notifications') groupNotifications = true;
     else if (arg === '--method' && (args[i + 1] === 'qr' || args[i + 1] === 'oauth')) flags.method = args[++i]!;
     else if (arg === '--daemon-url' && args[i + 1] && !args[i + 1]!.startsWith('--')) flags['daemon-url'] = args[++i]!;
     else if (arg.startsWith('-')) { err(`${FEISHU_CLI_HELP}\n`); return 2; }
@@ -193,6 +203,11 @@ export async function runFeishuCli(args: string[], deps: FeishuCliDeps): Promise
   }
   const verb = positional[0] ?? 'status';
   if (positional.length > 1 || !['status', 'link', 'unlink', 'authorize'].includes(verb) || (yes && verb !== 'unlink') || ((flags.method || flags.relink) && verb !== 'link') || (!wait && verb !== 'link' && verb !== 'authorize')) { err(`${FEISHU_CLI_HELP}\n`); return 2; }
+
+  if (groupNotifications && (verb !== 'link' || flags.method !== 'oauth')) {
+    err(`Use --group-notifications with \`${CLI} feishu link --method oauth\`.\n`);
+    return 2;
+  }
 
   const base = await deps.baseUrl(flags);
   const doFetch = deps.fetch ?? fetch;
@@ -303,7 +318,8 @@ export async function runFeishuCli(args: string[], deps: FeishuCliDeps): Promise
   }
 
   if (verb === 'link') {
-    const result = await call('POST', USER_FEISHU_LINK_PATH, {});
+    const request: FeishuLinkStartRequest = groupNotifications ? { scopeGroups: ['im'] } : {};
+    const result = await call('POST', USER_FEISHU_LINK_PATH, request);
     if (!result.ok) return result.code;
     const b = (result.body ?? {}) as { authorizeUrl?: string; expiresAt?: string };
     if (json) out(`${JSON.stringify({ authorizeUrl: b.authorizeUrl ?? '', expiresAt: b.expiresAt ?? '' }, null, 2)}\n`);

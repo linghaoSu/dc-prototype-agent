@@ -16,15 +16,15 @@ import { FEISHU_DOC_USER_SCOPES, type FeishuUserTokens } from './feishu-user-aut
  * and the refresh path. Every wire projection is an explicit pick.
  */
 
-/**
- * Scope groups a link may request (§7). Slice 1 ships `base` only; later
- * slices add groups here and ask for them incrementally through
- * `startLink(…, groups)`.
- */
+export const FEISHU_IM_CHAT_SCOPE = 'im:chat:readonly';
+
+/** Scope groups a link may request incrementally through `startLink(…, groups)`. */
 export const FEISHU_SCOPE_GROUPS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   base: Object.freeze(['offline_access', 'contact:user.email:readonly']),
   /** specs/current/feishu-requirements.md §2: the requirement-document scopes. */
   docs: FEISHU_DOC_USER_SCOPES,
+  /** Group membership for notifications sent by the deployment app. */
+  im: Object.freeze([FEISHU_IM_CHAT_SCOPE]),
 });
 
 /** Wire view of the user authorization (documents); mirrored by `FeishuUserAuthStatus` in contracts. */

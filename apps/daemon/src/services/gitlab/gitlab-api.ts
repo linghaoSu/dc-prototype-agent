@@ -95,6 +95,18 @@ export interface GitLabNote { id: number; body: string; author: GitLabApprovalUs
 export interface GitLabMergeRequestVersion { id: number; head_commit_sha: string; created_at: string }
 export interface GitLabMetadata { version: string; enterprise?: boolean }
 export interface GitLabPages { url: string }
+export interface GitLabIssue {
+  id: number;
+  iid: number;
+  project_id: number;
+  title: string;
+  description?: string | null;
+  state: 'opened' | 'closed';
+  labels: string[];
+  web_url: string;
+  updated_at: string;
+  created_at: string;
+}
 
 export interface CreateProjectBody {
   name: string;
@@ -165,6 +177,26 @@ export interface GitLabApi {
   unapprove(token: string, projectId: number, iid: number, retry?: RetrySignal | null): Promise<GitLabApprovals | null>;
   createNote(token: string, projectId: number, iid: number, body: string, retry?: RetrySignal | null): Promise<GitLabNote>;
   listNotes(token: string, projectId: number, iid: number, retry?: RetrySignal | null): Promise<GitLabNote[]>;
+  getIssue(token: string, projectId: number | string, iid: number, retry?: RetrySignal | null): Promise<GitLabIssue | null>;
+  listIssues(
+    token: string,
+    projectId: number | string,
+    opts?: { state?: 'opened' | 'closed' | 'all'; labels?: string; page?: number; perPage?: number },
+    retry?: RetrySignal | null,
+  ): Promise<GitLabIssue[]>;
+  createIssue(
+    token: string,
+    projectId: number | string,
+    body: { title: string; description?: string; labels?: string },
+    retry?: RetrySignal | null,
+  ): Promise<GitLabIssue>;
+  updateIssue(
+    token: string,
+    projectId: number | string,
+    iid: number,
+    body: { title?: string; description?: string; labels?: string; state_event?: 'close' | 'reopen' },
+    retry?: RetrySignal | null,
+  ): Promise<GitLabIssue>;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -640,6 +672,36 @@ export function createGitLabApi(deps: GitLabApiDeps): GitLabApi & GitLabReposito
       if (r.status === 404) return [];
       const list = expectOk<GitLabNote[]>(r, token, 'notes');
       return Array.isArray(list) ? list : [];
+    },
+    async getIssue(token, projectId, iid, retry) {
+      const proj = typeof projectId === 'number' ? projectId : enc(projectId);
+      const r = await call(token, 'GET', `projects/${proj}/issues/${iid}`, undefined, retry);
+      if (r.status === 404) return null;
+      return expectOk<GitLabIssue>(r, token, 'issue');
+    },
+    async listIssues(token, projectId, opts, retry) {
+      const proj = typeof projectId === 'number' ? projectId : enc(projectId);
+      const query = new URLSearchParams();
+      if (opts?.state) query.set('state', opts.state);
+      if (opts?.labels) query.set('labels', opts.labels);
+      query.set('page', String(opts?.page ?? 1));
+      query.set('per_page', String(opts?.perPage ?? 50));
+      const r = await call(token, 'GET', `projects/${proj}/issues?${query}`, undefined, retry);
+      if (r.status === 404) return [];
+      const list = expectOk<GitLabIssue[]>(r, token, 'issues');
+      return Array.isArray(list) ? list : [];
+    },
+    async createIssue(token, projectId, body, retry) {
+      const proj = typeof projectId === 'number' ? projectId : enc(projectId);
+      const r = await call(token, 'POST', `projects/${proj}/issues`, body, retry);
+      if (r.status === 201 || r.status === 200) return r.body as GitLabIssue;
+      return expectOk<GitLabIssue>(r, token, 'create issue');
+    },
+    async updateIssue(token, projectId, iid, body, retry) {
+      const proj = typeof projectId === 'number' ? projectId : enc(projectId);
+      const r = await call(token, 'PUT', `projects/${proj}/issues/${iid}`, body, retry);
+      if (r.status === 200) return r.body as GitLabIssue;
+      return expectOk<GitLabIssue>(r, token, 'update issue');
     },
   };
 }

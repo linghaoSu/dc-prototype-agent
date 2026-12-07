@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { useMemo, useState } from 'react';
 import { WorkbenchDropdown } from './WorkbenchDropdown';
 import type {
@@ -7,6 +7,7 @@ import type {
   DevTicketProvider,
   DevTicketStatus,
   FeishuCommentItem,
+  FeishuCommentsStatus,
   FeishuGateSummary,
   LocalizedText,
   PrdCompletenessResult,
@@ -55,8 +56,11 @@ export interface ReviewStageProps {
   completeness: PrdCompletenessResult;
   linkedScreens: readonly PrototypeScreen[];
   comments: readonly FeishuCommentItem[];
+  feishuCommentsStatus?: FeishuCommentsStatus;
+  onRefreshFeishuComments?: () => void;
   feishuGate?: FeishuGateSummary | null;
   feishuWarning?: FeishuWarningInfo | string | null;
+  feishuDrift?: ReactNode;
   sectionChanges?: readonly ReviewSectionChange[];
   note?: string;
   onNoteChange?: (note: string) => void;
@@ -64,12 +68,15 @@ export interface ReviewStageProps {
   mrReviewEnabled?: boolean;
   onMrReviewChange?: (enabled: boolean) => void;
   isLocking?: boolean;
+  canLock?: boolean;
+  live?: boolean;
   isRetryingFeishu?: boolean;
   onAiAutoComplete?: (missingKeys: ReviewMissingCheckKey[]) => void;
   onJumpToComments?: (firstUnresolved?: FeishuCommentItem) => void;
   onOpenCompare?: () => void;
   onRetryFeishu?: () => void;
   onConfirmLock: (payload: ConfirmLockPayload) => void;
+  renderConfirmation?: (payload: ConfirmLockPayload, onClose: () => void) => ReactNode;
   ticketDrafts?: readonly DevTicketDraft[];
   devTickets?: readonly DevTicketItem[];
   onCreateDevTicket?: (draft: DevTicketDraft, provider: DevTicketProvider) => void;
@@ -79,6 +86,12 @@ export interface ReviewStageProps {
   onJumpToVerificationItem?: (item: VerificationCheckItem) => void;
   className?: string;
 }
+
+const FEISHU_COMMENTS_STATUS_TEXT: Record<Exclude<FeishuCommentsStatus, 'ready'>, LocalizedText> = {
+  unbound: { zh: '当前需求未关联飞书文档。', en: 'This requirement has no linked Feishu document.' },
+  loading: { zh: '正在读取飞书评论…', en: 'Reading Feishu comments…' },
+  unavailable: { zh: '暂时无法读取飞书评论。', en: 'Feishu comments could not be read.' },
+};
 
 function pickText(text: LocalizedText, locale: WorkbenchLocale): string {
   return locale === 'en' ? text.en : text.zh;
@@ -248,8 +261,11 @@ export function ReviewStage({
   completeness,
   linkedScreens,
   comments,
+  feishuCommentsStatus = 'ready',
+  onRefreshFeishuComments,
   feishuGate = null,
   feishuWarning = null,
+  feishuDrift,
   sectionChanges,
   note,
   onNoteChange,
@@ -257,12 +273,15 @@ export function ReviewStage({
   mrReviewEnabled,
   onMrReviewChange,
   isLocking = false,
+  canLock = true,
+  live = false,
   isRetryingFeishu = false,
   onAiAutoComplete,
   onJumpToComments,
   onOpenCompare,
   onRetryFeishu,
   onConfirmLock,
+  renderConfirmation,
   ticketDrafts = [],
   devTickets = [],
   onCreateDevTicket,
@@ -274,6 +293,7 @@ export function ReviewStage({
 }: ReviewStageProps): ReactElement {
   const [internalNote, setInternalNote] = useState('');
   const [internalMrReview, setInternalMrReview] = useState(false);
+  const [confirmation, setConfirmation] = useState<ConfirmLockPayload | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<DevTicketProvider>('gitlab_issue');
 
   const currentNote = note !== undefined ? note : internalNote;
@@ -360,6 +380,7 @@ export function ReviewStage({
           retrying={isRetryingFeishu}
         />
       )}
+      {feishuDrift}
 
       <div className="wb-review-layout">
         <section
@@ -454,23 +475,36 @@ export function ReviewStage({
                 <h3 className="wb-review-card-title">
                   {locale === 'en' ? 'Feishu Comment Status' : '飞书评论状态'}
                 </h3>
-                <span
-                  className={[
-                    'wb-status-pill',
-                    unresolvedComments.length > 0 ? 'is-warning' : 'is-aligned',
-                  ].join(' ')}
-                >
-                  {unresolvedComments.length > 0
-                    ? locale === 'en'
-                      ? `${unresolvedComments.length} unresolved (non-blocking)`
-                      : `${unresolvedComments.length} 条未解决（非阻塞）`
-                    : locale === 'en'
-                      ? 'All resolved'
-                      : '全部已解决'}
-                </span>
+                {feishuCommentsStatus === 'ready' && (
+                  <span
+                    className={[
+                      'wb-status-pill',
+                      unresolvedComments.length > 0 ? 'is-warning' : 'is-aligned',
+                    ].join(' ')}
+                  >
+                    {unresolvedComments.length > 0
+                      ? locale === 'en'
+                        ? `${unresolvedComments.length} unresolved (non-blocking)`
+                        : `${unresolvedComments.length} 条未解决（非阻塞）`
+                      : locale === 'en'
+                        ? 'All resolved'
+                        : '全部已解决'}
+                  </span>
+                )}
               </div>
 
-              {unresolvedComments.length > 0 ? (
+              {feishuCommentsStatus !== 'ready' ? (
+                <div className="wb-review-comments-body">
+                  <p className="wb-review-card-muted" role="status">
+                    {pickText(FEISHU_COMMENTS_STATUS_TEXT[feishuCommentsStatus], locale)}
+                  </p>
+                  {feishuCommentsStatus === 'unavailable' && onRefreshFeishuComments && (
+                    <button type="button" className="wb-review-jump-btn" onClick={onRefreshFeishuComments}>
+                      {locale === 'en' ? 'Reload Feishu comments' : '重新读取飞书评论'}
+                    </button>
+                  )}
+                </div>
+              ) : unresolvedComments.length > 0 ? (
                 <div className="wb-review-comments-body">
                   <p className="wb-review-warning-note">
                     {locale === 'en'
@@ -620,6 +654,7 @@ export function ReviewStage({
               className="wb-review-note-input"
               rows={3}
               value={currentNote}
+              disabled={confirmation !== null}
               onChange={(event) => setNoteValue(event.target.value)}
               placeholder={
                 locale === 'en'
@@ -634,6 +669,7 @@ export function ReviewStage({
               <input
                 type="checkbox"
                 checked={currentMrReview}
+                disabled={confirmation !== null}
                 onChange={(event) => setMrReviewValue(event.target.checked)}
               />
               <span>
@@ -656,23 +692,28 @@ export function ReviewStage({
           <button
             type="button"
             className="wb-btn-lock-primary"
-            disabled={isLocking || gateBlocked}
-            onClick={() =>
-              onConfirmLock({
+            disabled={isLocking || gateBlocked || !canLock || confirmation !== null}
+            onClick={() => {
+              const payload = {
                 version: targetVersion,
                 note: currentNote.trim(),
                 mrReviewMode: currentMrReview,
-              })
-            }
+              };
+              if (renderConfirmation) setConfirmation(payload);
+              else onConfirmLock(payload);
+            }}
           >
             {isLocking
               ? locale === 'en'
                 ? `Locking v${targetVersion}...`
                 : `正在锁定 v${targetVersion}...`
-              : locale === 'en'
-                ? `Confirm & Lock v${targetVersion} (Freeze Doc + Prototype)`
-                : `确认并锁定 v${targetVersion}（文档 + 原型共同冻结）`}
+              : live
+                ? (locale === 'en' ? 'Confirm requirement' : '确认需求版本')
+                : locale === 'en'
+                  ? `Confirm & Lock v${targetVersion} (Freeze Doc + Prototype)`
+                  : `确认并锁定 v${targetVersion}（文档 + 原型共同冻结）`}
           </button>
+          {confirmation && renderConfirmation?.(confirmation, () => setConfirmation(null))}
         </section>
 
         {(ticketDrafts.length > 0 || devTickets.length > 0) && (

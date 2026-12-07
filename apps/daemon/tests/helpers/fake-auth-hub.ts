@@ -33,6 +33,7 @@ export type FakeHub = {
   /** Metadata and sealed-secret stores stay separate, as in the real Hub. */
   settings: Map<string, Record<string, unknown>>;
   secrets: Map<string, Record<string, string>>;
+  feishuIntake: Map<string, { hubUserId: string; chatId: string; text: string; sentAt: number }>;
   /**
    * F10d: `GET /api/v1/workspaces` rows per hub user id. Defaults to one
    * personal row `u<userId>` / `mem-<userId>`; tests add team rows. A user with
@@ -93,6 +94,7 @@ export async function startFakeHub(): Promise<FakeHub> {
     authorizeUserId: 'user-a',
     settings: new Map(),
     secrets: new Map(),
+    feishuIntake: new Map(),
     directories,
     codes,
     meMode: 'ok',
@@ -153,6 +155,25 @@ export async function startFakeHub(): Promise<FakeHub> {
       if (rows === null) return json(503, { error: 'directory_unavailable' });
       return json(200, url.searchParams.get('fresh') === 'required'
         ? { schemaVersion: 1, authority: 'fresh', userId: identity.userId, items: rows } : { items: rows });
+    }
+    if (url.pathname === '/api/v1/me/feishu/intake' && req.method === 'GET') {
+      const identity = bearer ? keys.get(bearer) : undefined;
+      if (!identity) return json(401, { error: 'invalid_api_key' });
+      const chatId = url.searchParams.get('chat_id');
+      const sentAfter = Number(url.searchParams.get('sent_after') ?? 0);
+      const entries = [...hub.feishuIntake].flatMap(([id, entry]) =>
+        entry.hubUserId === identity.userId && entry.chatId === chatId && entry.sentAt >= sentAfter
+          ? [{ id, text: entry.text, sentAt: entry.sentAt }]
+          : []);
+      return json(200, { entries });
+    }
+    const intakeAck = /^\/api\/v1\/me\/feishu\/intake\/([0-9a-f]{64})\/ack$/u.exec(url.pathname);
+    if (intakeAck && req.method === 'POST') {
+      const identity = bearer ? keys.get(bearer) : undefined;
+      if (!identity) return json(401, { error: 'invalid_api_key' });
+      const id = intakeAck[1]!;
+      if (hub.feishuIntake.get(id)?.hubUserId === identity.userId) hub.feishuIntake.delete(id);
+      return json(200, { ok: true });
     }
     if (url.pathname === '/api/v1/me/settings' && req.method === 'GET') {
       const identity = bearer ? keys.get(bearer) ?? hub.runtimeKeys.get(bearer) : undefined;

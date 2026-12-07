@@ -4,9 +4,28 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      workbench_e2e:
+        description: Run the complete Workbench integration suites
+        type: boolean
+        default: false
+      workbench_e2e_name:
+        description: Optional Vitest test-name pattern for Workbench integration suites
+        type: string
+        default: ''
+      workbench_browser:
+        description: Run Workbench browser acceptance at 1440 by 900
+        type: boolean
+        default: false
   workflow_call:
+    inputs:
+      workbench_e2e:
+        type: boolean
+        default: false
+      workbench_browser:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -47,3 +66,59 @@ jobs:
         env:
           VALIDATION_LANE: ${{ matrix.lane }}
         run: bash .github/scripts/validate.sh "$VALIDATION_LANE"
+
+  workbench-e2e:
+    if: >-
+      github.event_name == 'pull_request' || github.event_name == 'push' ||
+      inputs.workbench_e2e == true || inputs.workbench_browser == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUN_WORKBENCH_E2E: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || inputs.workbench_e2e == true }}
+      RUN_WORKBENCH_BROWSER: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || inputs.workbench_browser == true }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Install workspace
+        run: |
+          export npm_config_nodedir="$(node deploy/ci/validate-node-headers.ts)"
+          pnpm install --frozen-lockfile
+      - name: Build the Native Hub for Workbench acceptance
+        if: env.RUN_WORKBENCH_E2E == 'true' || env.RUN_WORKBENCH_BROWSER == 'true'
+        run: pnpm --filter @open-design/tools-od-hub build
+      - name: Run Workbench integration suites
+        if: env.RUN_WORKBENCH_E2E == 'true'
+        env:
+          WORKBENCH_E2E_NAME: ${{ inputs.workbench_e2e_name }}
+        run: |
+          args=(run -c vitest.config.ts --testTimeout=120000 tests/workbench)
+          if [[ -n "$WORKBENCH_E2E_NAME" ]]; then
+            args+=(--testNamePattern="$WORKBENCH_E2E_NAME")
+          fi
+          pnpm --filter @open-design/e2e exec vitest "${args[@]}"
+
+      - name: Install Chromium and CJK fonts for Workbench acceptance
+        if: env.RUN_WORKBENCH_BROWSER == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends fonts-noto-cjk
+          pnpm --filter @open-design/e2e exec playwright install chromium
+      - name: Run Workbench browser acceptance
+        if: env.RUN_WORKBENCH_BROWSER == 'true'
+        run: pnpm --filter @open-design/e2e exec playwright test ui/workbench-flows.test.ts --workers=1
+      - name: Upload Workbench acceptance screenshots
+        if: always() && env.RUN_WORKBENCH_BROWSER == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: workbench-browser-1440x900
+          path: e2e/ui/reports/test-results
+          if-no-files-found: warn
+          retention-days: 7

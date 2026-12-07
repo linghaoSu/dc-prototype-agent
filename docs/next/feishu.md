@@ -217,6 +217,9 @@ browser (web, signed in)            daemon                         hub          
   victim's browser complete a link into the attacker's account.
 - The state is single use: unknown, expired, replayed or foreign states all
   answer the same `feishu_state_invalid`.
+- Project-scoped Workbench Settings returns to the originating project after
+  OAuth in the same signed-in browser session. The returned project selection
+  is subject to the normal Workbench project access checks.
 - `od feishu link` (headless) prints the same authorize URL; it must be opened
   in a browser that is signed in to the web app as the same user.
 
@@ -307,7 +310,10 @@ Settings → Account & keys → **Feishu** card (`FeishuLinkBlock`):
   "Authorize in the browser instead".
 - linked by QR → "Linked by QR · Feishu/Lark", the app id, "Unlink";
 - linked by OAuth → avatar, name, email (mismatch warning, link still works),
-  granted permissions in plain words, "Unlink";
+  granted permissions in plain words, "Unlink". Select **Authorize group
+  notifications** to add group access to an existing link. The CLI equivalent is
+  `designloom feishu link --method oauth --group-notifications`; open the
+  resulting URL and approve in Feishu.
 - needs re-authorization → explanation + "Re-authorize" (a new QR code, or
   the browser flow for OAuth links).
 
@@ -339,7 +345,7 @@ the needed `addons` rather than requesting everything now.
 | Slice | Needs | QR method | OAuth method |
 |---|---|---|---|
 | 1 link | identity | `open_id` from registration | `offline_access`, `contact:user.email:readonly` |
-| 2 notify | send to the user | the user's app: `im:message:send_as_bot` (tenant token) **[default template unverified]** | deployment app: `im:message:send_as_bot` |
+| 2 notify | send notifications | the user's app: `im:message:send_as_bot` (tenant token) **[default template unverified]** | deployment app: `im:message:send_as_bot`. Opt-in `im` group: `im:chat:readonly` (user token) to verify destination group membership. |
 | 3 read | docx, wiki, sheets, bitable, minutes as the user | user token via the CLI-style device authorization **[unverified]** | groups `docs` (`docx:document:readonly`, `wiki:wiki:readonly`), `sheets` (`sheets:spreadsheet:readonly`, `drive:drive:readonly`), `base` (`bitable:app:readonly`), `minutes` (`minutes:minutes:readonly`) |
 | 4 bot | p2p + group @ messages | the user's app: `im:message.p2p_msg:readonly`, `im:message.group_at_msg:readonly`, `im:chat:readonly`, events over long connection **[unverified for PersonalAgent]** | deployment app, same scopes |
 
@@ -375,6 +381,12 @@ tenant admin publish; create the optional Secret `design-loom-hub-feishu`
 the overlay's hub ConfigMap. Runbook: `deploy/k8s/README-next.md` → "Feishu
 account linking".
 
+For shared-app group notifications, enable the app's bot capability and publish
+`im:message:send_as_bot` and the user permission `im:chat:readonly`. Add the bot
+to each destination group and give it permission to send messages. Each sender
+opts in through Settings or the CLI. The Hub uses their Feishu grant to verify
+group membership before sending.
+
 Configuration reference (hub env):
 
 | Variable | Default | Meaning |
@@ -391,6 +403,34 @@ Configuration reference (hub env):
 | `FEISHU_WRITE_ALLOWLIST` | empty | extra read-only write allow-list entries, `space[:node],…` (admins add the rest with `od feishu admin allowlist`) |
 | `FEISHU_PROXY_TOKEN` | unset | token for the Hub egress gateway (from Secret `design-loom-hub-egress-auth`), ≥ 16 chars |
 | `FEISHU_PROXY_AUTH_REQUIRED` | off | `1`: without `FEISHU_PROXY_TOKEN`, Feishu is off with `setupIssue: egress_credential_missing` |
+| `FEISHU_EVENT_ENCRYPT_KEY`, `FEISHU_EVENT_VERIFICATION_TOKEN` | unset | Hub-only Secrets for the optional HTTP event callback on the deployment app |
+
+### Group-message intake receiver
+
+The deployment app can send `im.message.receive_v1` events to the Hub at
+`POST /api/v1/feishu/events` through the site's approved HTTPS endpoint.
+Give the app the permission to receive group messages that mention the bot and
+enable the application's encryption policy. The Hub accepts signed and encrypted
+text events that mention the deployment bot. It matches the sender's app, tenant
+and open identity to a current OAuth link before adding the message to the inbox.
+[Feishu event setup](https://open.feishu.cn/document/server-docs/event-subscription-guide/event-subscription-configure-/encrypt-key-encryption-configuration-case)
+
+The Daemon checks the inbox every 30 seconds for senders with a live signed-in
+session and groups configured for intake. In Workbench, enable the project
+Feishu bot, set its group chat ID, and turn on **Enable Feishu Bot Chat
+Intake**. Enable intake on one project per group. The Daemon matches the
+message's send time to the current binding and checks fresh workspace
+membership and normal project write access as the sender. On a GitLab team
+project it creates the draft on the sender's own line. The draft is visible in
+the project's requirements list and can be reviewed before writing to Feishu
+or generating a prototype.
+
+The sender's Hub control key reads one chat's inbox from
+`GET /api/v1/me/feishu/intake?chat_id=…&sent_after=…` and acknowledges a saved
+draft with `POST /api/v1/me/feishu/intake/:id/ack`. These requests do not renew
+the key. The Hub keeps receipts for 24 hours to deduplicate delivery retries
+and clears message text on acknowledgement. The Daemon uses the receipt to
+resume an interrupted draft write without creating a second draft.
 
 ## 9. What slice 2 builds on
 

@@ -7,6 +7,7 @@ import Database from 'better-sqlite3';
 import { versionIdFor, type ManifestEntry, type ResourceKind } from '../shared/manifest.js';
 import { decideCommentWrite } from './comments.js';
 import type { FeishuLinkStore } from './feishu-link-store.js';
+import { SqliteFeishuIntakeStore } from './feishu-intake-store.js';
 import { SqliteFeishuLinkStore } from './feishu-link-store-sqlite.js';
 import { apiKeyIdFromHash, deriveMemberId, hashApiKey, isoNow, mintApiKeySecret, newDigestToken } from './ids.js';
 import {
@@ -381,6 +382,7 @@ export class SqliteHubStore implements HubStore {
   private readonly now: () => Date;
   /** docs/next/feishu.md §2 (migration 0005). */
   readonly feishuLinks: FeishuLinkStore;
+  readonly feishuIntake: SqliteFeishuIntakeStore;
 
   constructor(filename: string, options: { migrationsDir?: string; now?: () => Date } = {}) {
     this.now = options.now ?? (() => new Date());
@@ -398,6 +400,7 @@ export class SqliteHubStore implements HubStore {
       throw error;
     }
     this.feishuLinks = new SqliteFeishuLinkStore(this.db);
+    this.feishuIntake = new SqliteFeishuIntakeStore(this.db);
   }
 
   // ---- HubStore reads -----------------------------------------------------------

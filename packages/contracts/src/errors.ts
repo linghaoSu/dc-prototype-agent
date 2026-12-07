@@ -584,6 +584,19 @@ export const API_ERROR_CODES = [
   // specs/current/feishu-requirements.md §3a: hard write guards.
   'FEISHU_WRITE_NOT_ALLOWED',
   'FEISHU_PROJECT_TARGET_MISSING',
+  // Design Loom workbench domain errors.
+  'FEATURE_GROUP_NOT_FOUND',
+  'WORKBENCH_CHECKPOINT_NOT_FOUND',
+  'WORKBENCH_PIN_NOT_FOUND',
+  'SHARE_LINK_NOT_FOUND',
+  'SHARE_LINK_EXPIRED',
+  // External integrations (dev tickets & Feishu bot / task bridge).
+  'DEV_TICKET_NOT_FOUND',
+  'GITLAB_ISSUE_NOT_FOUND',
+  'FEISHU_BOT_UNCONFIGURED',
+  'FEISHU_BOT_INVALID_WEBHOOK',
+  'FEISHU_BOT_MISSING_SCOPE',
+  'FEISHU_TICKET_UNCONFIGURED',
   'INTERNAL_ERROR',
 ] as const;
 

@@ -473,6 +473,14 @@ const SUBCOMMAND_MAP = {
   brand: runBrand,
   brands: runBrand,
   project: runProject,
+  workbench: async (args) => {
+    const { runWorkbenchCli } = await import('./cli/workbench.js');
+    const code = await runWorkbenchCli(args, {
+      baseUrl: cliDaemonBaseUrl,
+      readRequestFile: readCliKeyFile,
+    });
+    await flushStreamsAndExit(code);
+  },
   page: async (a) => { const code = await runPage(a); if (code !== 0) process.exitCode = code; },
   strategy: runStrategy,
   workspace: runWorkspace,
@@ -1773,6 +1781,10 @@ function printRootHelp() {
 
   od memory tree <list|view|edit|move> [args]
       Inspect and edit the memory tree that is injected into agent prompts.
+
+  od workbench <feature-groups|checkpoints|pins|share-links|memory|tickets|feishu-bot> [args]
+      Manage saved Workbench data through the project API. Run \`od workbench --help\`
+      for operations and JSON request files.
 
   od share url [options]
       Build localized social-share targets for your project URL.

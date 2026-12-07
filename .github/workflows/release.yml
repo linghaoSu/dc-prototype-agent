@@ -46,6 +46,9 @@ jobs:
   validate:
     needs: source
     uses: ./.github/workflows/ci.yml
+    with:
+      workbench_e2e: true
+      workbench_browser: true
 
   images:
     name: Image (${{ matrix.role }})
@@ -82,11 +85,28 @@ jobs:
           [[ "$digest_ref" == "$image@"* && "${digest_ref#*@}" =~ ^sha256:[0-9a-f]{64}$ ]]
           mkdir -p release-images
           printf '%s\n' "$digest_ref" > "release-images/$IMAGE_ROLE"
+      - name: Archive the published image
+        if: env.RELEASE_VERSION != ''
+        run: |
+          ref=$(cat "release-images/$IMAGE_ROLE")
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          tool_url=https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_x86_64.tar.gz
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+            --output "$scratch/crane.tar.gz" "$tool_url"
+          printf '%s  %s\n' '0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0' "$scratch/crane.tar.gz" | sha256sum --check
+          tar -xzf "$scratch/crane.tar.gz" -C "$scratch" crane
+          "$scratch/crane" pull --format=oci "$ref" "$scratch/layout"
+          [[ $(jq -er '.manifests | select(length == 1) | .[0].digest' "$scratch/layout/index.json") == "${ref#*@}" ]]
+          tar -C "$scratch/layout" -cf "release-images/dc-prototype-agent-$IMAGE_ROLE-linux-amd64.oci.tar" oci-layout index.json blobs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: env.RELEASE_VERSION != ''
         with:
           name: release-image-${{ matrix.role }}
-          path: release-images/${{ matrix.role }}
+          path: |
+            release-images/${{ matrix.role }}
+            release-images/dc-prototype-agent-${{ matrix.role }}-linux-amd64.oci.tar
+          compression-level: 0
           if-no-files-found: error
           retention-days: 7
 
@@ -113,6 +133,13 @@ jobs:
             image="ghcr.io/${GITHUB_REPOSITORY,,}-$role"
             [[ "$ref" == "$image@"* && "${ref#*@}" =~ ^sha256:[0-9a-f]{64}$ ]]
             docker buildx imagetools inspect "$ref" >/dev/null
+            archive="release-images/dc-prototype-agent-$role-linux-amd64.oci.tar"
+            digest=$(tar -xOf "$archive" index.json | jq -er '.manifests | select(length == 1) | .[0].digest')
+            [[ "$digest" == "${ref#*@}" ]]
+            if (( $(stat -c '%s' "$archive") > 512 * 1024 ** 2 )); then
+              split --bytes=32M --numeric-suffixes=0 --suffix-length=2 "$archive" "$archive.part-"
+              cat "$archive".part-* | cmp "$archive" -
+            fi
           done
           jq -n \
             --arg repository "$GITHUB_REPOSITORY" \
@@ -124,5 +151,11 @@ jobs:
             '{schemaVersion: 1, repository: $repository, version: $version, commit: $commit,
               platform: "linux/amd64", images: {daemon: $daemon, hub: $hub, agent: $agent}}' \
             > deployment-manifest.json
-          gh release create "$RELEASE_VERSION" deployment-manifest.json \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes
+          {
+            printf '%s\n' '<!-- design-loom-manifest -->'
+            cat deployment-manifest.json
+            printf '%s\n' '<!-- /design-loom-manifest -->'
+          } > release-manifest-notes.md
+          gh release create "$RELEASE_VERSION" deployment-manifest.json release-images/*.oci.tar* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --generate-notes --notes-file release-manifest-notes.md
