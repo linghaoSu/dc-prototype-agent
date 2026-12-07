@@ -232,7 +232,7 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     if (ownerId === null) return;
     const reqId = context.reqId!;
     if (!(await ctx.requirementsDoc.exists(context, reqId))) {
-      return sendApiError(res, 404, 'REQUIREMENTS_NOT_FOUND', 'Requirement not found.');
+      return sendApiError(res, 404, 'REQ_NOT_FOUND', 'Requirement not found.');
     }
     const identity = [context.actor?.hubUrl, ownerId, context.workspace?.workspaceId, context.projectId, reqId];
     const id = 'workbench-' + createHash('sha256').update(JSON.stringify(identity)).digest('hex').slice(0, 40);
