@@ -180,6 +180,18 @@ clusterTest('persists Workbench settings and previews an imported project throug
         await expect(from.getByText('查看服务详情', { exact: true })).toBeVisible();
         await expect(from.getByRole('button', { name: 'details.html', exact: true })).toBeVisible();
       });
+      await clusterTest.step('share a project prototype with engineering from the preview', async () => {
+        await page.getByRole('button', { name: 'index.html', exact: true }).click();
+        await page.getByRole('button', { name: '分享原型', exact: true }).click({ timeout: T.long });
+        const dialog = page.getByRole('dialog', { name: '分享原型' });
+        await dialog.getByRole('button', { name: '创建链接', exact: true }).click();
+        const link = dialog.getByRole('textbox', { name: '分享链接地址' });
+        await expect(link).toHaveValue(/\/share\/[A-Za-z0-9_-]+$/);
+        await page.goto(await link.inputValue());
+        const preview = page.getByRole('region', { name: '原型预览' });
+        await expect(preview.locator('iframe').contentFrame().getByRole('heading', { name: '模型服务' })).toBeVisible({ timeout: T.long });
+        await expect(page.getByRole('region', { name: '需求文档' })).toHaveCount(0);
+      });
       await clusterTest.step('publish and revoke an anonymous snapshot of a confirmed requirement and prototype', async () => {
         const visitor = await browser.newContext({ baseURL: runtime.webUrl });
         try {
@@ -390,6 +402,14 @@ async function verifyTeamShare(page: Page, testInfo: TestInfo, teamId: number,
     }));
     expect(saved.ok(), await saved.text()).toBeTruthy();
   }
+  const prototypeLink = await withGitLabLeaseRetry(() => page.request.post(`${projectPath}/share-links`, {
+    headers: teamHeaders, data: { screenId: 'index.html', access: 'team' },
+  }));
+  expect(prototypeLink.status(), await prototypeLink.text()).toBe(201);
+  const { shareLink: projectShare } = await prototypeLink.json() as ShareLinkResponse;
+  const projectPreview = await page.request.get(`/api${projectShare.url}`);
+  expect(projectPreview.ok(), await projectPreview.text()).toBeTruthy();
+  expect(await projectPreview.json()).toMatchObject({ pages: ['index.html'], selectedPage: 'index.html', requirement: null });
   const pinText = '确认团队筛选入口。';
   const replyText = '已核对列表筛选。';
   const pinResponse = await page.request.post(`${projectPath}/pins`, {

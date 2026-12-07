@@ -2715,6 +2715,7 @@ function WorkbenchSurface({
             <LivePrototypeStage
               screen={activeScreen}
               locale={locale}
+              {...(!skipRemoteHydration ? { onShare: () => setShareModalOpen(true) } : {})}
               pagePicker={projectScreens.length > 1 ? (
                 <WorkbenchDropdown
                   value={activeScreen?.id ?? ''}
@@ -3648,7 +3649,20 @@ function WorkbenchSurface({
           }));
         }}
       />}
-      {!skipRemoteHydration && shareModalOpen && currentDetail && (
+      {!skipRemoteHydration && shareModalOpen && route.page === 'project' && route.view === 'prototype' && canOpenProject && (
+        <LiveShareLinkModal
+          key={activeProject.id}
+          projectId={activeProject.id}
+          screenId={activeScreen?.projectId === activeProject.id ? activeScreen.id : undefined}
+          screens={projectScreens}
+          screenStatus={projectPreviewStatus}
+          title={activeProject.name[locale]}
+          locale={locale}
+          refreshKey={shareRefresh}
+          onClose={() => setShareModalOpen(false)}
+        />
+      )}
+      {!skipRemoteHydration && shareModalOpen && route.page === 'requirement' && currentDetail && (
         <LiveShareLinkModal
           key={`${currentDetail.item.projectId}/${currentDetail.item.id}`}
           projectId={currentDetail.item.projectId}

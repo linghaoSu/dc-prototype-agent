@@ -162,6 +162,36 @@ describe('[F7] Share Links backend & token resolve', () => {
         expect([401, 403]).toContain(anonRes.status);
         const memberRes = await apiRequest(baseUrl, `/api/share/${created.token}`, { headers: authHeaders });
         expect(memberRes.status, memberRes.text).toBe(200);
+
+        const prototypeProject = await createDaemonProject(baseUrl, 'F7 Prototype Without Requirements', authHeaders);
+        const prototype = await apiRequest(baseUrl, `/api/projects/${prototypeProject.id}/files`, {
+          headers: authHeaders, body: { name: 'index.html', content: '<h1>Prototype for engineering</h1>' },
+        });
+        expect(prototype.status, prototype.text).toBe(200);
+        const unselected = await apiRequest(baseUrl, `/api/projects/${prototypeProject.id}/files`, {
+          headers: authHeaders, body: { name: 'other.html', content: '<h1>Unselected page</h1>' },
+        });
+        expect(unselected.status, unselected.text).toBe(200);
+        const prototypeLink = await apiRequest<ShareLinkResponse>(baseUrl, `/api/projects/${prototypeProject.id}/share-links`, {
+          headers: authHeaders, body: { access: 'team', screenId: 'index.html' },
+        });
+        expect(prototypeLink.status, prototypeLink.text).toBe(201);
+        expect(prototypeLink.json!.shareLink.reqId).toBeUndefined();
+        const route = `/api/share/${prototypeLink.json!.shareLink.token}`;
+        expect([401, 403]).toContain((await apiRequest(baseUrl, route)).status);
+        const preview = await apiRequest<ShareLinkResolveResponse>(baseUrl, route, { headers: authHeaders });
+        expect(preview.status, preview.text).toBe(200);
+        expect(preview.json).toMatchObject({ selectedPage: 'index.html', pages: ['index.html'], status: null, requirement: null });
+        expect(preview.json?.previewUrl).toBeTruthy();
+        expect(preview.json?.teamRequirement).toBeUndefined();
+        expect((await apiRequest(baseUrl, `${route}?screen=other.html`, { headers: authHeaders })).status).toBe(404);
+        const previewUrl = preview.json!.previewUrl!;
+        expect((await apiRequest(baseUrl, previewUrl.replace(/index\.html$/, 'other.html'), { headers: authHeaders })).status).toBe(404);
+        const revoke = await apiRequest(baseUrl, `/api/projects/${prototypeProject.id}/share-links/${prototypeLink.json!.shareLink.id}`, {
+          method: 'DELETE', headers: authHeaders,
+        });
+        expect(revoke.status, revoke.text).toBe(200);
+        expect((await apiRequest(baseUrl, previewUrl, { headers: authHeaders })).status).toBe(404);
       },
     );
   });

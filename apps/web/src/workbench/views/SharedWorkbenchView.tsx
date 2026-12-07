@@ -194,7 +194,11 @@ export function SharedWorkbenchView({ token }: { token: string }) {
               )}
               {isTeamLink && (
                 <a className="wb-btn" referrerPolicy="no-referrer"
-                  href={`/projects/${encodeURIComponent(share.project.id)}/req/${encodeURIComponent(share.shareLink.reqId)}`}>
+                  href={share.shareLink.reqId
+                    ? `/projects/${encodeURIComponent(share.project.id)}/req/${encodeURIComponent(share.shareLink.reqId)}`
+                    : `/projects/${encodeURIComponent(share.project.id)}?${new URLSearchParams({
+                      view: 'prototype', ...(share.selectedPage ? { screen: share.selectedPage } : {}),
+                    })}`}>
                   {isZh ? '打开工作台' : 'Open in Workbench'}
                 </a>
               )}

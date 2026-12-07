@@ -576,18 +576,18 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
 
   app.post('/api/projects/:id/share-links', handle('writeFiles', async (req, res, context, project) => {
     const body = (req.body ?? {}) as Partial<ShareLinkCreateRequest>;
-    if (!isValidRequirementId(body.reqId)) {
-      return sendApiError(res, 400, 'REQ_INVALID_ID', 'valid reqId is required');
-    }
     if (body.access !== 'team' && body.access !== 'public') {
       return sendApiError(res, 400, 'BAD_REQUEST', 'access must be team or public');
+    }
+    if ((body.reqId !== undefined || body.access === 'public') && !isValidRequirementId(body.reqId)) {
+      return sendApiError(res, 400, 'REQ_INVALID_ID', 'valid reqId is required for a requirement or public link');
     }
     if ((body.publishPreview !== undefined && typeof body.publishPreview !== 'boolean')
       || (body.publishPreview === true && body.access !== 'public')) {
       return sendApiError(res, 400, 'BAD_REQUEST', 'publishPreview is available on public links');
     }
-    if (body.screenId !== undefined && typeof body.screenId !== 'string') {
-      return sendApiError(res, 400, 'BAD_REQUEST', 'screenId must be a string');
+    if (body.screenId !== undefined && (typeof body.screenId !== 'string' || (!body.reqId && !body.screenId.trim()))) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'screenId must name a prototype page');
     }
     if (body.ttlHours !== undefined && (typeof body.ttlHours !== 'number' || !Number.isFinite(body.ttlHours) || body.ttlHours <= 0)) {
       return sendApiError(res, 400, 'BAD_REQUEST', 'ttlHours must be a positive number');
@@ -597,7 +597,7 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
         return sendApiError(res, 400, 'BAD_REQUEST', 'expiresAt must be a valid ISO timestamp');
       }
     }
-    if (!(await ctx.requirementsDoc.exists(context, body.reqId))) {
+    if (body.reqId !== undefined && !(await ctx.requirementsDoc.exists(context, body.reqId))) {
       return sendApiError(res, 404, 'REQ_NOT_FOUND', 'requirement not found');
     }
     let snapshot: WorkbenchShareSnapshot | undefined;
@@ -611,14 +611,14 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
       }
     }
     const shareSavedTeamContent = body.access === 'team' && ctx.multiUser && isGitLabBacked(project.metadata);
-    if (body.publishPreview || shareSavedTeamContent) {
+    if (body.publishPreview || shareSavedTeamContent || !body.reqId) {
       if (!ctx.captureShareSnapshot) {
         return sendApiError(res, 503, 'HISTORY_UNAVAILABLE', 'saved project versions are unavailable');
       }
-      snapshot = await ctx.captureShareSnapshot({ ...context, reqId: body.reqId }, project, body.access, body.screenId || undefined);
+      snapshot = await ctx.captureShareSnapshot({ ...context, ...(body.reqId ? { reqId: body.reqId } : {}) }, project, body.access, body.screenId || undefined);
     }
     const shareLink = createShareLink(ctx.db, context.projectId, {
-      reqId: body.reqId,
+      ...(body.reqId ? { reqId: body.reqId } : {}),
       ...(body.screenId ? { screenId: body.screenId } : {}),
       access: body.access,
       ...(body.ttlHours !== undefined ? { ttlHours: body.ttlHours } : {}),

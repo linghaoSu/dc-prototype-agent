@@ -263,7 +263,7 @@ export interface ShareLinkDto {
   id: string;
   token: string;
   projectId: string;
-  reqId: string;
+  reqId?: string;
   screenId?: string;
   access: ShareLinkAccess;
   url: string;
@@ -273,7 +273,8 @@ export interface ShareLinkDto {
 }
 
 export interface ShareLinkCreateRequest {
-  reqId: string;
+  /** Omit for a team link that shares only project prototypes. */
+  reqId?: string;
   screenId?: string;
   access: ShareLinkAccess;
   /** Explicitly publish the confirmed requirement and selected prototype from one saved project version. */

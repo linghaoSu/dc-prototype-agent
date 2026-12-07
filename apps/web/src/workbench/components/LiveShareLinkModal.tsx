@@ -7,7 +7,7 @@ import { WorkbenchDropdown } from './WorkbenchDropdown';
 
 interface LiveShareLinkModalProps {
   projectId: string;
-  reqId: string;
+  reqId?: string;
   screenId: string | undefined;
   screens: readonly Pick<PrototypeScreen, 'id' | 'name'>[];
   screenStatus: 'loading' | 'ready' | 'error';
@@ -39,8 +39,8 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, screen
   const accessLabel = isZh ? '访问权限' : 'Access';
   const expiryLabel = isZh ? '链接有效期' : 'Link expiry';
   const linksLabel = isZh ? '已创建的链接' : 'Existing links';
-  const scopeSelected = screenStatus === 'ready'
-    && (screens.length === 0 || selectedScreen === ALL_PAGES || screens.some((screen) => screen.id === selectedScreen));
+  const scopeSelected = screenStatus === 'ready' && (screens.length === 0 ? Boolean(reqId)
+    : selectedScreen === ALL_PAGES || screens.some((screen) => screen.id === selectedScreen));
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -84,7 +84,7 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, screen
     const previewPage = selectedScreen && selectedScreen !== ALL_PAGES ? selectedScreen : undefined;
     void mutate(async () => {
       const { shareLink } = await createWorkbenchShareLink(projectId, {
-        reqId, ...(previewPage ? { screenId: previewPage } : {}), access, ttlHours: days * 24,
+        ...(reqId ? { reqId } : {}), ...(previewPage ? { screenId: previewPage } : {}), access, ttlHours: days * 24,
         ...(access === 'public' && publishPreview ? { publishPreview: true } : {}),
       });
       setLinks((existing) => [shareLink, ...(existing ?? []).filter((item) => item.id !== shareLink.id)]);
@@ -106,7 +106,9 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, screen
       onCancel={(event) => { event.preventDefault(); onClose(); }}>
         <header className="wb-modal-header">
           <div>
-            <h3 id="wb-live-share-title" className="wb-modal-title">{isZh ? '分享工作台链接' : 'Share Workbench link'}</h3>
+            <h3 id="wb-live-share-title" className="wb-modal-title">
+              {reqId ? (isZh ? '分享工作台链接' : 'Share Workbench link') : (isZh ? '分享原型' : 'Share prototype')}
+            </h3>
             <p className="wb-modal-subtitle">{title}</p>
           </div>
           <button type="button" className="wb-btn wb-btn--ghost" onClick={onClose}>{isZh ? '关闭' : 'Close'}</button>
@@ -127,14 +129,16 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, screen
               ]} />
           </div>
         )}
-        <div className="wb-modal-field">
+        {reqId ? <div className="wb-modal-field">
           <span>{accessLabel}</span>
           <WorkbenchDropdown ariaLabel={accessLabel} value={access} onChange={(value) => setAccess(value === 'public' ? 'public' : 'team')}
             options={[
               { value: 'team', label: isZh ? '已获项目访问权限的成员' : 'Members with project access' },
               { value: 'public', label: isZh ? '公开链接' : 'Public link' },
             ]} />
-        </div>
+        </div> : <p className="wb-modal-hint">{isZh
+          ? '拥有项目访问权限的成员可通过此链接只读查看原型。'
+          : 'Members with project access can open this link to view the prototype.'}</p>}
         {access === 'public' && (
           <div className="wb-modal-field">
             <label>
