@@ -116,10 +116,12 @@ function parseWebPath(rest: string): ParsedGitLabReference {
     case 'commit':
       return SHA_RE.test(value) ? { ok: true, repo, target: { kind: 'commit', sha: value.toLowerCase() }, resolvedBy: 'url' } : INVALID;
     case 'issues':
+    case 'work_items':
     case 'merge_requests': {
+      if (kind === 'work_items' && !value) return { ok: true, repo, target: { kind: 'repository' }, resolvedBy: 'url' };
       const iid = positiveInt(value);
       if (iid === null) return INVALID;
-      return { ok: true, repo, target: { kind: kind === 'issues' ? 'issue' : 'merge-request', iid }, resolvedBy: 'url' };
+      return { ok: true, repo, target: { kind: kind === 'merge_requests' ? 'merge-request' : 'issue', iid }, resolvedBy: 'url' };
     }
     default:
       // Any other project page (`-/pipelines`, `-/wikis`, …) still names the repository.
