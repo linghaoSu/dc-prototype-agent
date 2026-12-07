@@ -639,6 +639,25 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
   await expect(detailsPage).toHaveAttribute('aria-current', 'page');
   const detail = page.frameLocator('iframe[title="details.html"]');
   await expect(detail.getByRole('heading', { name: files[0][1] })).toBeVisible({ timeout: T.long });
+  const previewSize = page.getByRole('button', { name: /预览尺寸|Preview size/ });
+  const frameSize = () => detail.locator('body').evaluate(() => [window.innerWidth, window.innerHeight]);
+  await previewSize.click();
+  await page.getByRole('option', { name: /390 × 844/ }).click();
+  await expect.poll(frameSize).toEqual([390, 844]);
+  const freshPreview = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === `${projectApi}/preview-url` && url.searchParams.get('file') === files[0][0];
+  });
+  await page.getByRole('button', { name: /重新加载预览|Reload preview/ }).click();
+  expect((await freshPreview).ok()).toBeTruthy();
+  await expect(detail.getByRole('heading', { name: files[0][1] })).toBeVisible();
+  await expect.poll(frameSize).toEqual([390, 844]);
+  await previewSize.click();
+  await page.getByRole('option', { name: /1280 × 800/ }).click();
+  await expect.poll(frameSize).toEqual([1280, 800]);
+  await expect.poll(async () => (await page.locator('iframe[title="details.html"]').boundingBox())?.width ?? 0).toBeLessThan(1280);
+  await previewSize.click();
+  await page.getByRole('option', { name: /自适应|^Fit$/ }).click();
   const updated = await page.request.post(`${projectApi}/files`, {
     headers,
     data: { name: 'details.html', content: '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><h1>服务详情已更新</h1></html>' },

@@ -4,6 +4,7 @@ import type { WorkbenchPinAnchorDto } from '@open-design/contracts';
 import { fetchProjectPreviewBaseHref } from '../../providers/registry';
 import type { LayerPinAnnotation, PrototypeScreen, WorkbenchLocale } from '../types';
 import { useWorkbenchPinGeometry } from '../use-workbench-pin-geometry';
+import { WorkbenchDropdown } from './WorkbenchDropdown';
 
 interface PrototypeAnnotations {
   scopeKey: string;
@@ -31,6 +32,12 @@ interface LivePrototypeStageProps {
 const PIN_KEY_STEPS: Record<string, [number, number]> = {
   ArrowUp: [0, -5], ArrowDown: [0, 5], ArrowLeft: [-5, 0], ArrowRight: [5, 0],
 };
+
+const PREVIEW_DIMENSIONS = {
+  desktop: { width: 1280, height: 800 },
+  mobile: { width: 390, height: 844 },
+};
+type PreviewViewport = 'fit' | keyof typeof PREVIEW_DIMENSIONS;
 
 interface LivePinThreadProps {
   pin: LayerPinAnnotation;
@@ -111,16 +118,23 @@ function LivePinThread({ pin, locale, onClose, onReply, onToggleResolve }: LiveP
 }
 
 export function LivePrototypeStage({ screen, locale, pagePicker, annotations, aligning = false, onAlign, onShare }: LivePrototypeStageProps) {
-  const [result, setResult] = useState<{ projectId: string; file: string; mtime: number | undefined; url: string | null } | null>(null);
+  const [result, setResult] = useState<{ projectId: string; file: string; mtime: number | undefined; attempt: number; url: string | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [viewport, setViewport] = useState<PreviewViewport>('fit');
+  const [previewWidth, setPreviewWidth] = useState(0);
   const [keyboardPoint, setKeyboardPoint] = useState({ x: 50, y: 50 });
   const [placementError, setPlacementError] = useState(false);
+  const previewArea = useRef<HTMLDivElement>(null);
   const placementControl = useRef<HTMLButtonElement>(null);
   const placementToggle = useRef<HTMLButtonElement>(null);
   const file = screen?.id;
   const projectId = screen?.projectId;
   const mtime = screen?.previewMtime;
-  const current = result?.projectId === projectId && result?.file === file && result?.mtime === mtime ? result : null;
+  const current = result?.projectId === projectId && result?.file === file
+    && result?.mtime === mtime && result?.attempt === attempt ? result : null;
+  const hasPreview = Boolean(current?.url);
+  const dimensions = viewport === 'fit' ? null : PREVIEW_DIMENSIONS[viewport];
+  const scale = dimensions && previewWidth > 0 ? Math.min(1, previewWidth / dimensions.width) : 1;
   const placing = annotations?.placing ?? false;
   const screenPins = annotations?.pins.filter((pin) => pin.screenId === file) ?? [];
   const geometry = useWorkbenchPinGeometry(current?.url ?? null, screenPins, annotations?.scopeKey ?? null);
@@ -129,6 +143,17 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
   const activePoint = selectedPin ? geometry.pointFor(selectedPin) : undefined;
   const activePin = selectedPin && activePoint ? { ...selectedPin, xPct: activePoint.x, yPct: activePoint.y } : null;
   const isZh = locale === 'zh';
+
+  useEffect(() => {
+    const area = previewArea.current;
+    if (!hasPreview || !area) return;
+    setPreviewWidth(area.clientWidth);
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setPreviewWidth(entry.contentRect.width);
+    });
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [hasPreview]);
 
   useEffect(() => {
     if (!placing) {
@@ -146,7 +171,7 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
       const filename = file.split('/').at(-1)!;
       const url = scope ? new URL(encodeURIComponent(filename), scope.href) : null;
       if (url && mtime !== undefined) url.searchParams.set('v', String(mtime));
-      setResult({ projectId, file, mtime, url: url?.href ?? null });
+      setResult({ projectId, file, mtime, attempt, url: url?.href ?? null });
     });
     return () => { currentRequest = false; };
   }, [attempt, file, mtime, projectId]);
@@ -177,27 +202,41 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
     <section className="wb-live-prototype">
       <div className="wb-live-prototype-toolbar">
         {pagePicker ?? <strong>{screen.name[locale]}</strong>}
-        {(annotations || onAlign || onShare) && (
-          <div className="wb-header-actions">
-            {onShare && <Button size="sm" variant="secondary" disabled={!current?.url} onClick={onShare}>
-              {isZh ? '分享原型' : 'Share prototype'}
-            </Button>}
-            {onAlign && <Button size="sm" variant="secondary" disabled={aligning || !current?.url} onClick={onAlign}>
-              {aligning ? (isZh ? '正在对齐…' : 'Aligning…') : (isZh ? '对齐需求' : 'Align')}
-            </Button>}
-            {annotations && (
-              <button ref={placementToggle} type="button" className="wb-btn wb-btn-sm" disabled={!geometry.ready} aria-pressed={placing}
-                onClick={() => {
-                  geometry.cancelPendingPlacement();
-                  setKeyboardPoint({ x: 50, y: 50 });
-                  setPlacementError(false);
-                  annotations.onTogglePinPlacement();
-                }}>
-                {placing ? (isZh ? '取消放置' : 'Cancel placement') : (isZh ? '放置图钉' : 'Place a pin')}
-              </button>
-            )}
-          </div>
-        )}
+        <div className="wb-header-actions wb-live-prototype-actions">
+          <WorkbenchDropdown
+            ariaLabel={isZh ? '预览尺寸' : 'Preview size'}
+            value={viewport}
+            options={[
+              { value: 'fit', label: isZh ? '自适应' : 'Fit' },
+              { value: 'desktop', label: isZh ? '桌面 1280 × 800' : 'Desktop 1280 × 800' },
+              { value: 'mobile', label: isZh ? '手机 390 × 844' : 'Mobile 390 × 844' },
+            ]}
+            onChange={(value) => {
+              if (value === 'fit' || value === 'desktop' || value === 'mobile') setViewport(value);
+            }}
+            size="sm"
+          />
+          <Button size="sm" variant="secondary" disabled={!hasPreview} onClick={() => setAttempt((value) => value + 1)}>
+            {isZh ? '重新加载预览' : 'Reload preview'}
+          </Button>
+          {onShare && <Button size="sm" variant="secondary" disabled={!current?.url} onClick={onShare}>
+            {isZh ? '分享原型' : 'Share prototype'}
+          </Button>}
+          {onAlign && <Button size="sm" variant="secondary" disabled={aligning || !current?.url} onClick={onAlign}>
+            {aligning ? (isZh ? '正在对齐…' : 'Aligning…') : (isZh ? '对齐需求' : 'Align')}
+          </Button>}
+          {annotations && (
+            <button ref={placementToggle} type="button" className="wb-btn wb-btn-sm" disabled={!geometry.ready} aria-pressed={placing}
+              onClick={() => {
+                geometry.cancelPendingPlacement();
+                setKeyboardPoint({ x: 50, y: 50 });
+                setPlacementError(false);
+                annotations.onTogglePinPlacement();
+              }}>
+              {placing ? (isZh ? '取消放置' : 'Cancel placement') : (isZh ? '放置图钉' : 'Place a pin')}
+            </button>
+          )}
+        </div>
       </div>
       {!current?.url ? (
         <div className="wb-live-prototype-status" aria-live="polite">
@@ -205,49 +244,57 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
           {current ? <button type="button" className="wb-btn wb-btn-sm" onClick={() => setAttempt((value) => value + 1)}>{isZh ? '重试' : 'Retry'}</button> : null}
         </div>
       ) : (
-        <div className="wb-live-prototype-canvas">
-          <iframe ref={geometry.frame} onLoad={geometry.load} title={screen.name[locale]}
-            src={geometry.frameUrl ?? undefined} sandbox="allow-scripts" referrerPolicy="no-referrer" />
-          {placing ? <button ref={placementControl} className="wb-live-prototype-placement" type="button" onClick={place}
-            onKeyDown={(event) => {
-              const step = PIN_KEY_STEPS[event.key];
-              if (!step && event.key !== 'Escape') return;
-              event.preventDefault();
-              if (event.key === 'Escape') {
-                geometry.cancelPendingPlacement();
-                annotations?.onTogglePinPlacement();
-                placementToggle.current?.focus();
-              } else if (step) {
-                const [dx = 0, dy = 0] = step;
-                const bound = (value: number) => Math.max(5, Math.min(95, value));
-                setKeyboardPoint((point) => ({ x: bound(point.x + dx), y: bound(point.y + dy) }));
-              }
-            }}
-            aria-label={isZh ? '在此处放置图钉' : 'Place the pin here'}
-            aria-describedby="wb-placement-help">
-              <span className="wb-live-prototype-reticle" aria-hidden="true"
-                style={{ left: `${keyboardPoint.x}%`, top: `${keyboardPoint.y}%` }}>+</span>
-          </button> : null}
-          {screenPins.flatMap((pin) => {
-            const point = geometry.pointFor(pin);
-            if (!point) return [];
-            return [
-            <button
-              key={pin.id}
-              type="button"
-              className={`wb-live-prototype-pin${pin.resolved ? ' wb-pin--resolved' : ''}`}
-              aria-label={`${isZh ? '图钉' : 'Pin'} #${pin.pinNumber}`}
-              aria-expanded={activePin?.id === pin.id}
-              title={pin.body}
-              onClick={() => annotations?.onSelectPin(pin)}
-              style={{ left: `${point.x}%`, top: `${point.y}%` }}>
-              {pin.pinNumber}
-            </button>];
-          })}
-          {activePin && annotations ? (
-            <LivePinThread key={`${annotations.scopeKey}/${activePin.id}`} pin={activePin} locale={locale} onClose={annotations.onClosePin}
-              onReply={annotations.onReplyPin} onToggleResolve={annotations.onToggleResolvePin} />
-          ) : null}
+        <div ref={previewArea} className="wb-live-prototype-viewport">
+          <div
+            className={dimensions ? 'wb-live-prototype-frame-size is-preset' : 'wb-live-prototype-frame-size'}
+            style={dimensions ? { width: dimensions.width * scale, height: dimensions.height * scale } : undefined}
+          >
+            <div className="wb-live-prototype-canvas"
+              style={dimensions ? { ...dimensions, transform: `scale(${scale})` } : undefined}>
+              <iframe ref={geometry.frame} onLoad={geometry.load} title={screen.name[locale]}
+                src={geometry.frameUrl ?? undefined} sandbox="allow-scripts" referrerPolicy="no-referrer" />
+              {placing ? <button ref={placementControl} className="wb-live-prototype-placement" type="button" onClick={place}
+                onKeyDown={(event) => {
+                  const step = PIN_KEY_STEPS[event.key];
+                  if (!step && event.key !== 'Escape') return;
+                  event.preventDefault();
+                  if (event.key === 'Escape') {
+                    geometry.cancelPendingPlacement();
+                    annotations?.onTogglePinPlacement();
+                    placementToggle.current?.focus();
+                  } else if (step) {
+                    const [dx = 0, dy = 0] = step;
+                    const bound = (value: number) => Math.max(5, Math.min(95, value));
+                    setKeyboardPoint((point) => ({ x: bound(point.x + dx), y: bound(point.y + dy) }));
+                  }
+                }}
+                aria-label={isZh ? '在此处放置图钉' : 'Place the pin here'}
+                aria-describedby="wb-placement-help">
+                  <span className="wb-live-prototype-reticle" aria-hidden="true"
+                    style={{ left: `${keyboardPoint.x}%`, top: `${keyboardPoint.y}%` }}>+</span>
+              </button> : null}
+              {screenPins.flatMap((pin) => {
+                const point = geometry.pointFor(pin);
+                if (!point) return [];
+                return [
+                <button
+                  key={pin.id}
+                  type="button"
+                  className={`wb-live-prototype-pin${pin.resolved ? ' wb-pin--resolved' : ''}`}
+                  aria-label={`${isZh ? '图钉' : 'Pin'} #${pin.pinNumber}`}
+                  aria-expanded={activePin?.id === pin.id}
+                  title={pin.body}
+                  onClick={() => annotations?.onSelectPin(pin)}
+                  style={{ left: `${point.x}%`, top: `${point.y}%` }}>
+                  {pin.pinNumber}
+                </button>];
+              })}
+              {activePin && annotations ? (
+                <LivePinThread key={`${annotations.scopeKey}/${activePin.id}`} pin={activePin} locale={locale} onClose={annotations.onClosePin}
+                  onReply={annotations.onReplyPin} onToggleResolve={annotations.onToggleResolvePin} />
+              ) : null}
+            </div>
+          </div>
         </div>
       )}
       {placing && <p id="wb-placement-help" role="status" className="wb-muted">{placementError
