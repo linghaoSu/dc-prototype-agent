@@ -32,6 +32,13 @@ import { T } from '@/timeouts';
 
 test.use({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', colorScheme: 'light' });
 
+async function preferChinese(page: Page) {
+  await page.addInitScript(() => {
+    const key = 'od.workbench.prefs.v1';
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ locale: 'zh' }));
+  });
+}
+
 clusterTest('persists Workbench settings and previews an imported project through the native Hub', async ({ browser }, testInfo) => {
   clusterTest.setTimeout(T.xlong * 5);
   const providerRoot = testInfo.outputPath('settings-gitlab');
@@ -62,6 +69,7 @@ clusterTest('persists Workbench settings and previews an imported project throug
     const runtime = await startNativeGitLabRuntime(browser, testInfo, gitlab.url, { locale: 'zh-CN' });
     try {
       const { page } = runtime;
+      await preferChinese(page);
       await page.setViewportSize({ width: 1440, height: 900 });
       await suppressWhatsNew(page);
       const browserErrors: string[] = [];
@@ -190,6 +198,7 @@ clusterTest('persists Workbench settings and previews an imported project throug
         let scopedPreviewUrl: string | null = null;
         try {
           const reviewerPage = await reviewer.newPage();
+          await preferChinese(reviewerPage);
           browserUserId = reviewerId;
           await reviewerPage.goto(`${AUTH_LOGIN_PATH}?next=${encodeURIComponent(sharePath)}`);
           const reviewerSession = await reviewer.request.get('/api/auth/me');
@@ -419,6 +428,7 @@ async function verifyTeamShare(page: Page, testInfo: TestInfo, teamId: number,
 
 test('opens an imported HTML prototype from its project before a requirement exists', async ({ page }, testInfo) => {
   test.setTimeout(T.xlong);
+  await preferChinese(page);
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await verifyImportedPrototypeWorkspace(page, testInfo);
@@ -490,6 +500,8 @@ test('renders all Workbench routes in both languages and themes at 1440×900', a
   const zhControl = page.getByRole('button', { name: /^(切换语言|Switch to English)$/u });
   const enControl = page.getByRole('button', { name: /^(Switch language|切换中文)$/u });
   const themeControl = page.getByRole('button', { name: /^(切换主题|Toggle theme|深色模式|Dark mode)$/u });
+  await page.goto('/');
+  await expect(heading('Requirement Workbench')).toBeVisible({ timeout: T.long });
   for (const view of views) {
     await test.step(`Capture ${view.name} in four display modes`, async () => {
       await page.goto(view.path);
@@ -548,6 +560,7 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
   const files = [
     ['details.html', '服务详情 · 导入验收'],
     ['index.html', '模型服务 · 导入验收'],
+    ['design-system/preview/components/button.html', '组件示例 · 导入验收'],
   ] as const;
   for (const [name, heading] of files) {
     const saved = await page.request.post(`${projectApi}/files`, {
@@ -560,6 +573,9 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
   await page.goto(projectPage);
   await expect(page.getByRole('heading', { name: '导入的原型项目' })).toBeVisible({ timeout: T.long });
   await expect(page.getByText(/共 0 项需求 · 2 个原型画布|0 requirements · 2 screens/)).toBeVisible({ timeout: T.long });
+  await expect(page.getByRole('button', { name: /design-system\/preview/ })).toHaveCount(0);
+  const asset = await page.request.get(`${projectApi}/raw/design-system/preview/components/button.html`, { headers });
+  expect(asset.ok()).toBeTruthy();
   await page.getByRole('button', { name: /原型工作区|Prototype Workspace/ }).click();
   await expect(page).toHaveURL(new URL(`${projectPage}?view=prototype&screen=index.html`, page.url()).href);
   const indexFrame = page.locator('iframe[title="index.html"]');
@@ -568,6 +584,7 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
   await expect(page.getByRole('button', { name: /放置图钉|Place a pin/ })).toHaveCount(0);
 
   await page.getByRole('button', { name: /切换原型页面|Select prototype page/ }).click();
+  await expect(page.getByRole('option', { name: /design-system\/preview/ })).toHaveCount(0);
   await page.getByRole('option', { name: 'details.html' }).click();
   await expect(page).toHaveURL(new URL(`${projectPage}?view=prototype&screen=details.html`, page.url()).href);
   await page.reload();
@@ -584,6 +601,40 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
     animations: 'disabled',
     style: 'nextjs-portal { visibility: hidden; }',
   });
+
+  const desktop = page.viewportSize();
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${projectPage}/new`);
+    const editor = page.locator('main textarea').first();
+    await expect(editor).toBeVisible({ timeout: T.long });
+    await expect.poll(async () => (await editor.boundingBox())?.width ?? 0).toBeGreaterThan(240);
+    await expect(page.getByRole('button', { name: /生成归位方案|Propose Placement/ }).first()).toBeVisible();
+  } finally {
+    if (desktop) await page.setViewportSize(desktop);
+  }
+
+  await page.goto('/');
+  await page.getByRole('button', { name: /目标项目|Target Project/ }).click();
+  await page.getByRole('option', { name: '导入的原型项目', exact: true }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: /附加文件|Attach File/ }).click();
+  const attachment = { name: 'ux-evidence.txt', mimeType: 'text/plain', buffer: Buffer.from('Attachment bytes from the Workbench composer') };
+  await (await chooser).setFiles(attachment);
+  await expect(page.getByText(attachment.name, { exact: true })).toBeVisible();
+  const uploaded = page.waitForResponse((response) =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname === `${projectApi}/upload`);
+  await page.getByRole('button', { name: /开始梳理需求|Start Intake/ }).click();
+  const upload = await uploaded;
+  expect(upload.ok(), await upload.text()).toBeTruthy();
+  const uploadedPath = (await upload.json()).files[0].path as string;
+  const content = await page.request.get(`${projectApi}/raw/${uploadedPath.split('/').map(encodeURIComponent).join('/')}`, { headers });
+  expect(content.ok(), await content.text()).toBeTruthy();
+  expect(await content.body()).toEqual(attachment.buffer);
+  await expect(page.getByText(attachment.name, { exact: true }).first()).toBeVisible({ timeout: T.long });
+  await page.reload();
+  await expect(page.getByText(/请重新选择附件|Select your attachments again/)).toBeVisible({ timeout: T.long });
+  await expect(page.getByRole('button', { name: /生成归位方案|Propose Placement/ }).first()).toBeDisabled();
   return projectPage;
 }
 
@@ -639,6 +690,7 @@ async function verifyProjectFeatureGroups(page: Page, projectPage: string, heade
 }
 
 test('reads a saved PRD and prototype, saves workbench changes, and manages a share link', async ({ page }, testInfo) => {
+  await preferChinese(page);
   test.setTimeout(T.xlong);
   const browserErrors: string[] = [];
   page.on('pageerror', (error) => browserErrors.push(error.message));
@@ -863,6 +915,7 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
 });
 
 test('shows current Feishu changes and only the affected prototype from the daemon', async ({ page }, testInfo) => {
+  await preferChinese(page);
   test.setTimeout(T.xlong);
   const projectId = randomUUID();
   const projectPath = `/api/projects/${projectId}`;
@@ -1012,6 +1065,7 @@ test('shows current Feishu changes and only the affected prototype from the daem
 });
 
 test('selects a nested Feishu directory and keeps the saved project target', async ({ page }, testInfo) => {
+  await preferChinese(page);
   test.setTimeout(T.xlong);
   const projectId = randomUUID();
   const targetPath = projectFeishuTargetPath(projectId);
@@ -1084,6 +1138,7 @@ test('selects a nested Feishu directory and keeps the saved project target', asy
 });
 
 test('saves Intake drafts, retries a Feishu write, and sends a design run for confirmed placement', async ({ page }, testInfo) => {
+  await preferChinese(page);
   test.setTimeout(T.xlong);
   const projectId = randomUUID();
   const projectPath = `/api/projects/${projectId}`;

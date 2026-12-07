@@ -9,8 +9,7 @@ import type {
 
 export interface WorkbenchComposerAttachment {
   id: string;
-  kind: 'sketch' | 'image' | 'file';
-  name: string;
+  file: File;
 }
 
 export interface WorkbenchHomeViewProps {
@@ -24,7 +23,7 @@ export interface WorkbenchHomeViewProps {
     projectId: string,
     prompt: string,
     attachments: WorkbenchComposerAttachment[],
-  ) => void;
+  ) => void | Promise<void>;
   onOpenProject: (projectId: string) => void;
   onOpenJob: (job: PendingJobItem) => void;
 }
@@ -43,6 +42,7 @@ export function WorkbenchHomeView({
   const isZh = locale === 'zh';
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const sketchInputRef = useRef<HTMLInputElement | null>(null);
 
   const visibleProjects = useMemo(() => {
     if (!selectedDeptId || selectedDeptId === 'all') {
@@ -71,51 +71,53 @@ export function WorkbenchHomeView({
     if (defaultProjectId && projects.some((p) => p.id === defaultProjectId)) {
       return defaultProjectId;
     }
-    return visibleProjects[0]?.id ?? projects[0]?.id ?? '';
+    return projects[0]?.id ?? '';
   });
 
   useEffect(() => {
-    const isTargetVisible = visibleProjects.some((p) => p.id === targetProjectId);
-    if (!isTargetVisible) {
-      const nextDefault =
-        defaultProjectId && visibleProjects.some((p) => p.id === defaultProjectId)
-          ? defaultProjectId
-          : visibleProjects[0]?.id ?? projects[0]?.id ?? '';
-      setTargetProjectId(nextDefault);
+    if (targetProjectId !== '__new__' && !projects.some((project) => project.id === targetProjectId)) {
+      setTargetProjectId(projects.find((project) => project.id === defaultProjectId)?.id ?? projects[0]?.id ?? '');
     }
-  }, [defaultProjectId, projects, targetProjectId, visibleProjects]);
+  }, [defaultProjectId, projects, targetProjectId]);
 
   const [prompt, setPrompt] = useState('');
   const [attachments, setAttachments] = useState<WorkbenchComposerAttachment[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const pendingSubmit = useRef(false);
 
-  const handleAddAttachment = (kind: WorkbenchComposerAttachment['kind'], name: string) => {
-    const nextItem: WorkbenchComposerAttachment = {
-      id: `${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      kind,
-      name,
-    };
-    setAttachments((prev) => [...prev, nextItem]);
+  const handleAddAttachment = (file: File) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setAttachments((prev) => [...prev, { id, file }]);
   };
 
   const handleRemoveAttachment = (id: string) => {
     setAttachments((prev) => prev.filter((item) => item.id !== id));
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     const trimmed = prompt.trim();
-    const resolvedProjectId =
-      targetProjectId || visibleProjects[0]?.id || projects[0]?.id || '__new__';
-    if (!trimmed && attachments.length === 0) {
+    if (pendingSubmit.current || !targetProjectId || (!trimmed && attachments.length === 0)) {
       return;
     }
     const finalPrompt =
       trimmed ||
       (isZh
-        ? `基于附件 ${attachments.map((a) => a.name).join('、')} 梳理需求并生成原型`
-        : `Draft requirement and prototype from ${attachments.map((a) => a.name).join(', ')}`);
-    onSubmitPrompt(resolvedProjectId, finalPrompt, attachments);
-    setPrompt('');
-    setAttachments([]);
+        ? `基于附件 ${attachments.map(({ file }) => file.name).join('、')} 梳理需求`
+        : `Draft a requirement from ${attachments.map(({ file }) => file.name).join(', ')}`);
+    pendingSubmit.current = true;
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      await onSubmitPrompt(targetProjectId, finalPrompt, attachments);
+      setPrompt('');
+      setAttachments([]);
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : String(error));
+    } finally {
+      pendingSubmit.current = false;
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -127,8 +129,8 @@ export function WorkbenchHomeView({
           </h1>
           <p className="wb-home-subtitle">
             {isZh
-              ? '输入想法、草图或文档，AI 自动定位功能分组、写入飞书并同步可交互原型。'
-              : 'Describe an idea or attach a sketch — AI places it, writes to Feishu, and syncs prototypes.'}
+              ? '描述需求以获得分组建议。可以附上文件，供后续生成原型时参考。'
+              : 'Describe a requirement to get a placement suggestion. Attach files for prototype generation.'}
           </p>
         </div>
 
@@ -147,20 +149,13 @@ export function WorkbenchHomeView({
               <WorkbenchDropdown
                 ariaLabel={isZh ? '目标项目' : 'Target Project'}
                 size="sm"
-                value={targetProjectId || '__new__'}
-                options={
-                  (visibleProjects.length > 0 ? visibleProjects : projects).length > 0
-                    ? (visibleProjects.length > 0 ? visibleProjects : projects).map((proj) => ({
-                        value: proj.id,
-                        label: proj.name[locale],
-                      }))
-                    : [
-                        {
-                          value: '__new__',
-                          label: isZh ? '新建项目（自动创建）' : 'Create New Project',
-                        },
-                      ]
-                }
+                value={targetProjectId}
+                disabled={submitting}
+                options={[
+                  { value: '', label: isZh ? '选择目标项目' : 'Select a project', disabled: true },
+                  ...projects.map((project) => ({ value: project.id, label: project.name[locale] })),
+                  { value: '__new__', label: isZh ? '新建项目' : 'Create New Project' },
+                ]}
                 onChange={setTargetProjectId}
               />
             </div>
@@ -176,9 +171,10 @@ export function WorkbenchHomeView({
           <textarea
             className="wb-composer-textarea"
             value={prompt}
+            disabled={submitting}
             onChange={(event) => setPrompt(event.target.value)}
             onKeyDown={(event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+              if (!event.nativeEvent.isComposing && (event.metaKey || event.ctrlKey) && event.key === 'Enter') {
                 event.preventDefault();
                 handleSubmit();
               }
@@ -194,25 +190,13 @@ export function WorkbenchHomeView({
             <div className="wb-composer-attachments">
               {attachments.map((item) => (
                 <span key={item.id} className="wb-attachment-chip">
-                  <span>
-                    {item.kind === 'sketch'
-                      ? isZh
-                        ? '草图'
-                        : 'Sketch'
-                      : item.kind === 'image'
-                        ? isZh
-                          ? '图片'
-                          : 'Image'
-                        : isZh
-                          ? '文件'
-                          : 'File'}
-                    : {item.name}
-                  </span>
+                  <span>{item.file.name}</span>
                   <button
                     type="button"
                     className="wb-btn-ghost wb-btn-sm"
                     style={{ height: 18, padding: '0 4px' }}
                     aria-label={isZh ? '移除附件' : 'Remove attachment'}
+                    disabled={submitting}
                     onClick={() => handleRemoveAttachment(item.id)}
                   >
                     ×
@@ -227,20 +211,15 @@ export function WorkbenchHomeView({
               <button
                 type="button"
                 className="wb-btn wb-btn-sm"
-                onClick={() =>
-                  handleAddAttachment(
-                    'sketch',
-                    isZh
-                      ? `手绘线框-${attachments.length + 1}.excalidraw`
-                      : `wireframe-${attachments.length + 1}.excalidraw`,
-                  )
-                }
+                disabled={submitting}
+                onClick={() => sketchInputRef.current?.click()}
               >
                 {isZh ? '附带草图' : 'Attach Sketch'}
               </button>
               <button
                 type="button"
                 className="wb-btn wb-btn-sm"
+                disabled={submitting}
                 onClick={() => imageInputRef.current?.click()}
               >
                 {isZh ? '上传图片' : 'Attach Image'}
@@ -248,6 +227,7 @@ export function WorkbenchHomeView({
               <button
                 type="button"
                 className="wb-btn wb-btn-sm"
+                disabled={submitting}
                 onClick={() => fileInputRef.current?.click()}
               >
                 {isZh ? '附加文件' : 'Attach File'}
@@ -260,7 +240,7 @@ export function WorkbenchHomeView({
                 onChange={(event) => {
                   const file = event.target.files?.[0];
                   if (file) {
-                    handleAddAttachment('image', file.name);
+                    handleAddAttachment(file);
                   }
                   event.target.value = '';
                 }}
@@ -272,8 +252,19 @@ export function WorkbenchHomeView({
                 onChange={(event) => {
                   const file = event.target.files?.[0];
                   if (file) {
-                    handleAddAttachment('file', file.name);
+                    handleAddAttachment(file);
                   }
+                  event.target.value = '';
+                }}
+              />
+              <input
+                ref={sketchInputRef}
+                type="file"
+                accept=".excalidraw,.svg,image/*"
+                hidden
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) handleAddAttachment(file);
                   event.target.value = '';
                 }}
               />
@@ -282,12 +273,13 @@ export function WorkbenchHomeView({
             <button
               type="button"
               className="wb-btn-primary"
-              disabled={!targetProjectId || (!prompt.trim() && attachments.length === 0)}
+              disabled={submitting || !targetProjectId || (!prompt.trim() && attachments.length === 0)}
               onClick={handleSubmit}
             >
               {isZh ? '开始梳理需求' : 'Start Intake'}
             </button>
           </div>
+          {submitError && <p role="alert" className="wb-muted">{submitError}</p>}
         </div>
       </section>
 

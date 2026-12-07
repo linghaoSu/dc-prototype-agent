@@ -202,6 +202,7 @@ export interface RunWorkbenchAiOptions {
   agentProvider: AgentProviderId;
   prompt: string;
   priorMessages: readonly AiChatMessage[];
+  attachmentPaths?: string[];
   reqId: string;
   mode: 'author' | 'design';
   locale: WorkbenchLocale;
@@ -221,6 +222,7 @@ export async function runWorkbenchAiViaDaemon({
   agentProvider,
   prompt,
   priorMessages,
+  attachmentPaths,
   reqId,
   mode,
   locale,
@@ -257,6 +259,7 @@ export async function runWorkbenchAiViaDaemon({
     ...(workspaceContext ? { workspaceContext } : {}),
     conversationId: conversationId ?? null,
     history,
+    ...(attachmentPaths?.length ? { attachments: attachmentPaths } : {}),
     signal,
     cancelSignal: signal,
     requirementsDoc:

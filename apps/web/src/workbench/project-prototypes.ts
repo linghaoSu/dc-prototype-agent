@@ -1,4 +1,4 @@
-import type { RequirementsProjectPagesResponse, WorkbenchPinDto, WorkspaceCollabContext } from '@open-design/contracts';
+import { classifyProjectFiles, type RequirementsProjectPagesResponse, type WorkbenchPinDto, type WorkspaceCollabContext } from '@open-design/contracts';
 import { workspaceProjectHeaders } from '../collab/workspace-identity';
 import { fetchProjectFiles } from '../providers/registry';
 import type { LayerPinAnnotation, LocalizedText, PrototypeScreen } from './types';
@@ -14,7 +14,11 @@ export async function listLivePrototypeScreens(projectId: string, signal: AbortS
       : []),
   ]);
   const linksByFile = new Map(pageLinks.map((page) => [page.file, page]));
-  return files.filter((file) => file.type !== 'dir' && /\.html?$/iu.test(file.name)).map((file) => {
+  const outline = classifyProjectFiles(files);
+  return files.filter((file) => {
+    const kind = outline.get(file.name)?.kind;
+    return kind === 'page' || kind === 'variant';
+  }).map((file) => {
     const page = linksByFile.get(file.name);
     const links = page?.links.filter((link) => !link.archived) ?? [];
     return {

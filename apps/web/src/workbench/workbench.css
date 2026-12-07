@@ -1626,6 +1626,8 @@
 }
 
 .wb-userflow-node {
+  min-width: 0;
+  overflow-wrap: anywhere;
   height: auto;
   padding: 10px 12px;
   border-radius: var(--radius-md);
@@ -4384,6 +4386,38 @@
   .wb-feishu-steps,
   .wb-intake-strategies {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 700px) {
+  .wb-topbar {
+    height: auto;
+    min-height: 48px;
+    padding-block: 8px;
+  }
+  .wb-3col,
+  .wb-3col--no-context {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+    overflow-y: auto;
+  }
+  .wb-3col > .wb-stage-col,
+  .wb-3col > .wb-context-col {
+    min-width: 0;
+    overflow: visible;
+  }
+  .wb-3col > .wb-tree-col {
+    max-height: 12rem;
+    border-right: none;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .wb-topbar,
+  .wb-topbar-left,
+  .wb-topbar-right,
+  .wb-composer-actions,
+  .wb-composer-tools,
+  .wb-live-prototype-toolbar {
+    flex-wrap: wrap;
   }
 }
 

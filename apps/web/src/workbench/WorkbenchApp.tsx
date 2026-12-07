@@ -1,4 +1,5 @@
 import {
+  CHAT_ATTACHMENTS_DIR,
   DESIGN_LOOM_PRODUCT,
   nextRequirementsVersion,
   renderWorkbenchSectionsToMarkdown,
@@ -133,7 +134,7 @@ import {
   runWorkbenchRoutine,
   updateWorkbenchRoutine,
 } from '../providers/workbench-automation';
-import { fetchAgents, invalidateProjectFilesCache } from '../providers/registry';
+import { fetchAgents, invalidateProjectFilesCache, prepareChatAttachmentFiles, uploadProjectFiles } from '../providers/registry';
 import { createWorkbenchMemory, deleteWorkbenchMemory, loadWorkbenchMemories } from '../providers/workbench-memory';
 import {
   createWorkbenchTicket,
@@ -456,7 +457,7 @@ function WorkbenchSurface({
   const [liveRoutines, setLiveRoutines] = useState<Routine[]>([]);
   const intakePending = useRef(false);
   const [intakeSaving, setIntakeSaving] = useState(false);
-  const intakeGeneration = useRef<{ projectId: string; reqId: string; prompt: string } | null>(null);
+  const intakeGeneration = useRef<{ projectId: string; reqId: string; prompt: string; attachmentPaths: string[] } | null>(null);
   const feishuDraftWritePending = useRef(false);
   const [feishuDraftWriting, setFeishuDraftWriting] = useState(false);
   const [prototypeRefresh, setPrototypeRefresh] = useState(0);
@@ -1652,6 +1653,7 @@ function WorkbenchSurface({
       promptText: string,
       checkpointLabel: string,
       resolveItemsOnSuccess?: { pinIds: string[]; commentIds: string[] },
+      attachmentPaths?: string[],
     ) => {
       if (!currentDetail || currentDetail.item.projectId !== activeReq.projectId || currentDetail.item.id !== activeReq.id) return;
       if (activeRunAbortRef.current) {
@@ -1722,6 +1724,7 @@ function WorkbenchSurface({
             agentProvider: targetAgent,
             prompt: promptText,
             priorMessages,
+            attachmentPaths,
             reqId: targetReq.id,
             mode,
             locale,
@@ -1810,7 +1813,7 @@ function WorkbenchSurface({
     }
     if (!currentDetail) return;
     intakeGeneration.current = null;
-    dispatchLiveAiRun(pending.prompt, isZh ? '生成草稿原型前' : 'Before generating the draft prototype');
+    dispatchLiveAiRun(pending.prompt, isZh ? '生成草稿原型前' : 'Before generating the draft prototype', undefined, pending.attachmentPaths);
   }, [currentDetail, dispatchLiveAiRun, isZh, route]);
 
   const handleSendAiMessage = useCallback(
@@ -2139,7 +2142,7 @@ function WorkbenchSurface({
   const canGenerateIntakePrototype = Boolean(liveIntakeProjectId && agents.some((agent) => agent.id === activeAgent && agent.status === 'connected'));
 
   const saveIntakeDraft = useCallback(async (
-    saveDraft: (projectId: string) => Promise<{ reqId: string; sync: boolean; generationPrompt?: string }>,
+    saveDraft: (projectId: string) => Promise<{ reqId: string; sync: boolean; generationPrompt?: string; attachmentPaths?: string[] }>,
   ) => {
     if (!liveIntakeProjectId) {
       pushNotice('warning', isZh ? '请选择已连接的项目' : 'Select a connected project');
@@ -2152,11 +2155,11 @@ function WorkbenchSurface({
     setIntakeSaving(true);
     projectPlanEpoch.current += 1;
     try {
-      const { reqId, sync, generationPrompt } = await saveDraft(projectId);
+      const { reqId, sync, generationPrompt, attachmentPaths = [] } = await saveDraft(projectId);
       pushNotice('success', isZh ? '需求草稿已保存' : 'Requirement draft saved');
       if (sync) await syncLiveDraftToFeishu(projectId, reqId);
       if (window.location.href !== intakeUrl) return;
-      if (generationPrompt) intakeGeneration.current = { projectId, reqId, prompt: generationPrompt };
+      if (generationPrompt) intakeGeneration.current = { projectId, reqId, prompt: generationPrompt, attachmentPaths };
       navigate({
         page: 'requirement', projectId, reqId, version: 'draft', contextTab: 'ai',
         mode: generationPrompt ? 'prototype' : 'document',
@@ -2176,12 +2179,22 @@ function WorkbenchSurface({
         void saveIntakeDraft(async (projectId) => {
           let reqId: string;
           let sync = canWriteNewFeishuDoc;
+          const sections = [...payload.proposal.draftSections];
+          if (payload.attachmentPaths.length > 0) {
+            const body = payload.attachmentPaths.map((path) => `- ${path.replace(/[\r\n]/gu, ' ')}`).join('\n');
+            sections.push({
+              id: `intake-attachments-${Date.now().toString(36)}`,
+              key: 'intake_attachments',
+              title: { zh: '需求附件', en: 'Requirement attachments' },
+              body: { zh: body, en: body },
+            });
+          }
           if (payload.strategy === 'merge_existing') {
             const item = projectRequirements.find((row) => row.id === payload.targetReqId);
             if (!item) throw new Error(isZh ? '请选择已有需求' : 'Select an existing requirement');
             const status = await fetchWorkbenchRequirementStatus(projectId, item.id, undefined, projectWorkspaceContext);
             const draft = await readWorkbenchRequirementDraft(projectId, status, undefined, projectWorkspaceContext);
-            const additions = payload.proposal.draftSections.slice(1);
+            const additions = sections.slice(1);
             const appendedMarkdown = renderWorkbenchSectionsToMarkdown(status.title, additions);
             await saveWorkbenchRequirementDraft(projectId, item.id, {
               expectedContentSha256: status.contentSha256,
@@ -2199,7 +2212,7 @@ function WorkbenchSurface({
             const draft = await createWorkbenchRequirement(projectId, {
               title: payload.proposedTitle[locale],
               titleI18n: payload.proposedTitle,
-              sections: payload.proposal.draftSections,
+              sections,
               ...(groupId ? { groupId } : {}),
             });
             reqId = draft.id;
@@ -2213,7 +2226,7 @@ function WorkbenchSurface({
             ...references,
           ].join('\n\n') : undefined;
           setSelectedRefIdsByReq((prev) => ({ ...prev, [reqId]: payload.selectedReferenceIds }));
-          return { reqId, sync, generationPrompt };
+          return { reqId, sync, generationPrompt, attachmentPaths: payload.attachmentPaths };
         });
         return;
       }
@@ -2576,40 +2589,28 @@ function WorkbenchSurface({
           selectedDeptId={selectedDeptId}
           defaultProjectId={activeProject.id}
           pendingJobs={pendingJobs}
-          onSubmitPrompt={(projectId: string, prompt: string, _attachments: WorkbenchComposerAttachment[]) => {
+          onSubmitPrompt={async (projectId: string, prompt: string, attachments: WorkbenchComposerAttachment[]) => {
+            const initialFiles = attachments.map(({ file }) => file);
             if (
               backendMode === 'live' &&
               !skipRemoteHydration &&
               (projectId === '__new__' || !daemonProjectIds.includes(projectId))
             ) {
-              void (async () => {
-                try {
-                  if (requiresWorkspace && !workspaceContext) {
-                    pushNotice('warning', isZh ? '请先连接工作区再新建项目。' : 'Connect to a workspace before creating a project.');
-                    return;
-                  }
-                  const created = await createProject({
-                    name: prompt.trim().slice(0, 32) || (isZh ? '新建需求项目' : 'New Project'),
-                    skillId: null,
-                    ...(requiresWorkspace ? { workspaceContext } : {}),
-                    pendingPrompt: prompt,
-                  });
-                  const mapped = mapDaemonProjectsToWorkbench([created.project], projects)[0]!;
-                  conversationIdByProjectRef.current[mapped.id] = created.conversationId;
-                  setDaemonProjectIds((prev) => (prev.includes(mapped.id) ? prev : [mapped.id, ...prev]));
-                  setProjects((prev) => (prev.some((p) => p.id === mapped.id) ? prev : [mapped, ...prev]));
-                  navigate({ page: 'intake', projectId: mapped.id, initialPrompt: prompt });
-                } catch (err) {
-                  const msg = err instanceof Error ? err.message : String(err);
-                  pushNotice(
-                    'warning',
-                    isZh ? `创建后台项目失败：${msg}` : `Failed to create backend project: ${msg}`,
-                  );
-                }
-              })();
+              if (requiresWorkspace && !workspaceContext) {
+                throw new Error(isZh ? '请先连接工作区再新建项目。' : 'Connect to a workspace before creating a project.');
+              }
+              const created = await createProject({
+                name: prompt.trim().slice(0, 32) || (isZh ? '新建需求项目' : 'New Project'),
+                skillId: null,
+                ...(requiresWorkspace ? { workspaceContext } : {}),
+              });
+              const mapped = mapDaemonProjectsToWorkbench([created.project], projects)[0]!;
+              setDaemonProjectIds((prev) => (prev.includes(mapped.id) ? prev : [mapped.id, ...prev]));
+              setProjects((prev) => (prev.some((p) => p.id === mapped.id) ? prev : [mapped, ...prev]));
+              navigate({ page: 'intake', projectId: mapped.id, initialPrompt: prompt, initialFiles });
               return;
             }
-            navigate({ page: 'intake', projectId, initialPrompt: prompt });
+            navigate({ page: 'intake', projectId, initialPrompt: prompt, initialFiles });
           }}
           onOpenProject={(projectId) => navigate({ page: 'project', projectId })}
           onOpenJob={(job) =>
@@ -2726,12 +2727,26 @@ function WorkbenchSurface({
 
       {route.page === 'intake' && canOpenProject ? (
         <ConversationalIntakeView
+          key={activeProject.id}
           locale={locale}
           project={activeProject}
           featureGroups={projectGroups}
           requirements={projectRequirements}
           screens={projectScreens}
           initialPrompt={route.initialPrompt}
+          initialFiles={route.initialFiles}
+          expectsFiles={route.expectsFiles}
+          {...(liveIntakeProjectId ? { onStageAttachment: async (file: File) => {
+            const result = await uploadProjectFiles(
+              liveIntakeProjectId, prepareChatAttachmentFiles([file]), CHAT_ATTACHMENTS_DIR, projectWorkspaceContext,
+            );
+            const path = result.uploaded[0]?.path;
+            if (!path || result.failed.length > 0) {
+              throw new Error(result.error ?? result.failed[0]?.error ??
+                (isZh ? `无法上传 ${file.name}` : `Could not upload ${file.name}`));
+            }
+            return path;
+          } } : {})}
           feishuGate={feishuGate}
           onGenerateProposal={(prompt, folder) =>
             buildIntakeProposal(
