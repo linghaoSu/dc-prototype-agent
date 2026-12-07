@@ -867,6 +867,7 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await openShare.click();
   await expect(shareInput).toHaveValue(shareUrl, { timeout: T.long });
   await page.getByRole('button', { name: /撤销链接|Revoke link/ }).click();
+  await page.getByRole('button', { name: /确认撤销|Confirm revoke/ }).click();
   await expect(shareInput).toHaveCount(0);
   await page.goto(shareUrl);
   await expect(page.getByText(/链接已失效或已撤销|This link has expired or was revoked/)).toBeVisible({ timeout: T.long });

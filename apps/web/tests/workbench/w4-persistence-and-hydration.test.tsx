@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { parseRequirementSections, requirementsContentSha, type FeishuBotConfigDto, type RequirementsConfirmRequest, type RequirementsStatusResponse } from '@open-design/contracts';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetWorkspaceContextCache } from '../../src/collab/useWorkspaceContext';
 import { WorkbenchApp } from '../../src/workbench/WorkbenchApp';
 import { mapDaemonAgentsToWorkbench } from '../../src/workbench/daemon-bridge';
@@ -55,6 +55,10 @@ function workbenchDocument(
     return null;
   };
 }
+
+beforeEach(() => {
+  window.localStorage.setItem('od.workbench.prefs.v1', JSON.stringify({ locale: 'zh' }));
+});
 
 afterEach(() => {
   cleanup();
@@ -547,7 +551,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
   });
 
   it('uses custom accessible WorkbenchDropdown without native select controls', async () => {
-    render(<WorkbenchApp disablePersistence skipRemoteHydration initialRoute={{ page: 'settings' }} />);
+    render(<WorkbenchApp disablePersistence skipRemoteHydration initialRoute={{ page: 'workbench' }} />);
 
     expect(document.querySelectorAll('select')).toHaveLength(0);
 
@@ -757,7 +761,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
       }
       if (url.includes('/conversations') && (!init?.method || init.method === 'GET')) {
         return new Response(
-          JSON.stringify({ conversations: [{ id: 'conv-live-1', title: 'Main' }] }),
+          JSON.stringify({ conversations: [{ id: 'conv-live-1', title: 'Workbench requirement · compute-quotas' }] }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }

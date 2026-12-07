@@ -19,6 +19,7 @@ export interface WorkbenchHomeViewProps {
   selectedDeptId: string;
   defaultProjectId?: string;
   pendingJobs: PendingJobItem[];
+  showProjectMetrics?: boolean;
   onSubmitPrompt: (
     projectId: string,
     prompt: string,
@@ -35,6 +36,7 @@ export function WorkbenchHomeView({
   selectedDeptId,
   defaultProjectId,
   pendingJobs,
+  showProjectMetrics = true,
   onSubmitPrompt,
   onOpenProject,
   onOpenJob,
@@ -382,7 +384,7 @@ export function WorkbenchHomeView({
                     </div>
                   </div>
 
-                  <div className="wb-row-metrics">
+                  {showProjectMetrics && <div className="wb-row-metrics">
                     <span className="wb-badge is-brand">
                       {isZh
                         ? `评审中 ${project.reviewingCount}`
@@ -404,7 +406,7 @@ export function WorkbenchHomeView({
                           : `Generating ${project.generatingCount}`}
                       </span>
                     ) : null}
-                  </div>
+                  </div>}
                 </button>
               );
             })

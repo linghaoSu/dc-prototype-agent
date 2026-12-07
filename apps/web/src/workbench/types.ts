@@ -250,6 +250,7 @@ export interface AutomationRule {
   triggerLabel: LocalizedText;
   active: boolean;
   lastRunAt: string | null;
+  lastRunResult?: LocalizedText;
   sourcePrompt?: string;
 }
 

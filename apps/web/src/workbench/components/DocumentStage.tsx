@@ -141,9 +141,9 @@ export function DocumentStage({
                 ? locale === 'en'
                   ? 'Current Draft (Read-only mirror)'
                   : '当前草稿（只读镜像）'
-                : locale === 'en'
-                  ? `Locked Baseline v${version}`
-                  : `锁定基线 v${version}`}
+                : requirement.versions.find((item) => item.version === version)?.status === 'in_review'
+                  ? locale === 'en' ? `Pending review · v${version}` : `待评审 · v${version}`
+                  : locale === 'en' ? `Confirmed · v${version}` : `已确认 · v${version}`}
             </span>
           </div>
 

@@ -50,6 +50,7 @@ export interface ContextPanelProps {
   sketchSummary?: string | null;
   isSending?: boolean;
   liveDraft?: boolean;
+  onSwitchToDraft?: () => void;
   onTriageAnnotations?: () => void;
 
   /* Unified Annotations & Comments */
@@ -124,6 +125,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
   sketchSummary = null,
   isSending = false,
   liveDraft = false,
+  onSwitchToDraft,
   onTriageAnnotations,
   comments,
   feishuCommentsStatus = 'ready',
@@ -214,7 +216,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
 
   const handleSendComposer = () => {
     const trimmed = composerText.trim();
-    if (!trimmed || isSending) return;
+    if (!trimmed || isSending || onSwitchToDraft) return;
     onSendMessage(trimmed);
     setComposerText('');
   };
@@ -438,7 +440,16 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
             )}
           </div>
 
-          <footer className="wb-composer">
+          {onSwitchToDraft ? (
+            <footer className="wb-composer">
+              <p className="wb-muted">{locale === 'en'
+                ? 'AI changes apply to the current draft.'
+                : 'AI 修改应在当前草稿中进行。'}</p>
+              <button type="button" className="wb-btn" onClick={onSwitchToDraft}>
+                {locale === 'en' ? 'Open current draft' : '打开当前草稿'}
+              </button>
+            </footer>
+          ) : <footer className="wb-composer">
             <div className="wb-composer-toolbar">
               <div className="wb-provider-select" role="group" aria-label={locale === 'en' ? 'Agent Provider' : '选择协作模型'}>
                 {AGENT_PROVIDERS.map((provider) => (
@@ -480,7 +491,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                 value={composerText}
                 onChange={(e) => setComposerText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
+                  if (!e.nativeEvent.isComposing && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                     e.preventDefault();
                     handleSendComposer();
                   }
@@ -496,6 +507,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                 type="button"
                 className="wb-btn wb-btn--primary wb-composer-send"
                 disabled={!composerText.trim() || isSending}
+                aria-keyshortcuts="Control+Enter Meta+Enter"
                 onClick={handleSendComposer}
               >
                 {isSending
@@ -507,7 +519,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                     : '发送'}
               </button>
             </div>
-          </footer>
+          </footer>}
         </div>
       ) : (
         <div className="wb-context-body wb-context-body--annotations">

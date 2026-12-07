@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WorkbenchApp } from '../../src/workbench/WorkbenchApp';
 import { matchSmartReferences } from '../../src/workbench/checkpoint-store';
 import {
@@ -16,6 +16,10 @@ import {
   promotePatternToDesignSystem,
   runRequirementVerification,
 } from '../../src/workbench/wave3-engines';
+
+beforeEach(() => {
+  window.localStorage.setItem('od.workbench.prefs.v1', JSON.stringify({ locale: 'zh' }));
+});
 
 afterEach(() => {
   cleanup();

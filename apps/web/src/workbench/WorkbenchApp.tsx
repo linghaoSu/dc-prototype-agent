@@ -157,6 +157,7 @@ import {
   createConversation,
   createProject,
   listConversations,
+  listMessages,
   listProjects,
 } from '../state/projects';
 import {
@@ -587,7 +588,7 @@ function WorkbenchSurface({
   const skipNextSaveRef = useRef(true);
   const wasResetRef = useRef(false);
   const activeRunAbortRef = useRef<AbortController | null>(null);
-  const conversationIdByProjectRef = useRef<Record<string, string>>({});
+  const conversationIdByRequirement = useRef<Record<string, string>>({});
 
   const isZh = locale === 'zh';
 
@@ -935,7 +936,14 @@ function WorkbenchSurface({
       || !liveProjects.some((project) => project.id === target.projectId)) return [];
     const triggerLabel = schedule.kind === 'hourly'
       ? { zh: '每小时', en: 'Hourly' }
-      : { zh: '定时 ' + schedule.time, en: 'Scheduled ' + schedule.time };
+      : { zh: `定时 ${schedule.time} · ${schedule.timezone}`, en: `Scheduled ${schedule.time} · ${schedule.timezone}` };
+    const runResults = {
+      queued: { zh: '排队中', en: 'Queued' },
+      running: { zh: '运行中', en: 'Running' },
+      succeeded: { zh: '成功', en: 'Succeeded' },
+      failed: { zh: '失败', en: 'Failed' },
+      canceled: { zh: '已取消', en: 'Canceled' },
+    };
     return [{
       id: routine.id,
       projectId: target.projectId,
@@ -944,6 +952,7 @@ function WorkbenchSurface({
       triggerLabel,
       active: routine.enabled,
       lastRunAt: routine.lastRun ? new Date(routine.lastRun.startedAt).toLocaleString() : null,
+      ...(routine.lastRun ? { lastRunResult: runResults[routine.lastRun.status] } : {}),
     }];
   });
 
@@ -1239,6 +1248,34 @@ function WorkbenchSurface({
     ?? projectRequirements[0]
     ?? INITIAL_REQUIREMENTS[0]!;
   const activeChatKey = skipRemoteHydration ? activeReq.id : `${activeReq.projectId}/${activeReq.id}`;
+  useEffect(() => {
+    if (!liveProjectId || !liveReqId || route.page !== 'requirement') return;
+    const controller = new AbortController();
+    const conversationTitle = `Workbench requirement · ${liveReqId}`;
+    void listConversations(liveProjectId, { workspaceContext: projectWorkspaceContext }).then(async (conversations) => {
+      const conversation = conversations.find((item) => item.title === conversationTitle);
+      if (controller.signal.aborted || !conversation) return;
+      conversationIdByRequirement.current[activeChatKey] = conversation.id;
+      const saved = await listMessages(liveProjectId, conversation.id, projectWorkspaceContext, controller.signal);
+      if (controller.signal.aborted) return;
+      setChatByReq((previous) => {
+        if (previous[activeChatKey]?.length) return previous;
+        return {
+          ...previous,
+          [activeChatKey]: saved.flatMap((message): AiChatMessage[] => {
+            if (message.role !== 'user' && message.role !== 'assistant') return [];
+            return [{
+              id: message.id, role: message.role,
+              author: message.role === 'user' ? (isZh ? '我' : 'You') : `${DESIGN_LOOM_PRODUCT.name} AI`,
+              text: message.content,
+              createdAt: new Date(message.createdAt).toLocaleString(locale),
+            }];
+          }),
+        };
+      });
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [activeChatKey, isZh, liveProjectId, liveReqId, locale, projectWorkspaceContext, route.page]);
   const detailError = requirementLoadError?.projectId === liveProjectId && requirementLoadError.reqId === liveReqId
     ? requirementLoadError.message : null;
 
@@ -1566,7 +1603,7 @@ function WorkbenchSurface({
   }
 
   const connectedAgentsCount = useMemo(
-    () => agents.filter((a) => a.status === 'connected').length,
+    () => agents.filter((a) => a.status === 'connected' && !a.authUnverified).length,
     [agents],
   );
 
@@ -1668,7 +1705,7 @@ function WorkbenchSurface({
       const originalStatus = currentDetail.status;
       const mode = route.page === 'requirement' && route.mode === 'prototype' ? 'design' : 'author';
       const priorMessages = chatByReq[activeChatKey] ?? [];
-      const assistantMsgId = `msg_${Date.now().toString(36)}_live`;
+      const assistantMsgId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}_live`;
 
       setIsSending(true);
       setChatByReq((prev) => ({
@@ -1698,20 +1735,17 @@ function WorkbenchSurface({
           }, controller.signal);
           if (controller.signal.aborted) return;
           setRequirementRefresh((value) => value + 1);
-          let conversationId = conversationIdByProjectRef.current[targetProjectId] ?? null;
+          let conversationId = conversationIdByRequirement.current[activeChatKey] ?? null;
           if (!conversationId) {
-            const existing = await listConversations(targetProjectId, { workspaceContext: projectWorkspaceContext }).catch(() => []);
+            const conversationTitle = `Workbench requirement · ${targetReq.id}`;
+            const options = { workspaceContext: projectWorkspaceContext, throwOnError: true };
+            const existing = await listConversations(targetProjectId, options);
             if (controller.signal.aborted) return;
-            if (existing.length > 0) {
-              conversationId = existing[0]!.id;
-            } else {
-              const created = await createConversation(targetProjectId, targetReq.title.zh, { workspaceContext: projectWorkspaceContext }).catch(() => null);
-              if (controller.signal.aborted) return;
-              conversationId = created?.id ?? null;
-            }
-            if (conversationId) {
-              conversationIdByProjectRef.current[targetProjectId] = conversationId;
-            }
+            conversationId = existing.find((item) => item.title === conversationTitle)?.id
+              ?? (await createConversation(targetProjectId, conversationTitle, options))?.id ?? null;
+            if (controller.signal.aborted) return;
+            if (!conversationId) throw new Error(isZh ? '无法打开需求对话' : 'Could not open the requirement conversation');
+            conversationIdByRequirement.current[activeChatKey] = conversationId;
           }
 
           let streamedText = '';
@@ -1725,6 +1759,7 @@ function WorkbenchSurface({
             prompt: promptText,
             priorMessages,
             attachmentPaths,
+            assistantMessageId: assistantMsgId,
             reqId: targetReq.id,
             mode,
             locale,
@@ -1818,6 +1853,7 @@ function WorkbenchSurface({
 
   const handleSendAiMessage = useCallback(
     (text: string) => {
+      if (route.page !== 'requirement' || route.version !== 'draft') return;
       const userMsg: AiChatMessage = {
         id: `usr_${Date.now().toString(36)}`,
         role: 'user',
@@ -1829,9 +1865,6 @@ function WorkbenchSurface({
         ...prev,
         [activeChatKey]: [...(prev[activeChatKey] ?? []), userMsg],
       }));
-      if (route.page === 'requirement' && route.version !== 'draft') {
-        navigate({ ...route, version: 'draft' });
-      }
       if (!skipRemoteHydration) {
         dispatchLiveAiRun(text, text.slice(0, 32));
         return;
@@ -1847,7 +1880,6 @@ function WorkbenchSurface({
       dispatchLiveAiRun,
       isZh,
       route,
-      navigate,
       pushNotice,
       skipRemoteHydration,
     ],
@@ -2566,12 +2598,15 @@ function WorkbenchSurface({
       locale={locale}
       theme={theme}
       route={route}
-      departments={departments}
+      departments={departments.filter((department) => skipRemoteHydration || projects.some((project) => project.deptId === department.id))}
       selectedDeptId={selectedDeptId}
       activeProjectId={activeProject.id}
       breadcrumbs={breadcrumbs}
       feishuGate={feishuGate}
       connectedAgentsCount={connectedAgentsCount}
+      unverifiedAgentsCount={agents.filter((agent) => agent.authUnverified).length}
+      {...(route.page === 'project' || route.page === 'intake' || route.page === 'requirement'
+        ? { projectFeishuConfigured: Boolean(activeProject.feishuTarget) } : {})}
       totalAgentsCount={3}
       legacyHref="?legacy=1"
       notices={notices}
@@ -2589,6 +2624,7 @@ function WorkbenchSurface({
           selectedDeptId={selectedDeptId}
           defaultProjectId={activeProject.id}
           pendingJobs={pendingJobs}
+          showProjectMetrics={skipRemoteHydration}
           onSubmitPrompt={async (projectId: string, prompt: string, attachments: WorkbenchComposerAttachment[]) => {
             const initialFiles = attachments.map(({ file }) => file);
             if (
@@ -2883,6 +2919,7 @@ function WorkbenchSurface({
                   enabled: false,
                 });
                 replaceLiveRoutine(routine);
+                pushNotice('success', isZh ? '规则已创建，当前处于停用状态。' : 'Rule created and paused.');
               });
             }
             setRules((prev) => [
@@ -2942,6 +2979,7 @@ function WorkbenchSurface({
         <SettingsView
           locale={locale}
           initialSection={route.section}
+          onSelectSection={(section) => navigate({ ...route, section })}
           agents={agents}
           feishuGate={feishuGate}
           {...(!skipRemoteHydration ? {
@@ -3112,7 +3150,7 @@ function WorkbenchSurface({
                   projectId: activeProject.id,
                   reqId,
                   mode: activeMode === 'compare' ? 'compare' : 'prototype',
-                  version: activeVersion,
+                  version: reqId === activeReq.id ? activeVersion : 'draft',
                   screenId,
                   contextTab: activeContextTab,
                 });
@@ -3124,7 +3162,7 @@ function WorkbenchSurface({
                   projectId: activeProject.id,
                   reqId: hl.reqId,
                   mode: 'document',
-                  version: activeVersion,
+                  version: hl.reqId === activeReq.id ? activeVersion : 'draft',
                   contextTab: activeContextTab,
                 });
               }}
@@ -3476,6 +3514,7 @@ function WorkbenchSurface({
                 onAgentProviderChange={setActiveAgent}
                 onSendMessage={handleSendAiMessage}
                 isSending={isSending}
+                {...(activeVersion === 'draft' ? {} : { onSwitchToDraft: () => navigate({ ...route, version: 'draft', contextTab: 'ai' }) })}
                 onRollback={handleRollback}
                 onOpenSketch={() => setSketchModalOpen(true)}
                 sketchSummary={pendingSketchSummary}
@@ -3584,7 +3623,9 @@ function WorkbenchSurface({
           key={`${currentDetail.item.projectId}/${currentDetail.item.id}`}
           projectId={currentDetail.item.projectId}
           reqId={currentDetail.item.id}
-          screenId={activeScreen?.projectId === currentDetail.item.projectId ? activeScreen.id : undefined}
+          screenId={activeScreen?.projectId === currentDetail.item.projectId
+            && (route.page === 'requirement' && route.screenId === activeScreen.id
+              || activeLinkedScreens.some((screen) => screen.id === activeScreen.id)) ? activeScreen.id : undefined}
           screens={projectScreens}
           title={currentDetail.item.title[locale]}
           locale={locale}

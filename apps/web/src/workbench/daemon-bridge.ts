@@ -67,6 +67,7 @@ export function mapDaemonAgentsToWorkbench(
       id: providerId,
       name: AGENT_DISPLAY_NAME[providerId],
       status,
+      ...(status === 'connected' && match?.authStatus !== 'ok' ? { authUnverified: true } : {}),
       ...(accountLabel ? { accountLabel } : {}),
     };
   });
@@ -91,7 +92,7 @@ export function mapDaemonProjectsToWorkbench(
     return {
       id: remote.id,
       name: prev?.name ?? { zh: label, en: label },
-      deptId: prev?.deptId ?? 'dept-cloud',
+      deptId: prev?.deptId ?? '',
       repoSlug: prev?.repoSlug ?? (label.toLowerCase().replace(/[^a-z0-9-]+/g, '-') || remote.id),
       feishuTarget: prev?.feishuTarget ?? null,
       reviewingCount: prev?.reviewingCount ?? 0,
@@ -203,6 +204,7 @@ export interface RunWorkbenchAiOptions {
   prompt: string;
   priorMessages: readonly AiChatMessage[];
   attachmentPaths?: string[];
+  assistantMessageId?: string;
   reqId: string;
   mode: 'author' | 'design';
   locale: WorkbenchLocale;
@@ -223,6 +225,7 @@ export async function runWorkbenchAiViaDaemon({
   prompt,
   priorMessages,
   attachmentPaths,
+  assistantMessageId,
   reqId,
   mode,
   locale,
@@ -258,6 +261,7 @@ export async function runWorkbenchAiViaDaemon({
     projectId,
     ...(workspaceContext ? { workspaceContext } : {}),
     conversationId: conversationId ?? null,
+    ...(assistantMessageId ? { assistantMessageId } : {}),
     history,
     ...(attachmentPaths?.length ? { attachments: attachmentPaths } : {}),
     signal,

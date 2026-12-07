@@ -1639,18 +1639,21 @@
   align-items: flex-start;
   gap: 6px;
   text-align: left;
-  cursor: pointer;
 }
 
-.wb-userflow-node:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--bg-subtle);
+.wb-userflow-open {
+  color: var(--text-strong);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  font-weight: 600;
 }
 
 .wb-userflow-edges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
 }
 
 .wb-verification-card {
@@ -4036,6 +4039,19 @@
 .wb-modal--share {
   max-width: 560px;
 }
+
+dialog.wb-modal--share {
+  position: fixed;
+  inset: 0;
+  width: min(calc(100% - 2rem), 560px);
+  max-height: calc(100% - 2rem);
+  margin: auto;
+  overflow: auto;
+  color: var(--text);
+}
+
+dialog.wb-modal--share:not([open]) { display: none; }
+dialog.wb-modal--share::backdrop { background: rgb(0 0 0 / 42%); }
 
 .wb-modal-subtitle,
 .wb-modal-hint {

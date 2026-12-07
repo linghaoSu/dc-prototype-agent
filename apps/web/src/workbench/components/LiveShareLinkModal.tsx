@@ -16,6 +16,8 @@ interface LiveShareLinkModalProps {
   onClose: () => void;
 }
 
+const ALL_PAGES = '__all_pages__';
+
 export function LiveShareLinkModal({ projectId, reqId, screenId, screens, title, locale, refreshKey, onClose }: LiveShareLinkModalProps) {
   const isZh = locale === 'zh';
   const [links, setLinks] = useState<ShareLinkDto[] | null>(null);
@@ -27,6 +29,8 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, title,
   const [copied, setCopied] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const mutation = useRef(false);
   const activeLink = links?.find((link) => link.id === activeId) ?? links?.[0];
   const shareUrl = activeLink ? `${window.location.origin}/share/${encodeURIComponent(activeLink.token)}` : '';
@@ -34,6 +38,17 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, title,
   const accessLabel = isZh ? '访问权限' : 'Access';
   const expiryLabel = isZh ? '链接有效期' : 'Link expiry';
   const linksLabel = isZh ? '已创建的链接' : 'Existing links';
+  const scopeSelected = screens.length === 0 || Boolean(selectedScreen);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialog?.showModal();
+    return () => {
+      dialog?.close();
+      trigger?.focus();
+    };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -63,9 +78,11 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, title,
   }
 
   function createLink() {
+    if (!scopeSelected) return;
+    const previewPage = selectedScreen && selectedScreen !== ALL_PAGES ? selectedScreen : undefined;
     void mutate(async () => {
       const { shareLink } = await createWorkbenchShareLink(projectId, {
-        reqId, ...(selectedScreen ? { screenId: selectedScreen } : {}), access, ttlHours: days * 24,
+        reqId, ...(previewPage ? { screenId: previewPage } : {}), access, ttlHours: days * 24,
         ...(access === 'public' && publishPreview ? { publishPreview: true } : {}),
       });
       setLinks((existing) => [shareLink, ...(existing ?? []).filter((item) => item.id !== shareLink.id)]);
@@ -78,13 +95,13 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, title,
       await revokeWorkbenchShareLink(projectId, link.id);
       setLinks((existing) => existing?.filter((item) => item.id !== link.id) ?? []);
       setActiveId('');
+      setConfirmRevoke(null);
     });
   }
 
   return (
-    <div className="wb-modal-backdrop" role="presentation" onClick={onClose}>
-      <div className="wb-modal wb-modal--share" role="dialog" aria-modal="true" aria-labelledby="wb-live-share-title"
-        onClick={(event) => event.stopPropagation()}>
+    <dialog ref={dialogRef} className="wb-modal wb-modal--share" aria-labelledby="wb-live-share-title"
+      onCancel={(event) => { event.preventDefault(); onClose(); }}>
         <header className="wb-modal-header">
           <div>
             <h3 id="wb-live-share-title" className="wb-modal-title">{isZh ? '分享工作台链接' : 'Share Workbench link'}</h3>
@@ -97,7 +114,8 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, title,
             <span>{screenLabel}</span>
             <WorkbenchDropdown ariaLabel={screenLabel} value={selectedScreen} onChange={setSelectedScreen} disabled={pending}
               options={[
-                { value: '', label: isZh ? '全部页面' : 'All pages' },
+                { value: '', label: isZh ? '请选择分享范围' : 'Select pages to share', disabled: true },
+                { value: ALL_PAGES, label: isZh ? '全部业务原型页面' : 'All business prototype pages' },
                 ...screens.map((screen) => ({ value: screen.id, label: screen.name[locale] })),
               ]} />
           </div>
@@ -133,7 +151,7 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, title,
             <div className="wb-modal-field">
               <span>{linksLabel}</span>
               <WorkbenchDropdown ariaLabel={linksLabel} value={activeLink.id}
-                onChange={(id) => { setActiveId(id); setCopied(false); }}
+                onChange={(id) => { setActiveId(id); setCopied(false); setConfirmRevoke(null); }}
                 options={(links ?? []).map((link) => ({
                   value: link.id,
                   label: [link.access === 'team' ? (isZh ? '团队' : 'Team') : (isZh ? '公开' : 'Public'),
@@ -149,15 +167,33 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, title,
             </div>
           </>
         )}
+        {activeLink && confirmRevoke === activeLink.id && (
+          <p role="status" className="wb-modal-hint">
+            {isZh ? '撤销后，现有链接将立即失效。' : 'Revoking this link makes it stop working immediately.'}
+          </p>
+        )}
         <footer className="wb-modal-footer">
-          {activeLink ? <button type="button" className="wb-btn" disabled={pending} onClick={() => revokeLink(activeLink)}>
-            {isZh ? '撤销链接' : 'Revoke link'}
-          </button> : <span />}
-          <button type="button" className="wb-btn wb-btn--primary" onClick={createLink} disabled={pending || links === null}>
-            {isZh ? '创建链接' : 'Create link'}
-          </button>
+          {activeLink && confirmRevoke === activeLink.id ? (
+            <>
+              <button type="button" className="wb-btn" disabled={pending} onClick={() => setConfirmRevoke(null)}>
+                {isZh ? '取消撤销' : 'Cancel revoke'}
+              </button>
+              <button type="button" className="wb-btn wb-btn--primary" disabled={pending} onClick={() => revokeLink(activeLink)}>
+                {isZh ? '确认撤销' : 'Confirm revoke'}
+              </button>
+            </>
+          ) : (
+            <>
+              {activeLink ? <button type="button" className="wb-btn" disabled={pending} onClick={() => setConfirmRevoke(activeLink.id)}>
+                {isZh ? '撤销链接' : 'Revoke link'}
+              </button> : <span />}
+              <button type="button" className="wb-btn wb-btn--primary" onClick={createLink}
+                disabled={pending || links === null || !scopeSelected}>
+                {isZh ? '创建链接' : 'Create link'}
+              </button>
+            </>
+          )}
         </footer>
-      </div>
-    </div>
+    </dialog>
   );
 }
