@@ -695,7 +695,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
       fireEvent.click(screen.getByRole('button', { name: '放置图钉' }));
       fireEvent.click(screen.getByRole('button', { name: '在此处放置图钉' }));
       const request = sendToFrame.mock.calls.map(([message]) => message)
-        .findLast((message) => message?.type === 'od:workbench-pin-place');
+        .filter((message) => message?.type === 'od:workbench-pin-place').at(-1);
       expect(request).toBeTruthy();
       sendFromFrame({
         type: 'od:workbench-pin-point', request: request.request,
