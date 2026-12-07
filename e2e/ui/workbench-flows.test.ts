@@ -175,7 +175,9 @@ clusterTest('persists Workbench settings and previews an imported project throug
         });
         expect(updatedFile.ok(), await updatedFile.text()).toBeTruthy();
         await expect(canvas.getByText('2 页面 · 1 流转', { exact: true })).toBeVisible({ timeout: T.long });
-        await expect(canvas.getByText('index.html → details.html（查看服务详情）', { exact: true })).toBeVisible();
+        const from = canvas.getByRole('article').filter({ has: canvas.getByRole('button', { name: 'index.html', exact: true }) });
+        await expect(from.getByText('查看服务详情', { exact: true })).toBeVisible();
+        await expect(from.getByRole('button', { name: 'details.html', exact: true })).toBeVisible();
       });
       await clusterTest.step('publish and revoke an anonymous snapshot of a confirmed requirement and prototype', async () => {
         const visitor = await browser.newContext({ baseURL: runtime.webUrl });
@@ -194,6 +196,10 @@ clusterTest('persists Workbench settings and previews an imported project throug
           'x-od-workspace-member-id': team.workspaceMemberId,
         };
         const { sharePath, projectPath, linkId } = await verifyTeamShare(page, testInfo, teamId, workspaceHeaders, teamHeaders);
+        const personalConversation = await page.request.post(`${projectPath}/requirements/models/assistant-conversation`, { headers: teamHeaders });
+        expect(personalConversation.ok(), await personalConversation.text()).toBeTruthy();
+        const { conversationId } = await personalConversation.json() as { conversationId: string };
+        const assistantMessages = `${projectPath}/conversations/${conversationId}/messages`;
         const reviewer = await browser.newContext({ baseURL: runtime.webUrl, locale: 'zh-CN' });
         let scopedPreviewUrl: string | null = null;
         try {
@@ -203,6 +209,20 @@ clusterTest('persists Workbench settings and previews an imported project throug
           await reviewerPage.goto(`${AUTH_LOGIN_PATH}?next=${encodeURIComponent(sharePath)}`);
           const reviewerSession = await reviewer.request.get('/api/auth/me');
           expect(await reviewerSession.json()).toMatchObject({ principal: { kind: 'user', hubUserId: String(reviewerId) } });
+          const reviewerDirectory = await reviewer.request.get('/api/workspace/directory');
+          expect(reviewerDirectory.ok()).toBeTruthy();
+          const reviewerTeam = (await reviewerDirectory.json() as WorkspaceDirectoryResponse).items.find((item) => item.workspaceId === team.workspaceId);
+          if (!reviewerTeam) throw new Error('The reviewer has no team workspace membership');
+          const reviewerHeaders = {
+            ...teamHeaders,
+            'x-od-workspace-member-id': reviewerTeam.workspaceMemberId,
+          };
+          const reviewerConversations = await reviewer.request.get(`${projectPath}/conversations`, { headers: reviewerHeaders });
+          expect(reviewerConversations.ok(), await reviewerConversations.text()).toBeTruthy();
+          expect(await reviewerConversations.json()).not.toMatchObject({
+            conversations: expect.arrayContaining([expect.objectContaining({ id: conversationId })]),
+          });
+          expect((await reviewer.request.get(assistantMessages, { headers: reviewerHeaders })).status()).toBe(404);
           const resolved = await reviewer.request.get(`/api${sharePath}`);
           expect(resolved.ok(), await resolved.text()).toBeTruthy();
           const shared = await resolved.json() as ShareLinkResolveResponse;

@@ -135,10 +135,14 @@ export function registerProjectConversationRoutes(app: Express, ctx: RegisterPro
   const authorizeProjectRequest: AuthorizeProjectRequest =
     ctx.authorizeProjectRequest ?? (async () => true);
   const conversationOwnership = ctx.conversationOwnership ?? OPEN_CONVERSATION_OWNERSHIP_GATE;
-  const getRoutableConversation = (projectId: string, conversationId: string) => {
+  const canReadConversation = (req: Request, conversation: { id: string; owner?: { userId: string } | null }) => {
+    if (!/^workbench-[a-f0-9]{40}$/u.test(conversation.id)) return true;
+    return (conversation.owner?.userId ?? null) === (conversationOwnership.requester(req)?.userId ?? null);
+  };
+  const getRoutableConversation = (req: Request, projectId: string, conversationId: string) => {
     if (isProjectCommentAnchorConversationId(conversationId)) return null;
     const conversation = getConversation(db, conversationId);
-    return conversation?.projectId === projectId ? conversation : null;
+    return conversation?.projectId === projectId && canReadConversation(req, conversation) ? conversation : null;
   };
 
   const withoutDeliveryClaims = (message: Record<string, unknown>) => {
@@ -163,7 +167,8 @@ export function registerProjectConversationRoutes(app: Express, ctx: RegisterPro
       return res.status(404).json({ error: 'project not found' });
     }
     if (!await authorizeProjectRequest(req, res, req.params.id, { mode: 'read' })) return;
-    res.json({ conversations: conversationOwnership.withOwners(req.params.id, listConversations(db, req.params.id)) });
+    const conversations = conversationOwnership.withOwners(req.params.id, listConversations(db, req.params.id));
+    res.json({ conversations: conversations.filter((conversation) => canReadConversation(req, conversation)) });
   });
 
   app.post('/api/projects/:id/conversations', async (req, res) => {
@@ -190,7 +195,7 @@ export function registerProjectConversationRoutes(app: Express, ctx: RegisterPro
         : null;
     const sourceConversation =
       typeof seedFromConversationId === 'string' && seedFromConversationId
-        ? getRoutableConversation(req.params.id, seedFromConversationId)
+        ? getRoutableConversation(req, req.params.id, seedFromConversationId)
         : null;
     // Keep accepting full snapshots from older clients. Current clients copy
     // persisted history first and retry with one compact fallback message only
@@ -354,7 +359,7 @@ export function registerProjectConversationRoutes(app: Express, ctx: RegisterPro
       req.params.id,
       { mode: 'write', capability: 'writeFiles' },
     )) return;
-    const conv = getRoutableConversation(req.params.id, req.params.cid);
+    const conv = getRoutableConversation(req, req.params.id, req.params.cid);
     if (!conv) {
       return res.status(404).json({ error: 'not found' });
     }
@@ -377,7 +382,7 @@ export function registerProjectConversationRoutes(app: Express, ctx: RegisterPro
       req.params.id,
       { mode: 'write', capability: 'writeFiles' },
     )) return;
-    const conv = getRoutableConversation(req.params.id, req.params.cid);
+    const conv = getRoutableConversation(req, req.params.id, req.params.cid);
     if (!conv) {
       return res.status(404).json({ error: 'not found' });
     }
@@ -393,7 +398,7 @@ export function registerProjectConversationRoutes(app: Express, ctx: RegisterPro
 
   app.get('/api/projects/:id/conversations/:cid/messages', async (req, res) => {
     if (!await authorizeProjectRequest(req, res, req.params.id, { mode: 'read' })) return;
-    const conv = getRoutableConversation(req.params.id, req.params.cid);
+    const conv = getRoutableConversation(req, req.params.id, req.params.cid);
     if (!conv) {
       return res.status(404).json({ error: 'conversation not found' });
     }
@@ -730,7 +735,7 @@ export function registerProjectConversationRoutes(app: Express, ctx: RegisterPro
       req.params.id,
       { mode: 'write', capability: 'writeFiles' },
     )) return;
-    const conv = getRoutableConversation(req.params.id, req.params.cid);
+    const conv = getRoutableConversation(req, req.params.id, req.params.cid);
     if (!conv) {
       return res.status(404).json({ error: 'conversation not found' });
     }

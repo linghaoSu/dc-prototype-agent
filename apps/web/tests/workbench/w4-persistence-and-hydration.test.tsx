@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { parseRequirementSections, requirementsContentSha, type FeishuBotConfigDto, type RequirementsConfirmRequest, type RequirementsStatusResponse } from '@open-design/contracts';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetWorkspaceContextCache } from '../../src/collab/useWorkspaceContext';
 import { WorkbenchApp } from '../../src/workbench/WorkbenchApp';
@@ -680,14 +680,17 @@ describe('Wave 4A persistence & daemon hydration', () => {
     const pinFrame = screen.getByTitle(file) as HTMLIFrameElement;
     const frameWindow = pinFrame.contentWindow!;
     const nonce = new URL(pinFrame.src).searchParams.get('odWorkbenchPins');
+    const sendToFrame = vi.fn();
+    const port = { postMessage: sendToFrame, close: vi.fn(), onmessage: null as ((event: MessageEvent) => void) | null };
     const sendFromFrame = (message: Record<string, unknown>) => {
-      fireEvent(window, new MessageEvent('message', {
-        origin: 'null', source: frameWindow, data: { ...message, nonce },
-      }));
+      act(() => port.onmessage?.(new MessageEvent('message', { data: { ...message, nonce } })));
     };
-    const sendToFrame = vi.spyOn(frameWindow, 'postMessage');
     fireEvent.load(pinFrame);
-    sendFromFrame({ type: 'od:workbench-pin-ready' });
+    const ready = new MessageEvent('message', {
+      origin: 'null', source: frameWindow, data: { type: 'od:workbench-pin-ready', nonce },
+    });
+    Object.defineProperty(ready, 'ports', { value: [port] });
+    fireEvent(window, ready);
     const placePin = () => {
       fireEvent.click(screen.getByRole('button', { name: '放置图钉' }));
       fireEvent.click(screen.getByRole('button', { name: '在此处放置图钉' }));

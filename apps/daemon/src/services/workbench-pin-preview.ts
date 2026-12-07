@@ -7,8 +7,9 @@ const PIN_PREVIEW_BRIDGE = String.raw`
 (() => {
   const nonce = document.currentScript.getAttribute('data-od-workbench-pin-bridge');
   let anchors = [];
+  let channel = null;
   let scheduled = false;
-  const send = data => window.parent.postMessage({ ...data, nonce }, '*');
+  const send = data => channel?.postMessage({ ...data, nonce });
   const tag = element => element.tagName.toLowerCase();
   const bound = number => Math.max(0, Math.min(1, number));
 
@@ -72,20 +73,26 @@ const PIN_PREVIEW_BRIDGE = String.raw`
     });
   }
 
-  window.addEventListener('message', event => {
-    if (event.source !== window.parent) return;
+  function receive(event) {
     const data = event.data;
-    if (data?.type === 'od:workbench-pin-probe') {
-      send({ type: 'od:workbench-pin-ready' });
-    } else if (data?.nonce !== nonce) {
-      return;
-    } else if (data.type === 'od:workbench-pin-track' && Array.isArray(data.anchors)) {
+    if (data?.nonce !== nonce) return;
+    if (data.type === 'od:workbench-pin-track' && Array.isArray(data.anchors)) {
       anchors = data.anchors.slice(0, 500);
       report();
     } else if (data?.type === 'od:workbench-pin-place' && Number.isFinite(data.x) && Number.isFinite(data.y)) {
       const anchor = anchorAt(bound(data.x / 100) * (innerWidth - 1), bound(data.y / 100) * (innerHeight - 1));
       send({ type: 'od:workbench-pin-point', request: data.request, anchor });
     }
+  }
+
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent || event.data?.type !== 'od:workbench-pin-probe') return;
+    channel?.close();
+    anchors = [];
+    const ports = new MessageChannel();
+    channel = ports.port1;
+    channel.onmessage = receive;
+    window.parent.postMessage({ type: 'od:workbench-pin-ready', nonce }, '*', [ports.port2]);
   });
   addEventListener('scroll', report, true);
   addEventListener('resize', report);

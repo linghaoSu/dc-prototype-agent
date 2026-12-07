@@ -37,7 +37,7 @@ export function useWorkbenchPinGeometry(sourceUrl: string | null, pins: readonly
   const frame = useRef<HTMLIFrameElement>(null);
   const [positions, setPositions] = useState<{ frameKey: string | null; values: Map<string, Point> } | null>(null);
   const serial = useRef(0);
-  const ready = useRef<string | null>(null);
+  const channel = useRef<MessagePort | null>(null);
   const [readyFrame, setReadyFrame] = useState<string | null>(null);
   const placement = useRef<{
     request: number;
@@ -52,10 +52,10 @@ export function useWorkbenchPinGeometry(sourceUrl: string | null, pins: readonly
   const currentAnchors = useRef(wireAnchors);
 
   const sync = useCallback(() => {
-    if (!nonce || ready.current !== nonce) return;
-    frame.current?.contentWindow?.postMessage({
+    if (!nonce) return;
+    channel.current?.postMessage({
       type: 'od:workbench-pin-track', nonce, anchors: JSON.parse(currentAnchors.current),
-    }, '*');
+    });
   }, [nonce]);
 
   useEffect(() => {
@@ -69,7 +69,8 @@ export function useWorkbenchPinGeometry(sourceUrl: string | null, pins: readonly
   }, []);
 
   const load = useCallback(() => {
-    ready.current = null;
+    channel.current?.close();
+    channel.current = null;
     setReadyFrame(null);
     setPositions(null);
     cancelPendingPlacement();
@@ -77,17 +78,9 @@ export function useWorkbenchPinGeometry(sourceUrl: string | null, pins: readonly
   }, [cancelPendingPlacement, nonce]);
 
   useEffect(() => {
-    function receive(event: MessageEvent) {
-      if (!nonce || event.source !== frame.current?.contentWindow || event.origin !== 'null') return;
+    function receiveGeometry(event: MessageEvent) {
       const data = event.data;
       if (data?.nonce !== nonce) return;
-      if (data.type === 'od:workbench-pin-ready') {
-        ready.current = nonce;
-        setReadyFrame(nonce);
-        sync();
-        return;
-      }
-      if (ready.current !== nonce) return;
       if (data?.type === 'od:workbench-pin-point' && placement.current?.request === data.request) {
         const current = placement.current;
         if (!current) return;
@@ -104,17 +97,31 @@ export function useWorkbenchPinGeometry(sourceUrl: string | null, pins: readonly
       }
       setPositions({ frameKey, values });
     }
-    window.addEventListener('message', receive);
+    function connect(event: MessageEvent) {
+      if (!nonce || event.source !== frame.current?.contentWindow || event.origin !== 'null'
+        || event.data?.type !== 'od:workbench-pin-ready' || event.data.nonce !== nonce || event.ports.length !== 1) return;
+      const requested = event.ports[0]!;
+      channel.current?.close();
+      requested.onmessage = (message) => {
+        if (channel.current === requested) receiveGeometry(message);
+      };
+      channel.current = requested;
+      setReadyFrame(nonce);
+      sync();
+    }
+    window.addEventListener('message', connect);
     load();
     return () => {
-      window.removeEventListener('message', receive);
+      window.removeEventListener('message', connect);
       cancelPendingPlacement();
+      channel.current?.close();
+      channel.current = null;
     };
   }, [cancelPendingPlacement, frameKey, load, nonce, sync]);
 
   function place(point: Point, finish: (anchor?: WorkbenchPinAnchorDto) => void) {
-    const target = frame.current?.contentWindow;
-    if (!target || !nonce || ready.current !== nonce) {
+    const target = channel.current;
+    if (!target || !nonce) {
       finish();
       return;
     }
@@ -125,7 +132,7 @@ export function useWorkbenchPinGeometry(sourceUrl: string | null, pins: readonly
       finish();
     }, 1800);
     placement.current = { request, finish, timer };
-    target.postMessage({ type: 'od:workbench-pin-place', nonce, request, ...point }, '*');
+    target.postMessage({ type: 'od:workbench-pin-place', nonce, request, ...point });
   }
 
   function pointFor(pin: PinGeometry): Point | undefined {
