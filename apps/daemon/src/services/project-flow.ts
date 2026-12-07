@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import {
-  normalizePrototypeStateReference, parseSpecSnapshotRefs, SPEC_DOC_SKILL_ID,
+  classifyProjectFiles, normalizePrototypeStateReference, parseSpecSnapshotRefs, SPEC_DOC_SKILL_ID,
   type ProjectFlowResponse, type ProjectFlowLayout, type ProjectFlowLayoutRequest,
   type ProjectFlowSyncRequest, type ProjectFlowSyncResponse, type ProjectFlowEdgeRequest,
   type PrototypeStateReference, type ProjectFlowNode, type SpecSnapshotRef,
@@ -189,7 +189,11 @@ export function createProjectFlowService(deps: ProjectFlowServiceDeps) {
     const metadata = await read(ctx, FLOW_FILE, true), document = decodeDocument(metadata);
     const files = await deps.listFiles(deps.projectsRoot, ctx.projectId, { metadata: ctx.metadata, actor: ctx.actor });
     const pages: FlowSourcePage[] = [], docs: FlowSourcePage[] = [];
-    const htmlFiles = files.filter(file => /\.html?$/i.test(file.name)).sort((a, b) => a.name.localeCompare(b.name));
+    const outline = classifyProjectFiles(files);
+    const excluded = new Set<string>(Array.from(outline).filter(([, entry]) =>
+      entry.kind === 'asset' || entry.kind === 'attachment' || entry.kind === 'system').map(([name]) => name));
+    const htmlFiles = files.filter(file => /\.html?$/i.test(file.name) && !excluded.has(file.name))
+      .sort((a, b) => a.name.localeCompare(b.name));
     if (htmlFiles.length > FLOW_MAX_HTML_FILES) throw badRequest('Flow page count exceeds the limit.');
     const diagrams = new Set(htmlFiles.filter(file => file.artifactKind === 'diagram' || file.artifactManifest?.kind === 'diagram').map(file => file.name));
     for (const file of htmlFiles) {
@@ -219,7 +223,7 @@ export function createProjectFlowService(deps: ProjectFlowServiceDeps) {
     // References and authored navigation must not turn a known business
     // document or diagram back into an interactive prototype. Old captures
     // remain retired nodes below, with no capturable source.
-    const nonPrototypeFiles = new Set([...diagrams, ...docs.map(doc => doc.file)]);
+    const nonPrototypeFiles = new Set([...excluded, ...diagrams, ...docs.map(doc => doc.file)]);
     discovered.nodes = discovered.nodes.filter(node => !nonPrototypeFiles.has(node.file));
     const prototypeIds = new Set(discovered.nodes.map(node => node.id));
     discovered.edges = discovered.edges.filter(edge => prototypeIds.has(edge.from) && (edge.to === null || prototypeIds.has(edge.to)));
@@ -228,6 +232,7 @@ export function createProjectFlowService(deps: ProjectFlowServiceDeps) {
     // Retain a captured node after its source/state was removed so the canvas
     // can explain the broken reference and retain its authored position.
     for (const fact of Object.values(document.captures)) {
+      if (excluded.has(fact.ref.file)) continue;
       if (verified(ctx, fact) && !retiredIds.has(fact.ref.id) && !discovered.nodes.some(node => node.id === fact.ref.id)) {
         if (discovered.nodes.length >= FLOW_MAX_NODES) throw badRequest('Flow state count exceeds the limit.');
         discovered.nodes.push({ ...fact.ref, title: fact.ref.file.split('/').at(-1)!, declared: false });

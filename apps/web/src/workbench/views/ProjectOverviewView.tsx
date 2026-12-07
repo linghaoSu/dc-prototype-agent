@@ -63,8 +63,12 @@ function FeatureGroupEditor({ locale, group, onSave, onClose }: {
     <form
       className="wb-panel-card"
       aria-label={group ? (isZh ? '重命名分组' : 'Rename Group') : (isZh ? '新建分组' : 'New Group')}
+      aria-describedby="wb-feature-group-instructions"
       onSubmit={submit}
     >
+      <p id="wb-feature-group-instructions" className="wb-muted">{isZh
+        ? '分组用于整理需求。填写任一名称即可，留空的语言会沿用已填写的名称。'
+        : 'Groups organize requirements. Enter a name in either language. The other language uses the same name if left blank.'}</p>
       <label className="wb-field">
         <span className="wb-field-label">{isZh ? '中文名称' : 'Chinese Name'}</span>
         <input
@@ -189,6 +193,9 @@ export function ProjectOverviewView({
 
   const firstScreen = screens.find(({ id }) => id === 'index.html') ?? screens[0];
   const firstReq = requirements[0];
+  const reviewingCount = requirements.filter((item) => item.status === 'in_review').length;
+  const outdatedCount = screens.filter((screen) => screen.status === 'outdated').length;
+  const flowNodes = new Map(userFlow?.nodes.map((node) => [node.screenId, node]) ?? []);
 
   const handleSaveFeishuTarget = () => {
     const trimmedSpace = spaceNameInput.trim();
@@ -226,16 +233,16 @@ export function ProjectOverviewView({
             <span>·</span>
             <span>
               {isZh
-                ? `评审中 ${project.reviewingCount}`
-                : `Reviewing ${project.reviewingCount}`}
+                ? `评审中 ${reviewingCount}`
+                : `Reviewing ${reviewingCount}`}
             </span>
-            {project.outdatedScreensCount > 0 ? (
+            {outdatedCount > 0 ? (
               <>
                 <span>·</span>
                 <span style={{ color: 'var(--red)' }}>
                   {isZh
-                    ? `${project.outdatedScreensCount} 个原型待同步`
-                    : `${project.outdatedScreensCount} outdated screens`}
+                    ? `${outdatedCount} 个原型待同步`
+                    : `${outdatedCount} outdated screens`}
                 </span>
               </>
             ) : null}
@@ -376,7 +383,7 @@ export function ProjectOverviewView({
         <section className="wb-group-block" data-testid="wb-userflow-canvas">
           <div className="wb-section-head">
             <h2 className="wb-section-title">
-              {isZh ? '全局交互流程图 (User Flow)' : 'Project User Flow Canvas'}
+              {isZh ? '原型页面与流转' : 'Prototype pages and navigation'}
             </h2>
             <span className="wb-badge">
               {isZh
@@ -386,37 +393,33 @@ export function ProjectOverviewView({
           </div>
           <div className="wb-userflow-canvas">
             <div className="wb-userflow-nodes">
-              {userFlow.nodes.map((node) => (
-                <button
-                  key={node.id}
-                  type="button"
-                  className="wb-userflow-node"
-                  onClick={() => onOpenPrototypeWorkspace(node.reqId, node.screenId)}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, width: '100%' }}>
-                    <span className="wb-soft" style={{ fontSize: 11 }}>{node.groupName[locale]}</span>
-                    <span className={`wb-badge ${node.status === 'outdated' ? 'is-danger' : 'is-success'}`}>
-                      {node.kind}
-                    </span>
-                  </div>
-                  <strong style={{ fontSize: 13, color: 'var(--text-strong)' }}>{node.title[locale]}</strong>
-                </button>
-              ))}
+              {userFlow.nodes.map((node) => {
+                const outgoing = userFlow.edges.filter((edge) => edge.fromScreenId === node.screenId);
+                const title = node.title[locale] === node.screenId
+                  ? node.screenId.split('/').at(-1) ?? node.screenId : node.title[locale];
+                return (
+                  <article key={node.id} className="wb-userflow-node">
+                    <button type="button" className="wb-btn-ghost wb-userflow-open" title={node.screenId}
+                      onClick={() => onOpenPrototypeWorkspace(node.reqId, node.screenId)}>
+                      {title}
+                    </button>
+                    {node.status === 'outdated' && <span className="wb-badge is-danger">{isZh ? '待更新' : 'Outdated'}</span>}
+                    {outgoing.length > 0 && <ul className="wb-userflow-edges" aria-label={isZh ? '可前往的页面' : 'Available destinations'}>
+                      {outgoing.map((edge) => {
+                        const target = flowNodes.get(edge.toScreenId);
+                        const destination = target?.title[locale] ?? edge.toScreenId;
+                        return <li key={edge.id}>
+                          {edge.label[locale] && <span>{edge.label[locale]} </span>}<span aria-hidden="true">→ </span>
+                          {target ? <button type="button" className="wb-btn-ghost wb-userflow-open"
+                            onClick={() => onOpenPrototypeWorkspace(target.reqId, target.screenId)}>{destination}</button>
+                            : <span>{destination}</span>}
+                        </li>;
+                      })}
+                    </ul>}
+                  </article>
+                );
+              })}
             </div>
-            {userFlow.edges.length > 0 ? (
-              <div className="wb-userflow-edges">
-                {userFlow.edges.map((edge) => {
-                  const fromNode = userFlow.nodes.find((n) => n.screenId === edge.fromScreenId);
-                  const toNode = userFlow.nodes.find((n) => n.screenId === edge.toScreenId);
-                  return (
-                    <span key={edge.id} className="wb-badge">
-                      {fromNode?.title[locale] ?? edge.fromScreenId} → {toNode?.title[locale] ?? edge.toScreenId}
-                      {edge.label[locale] ? `（${edge.label[locale]}）` : ''}
-                    </span>
-                  );
-                })}
-              </div>
-            ) : null}
           </div>
         </section>
       ) : null}

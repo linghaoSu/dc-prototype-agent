@@ -1626,6 +1626,8 @@
 }
 
 .wb-userflow-node {
+  min-width: 0;
+  overflow-wrap: anywhere;
   height: auto;
   padding: 10px 12px;
   border-radius: var(--radius-md);
@@ -1637,18 +1639,21 @@
   align-items: flex-start;
   gap: 6px;
   text-align: left;
-  cursor: pointer;
 }
 
-.wb-userflow-node:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--bg-subtle);
+.wb-userflow-open {
+  color: var(--text-strong);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  font-weight: 600;
 }
 
 .wb-userflow-edges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
 }
 
 .wb-verification-card {
@@ -4035,6 +4040,22 @@
   max-width: 560px;
 }
 
+dialog.wb-modal--share {
+  position: fixed;
+  inset: 0;
+  width: min(calc(100% - 2rem), 560px);
+  max-height: calc(100% - 2rem);
+  margin: auto;
+  overflow: auto;
+  color: var(--text);
+}
+
+dialog.wb-modal--share:not([open]) { display: none; }
+dialog.wb-modal--share::backdrop {
+  background: var(--bg-fill-secondary);
+  backdrop-filter: blur(4px);
+}
+
 .wb-modal-subtitle,
 .wb-modal-hint {
   margin: 2px 0 0;
@@ -4387,6 +4408,38 @@
   }
 }
 
+@media (max-width: 700px) {
+  .wb-topbar {
+    height: auto;
+    min-height: 48px;
+    padding-block: 8px;
+  }
+  .wb-3col,
+  .wb-3col--no-context {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+    overflow-y: auto;
+  }
+  .wb-3col > .wb-stage-col,
+  .wb-3col > .wb-context-col {
+    min-width: 0;
+    overflow: visible;
+  }
+  .wb-3col > .wb-tree-col {
+    max-height: 12rem;
+    border-right: none;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .wb-topbar,
+  .wb-topbar-left,
+  .wb-topbar-right,
+  .wb-composer-actions,
+  .wb-composer-tools,
+  .wb-live-prototype-toolbar {
+    flex-wrap: wrap;
+  }
+}
+
 .wb-project-preview {
   flex: 1;
   min-height: 0;
@@ -4432,10 +4485,27 @@
 .wb-live-prototype-placement {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
   border: 0;
   background: transparent;
   cursor: crosshair;
 }
+
+.wb-live-prototype-reticle {
+  display: none;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  color: var(--accent);
+  background: var(--bg);
+  padding: 2px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+}
+
+.wb-live-prototype-placement:focus-visible .wb-live-prototype-reticle { display: block; }
 
 .wb-live-prototype-pin {
   position: absolute;

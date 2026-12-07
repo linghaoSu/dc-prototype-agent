@@ -101,6 +101,14 @@ export interface OutlineClassification {
 /** The listing fields the classifier reads. */
 export type OutlineClassifiableFile = Pick<ProjectFile, 'name' | 'kind'> & Partial<Pick<ProjectFile, 'type' | 'artifactKind' | 'artifactManifest'>>;
 
+interface OutlineClassificationInput {
+  name: string;
+  kind?: string;
+  type?: string;
+  artifactKind?: string;
+  artifactManifest?: { kind?: string; sourceSkillId?: string; metadata?: unknown };
+}
+
 export interface OutlineClassifyContext {
   listed: ReadonlySet<string>;
   /** Directories holding a design-system package (`components.manifest.json`). */
@@ -140,13 +148,13 @@ function variantParentFromPath(path: string, listed: ReadonlySet<string>): strin
   return null;
 }
 
-function metadataOf(file: OutlineClassifiableFile): Record<string, unknown> | null {
+function metadataOf(file: OutlineClassificationInput): Record<string, unknown> | null {
   const metadata = file.artifactManifest?.metadata;
   return metadata && typeof metadata === 'object' ? metadata as Record<string, unknown> : null;
 }
 
 /** Built once per listing; `classifyProjectFile` reads it. */
-export function outlineClassifyContext(files: readonly OutlineClassifiableFile[]): OutlineClassifyContext {
+export function outlineClassifyContext(files: readonly OutlineClassificationInput[]): OutlineClassifyContext {
   const listed = new Set<string>();
   const designSystemDirs = new Set<string>();
   const sketchStems = new Set<string>();
@@ -165,10 +173,11 @@ function underDesignSystem(path: string, dirs: ReadonlySet<string>): boolean {
 }
 
 /** One project file → its purpose. First matching rule wins (design note §1). */
-export function classifyProjectFile(file: OutlineClassifiableFile, ctx: OutlineClassifyContext): OutlineClassification {
+export function classifyProjectFile(file: OutlineClassificationInput, ctx: OutlineClassifyContext): OutlineClassification {
   const path = file.name;
   const none = (kind: OutlineKind, parent: string | null = null): OutlineClassification => ({ kind, parent });
   if (isHousekeepingProjectFile(path)) return none('system');
+  if (path.startsWith(`${CHAT_ATTACHMENTS_DIR}/`)) return none('attachment');
   // Every requirement's draft is a requirements document; its versions hang under its draft;
   // `requirement.json` is daemon-owned metadata (many requirements, `specs/current/multi-requirements.md`).
   const requirement = parseRequirementsPath(path);
@@ -178,11 +187,11 @@ export function classifyProjectFile(file: OutlineClassifiableFile, ctx: OutlineC
     const draft = requirementsDraftPath(requirement.reqId);
     return none('requirements', ctx.listed.has(draft) ? draft : null);
   }
-  if (underDesignSystem(path, ctx.designSystemDirs)) return none('asset');
+  if (path.startsWith('design-system/preview/') || underDesignSystem(path, ctx.designSystemDirs)) return none('asset');
   const metadata = metadataOf(file);
-  const kind: ProjectFileKind | undefined = file.kind;
-  const manifestKind = file.artifactManifest?.kind as string | undefined;
-  const artifactKind = file.artifactKind as string | undefined;
+  const kind = file.kind;
+  const manifestKind = file.artifactManifest?.kind;
+  const artifactKind = file.artifactKind;
   const isHtml = kind === 'html' || HTML_EXT.test(path);
   if (isHtml) {
     const variantOf = metadata?.variantOf as { file?: unknown } | undefined;
@@ -200,7 +209,7 @@ export function classifyProjectFile(file: OutlineClassifiableFile, ctx: OutlineC
     const stem = path.replace(/\.[^./]+$/, '');
     if (ctx.sketchStems.has(stem)) return none('sketch', `${stem}.sketch.json`);
   }
-  if (path.startsWith(`${CHAT_ATTACHMENTS_DIR}/`) || isLegacyPastedAttachment(path)) return none('attachment');
+  if (isLegacyPastedAttachment(path)) return none('attachment');
   if (path.startsWith('docs/diagrams/')) return none('flow');
   if (path === PROJECT_SPEC_PATH || /^docs\/project\.spec[^/]*$/.test(path) || DOC_TEXT_EXT.test(path)
     || artifactKind === 'markdown-document' || artifactKind === 'doc'
@@ -211,7 +220,7 @@ export function classifyProjectFile(file: OutlineClassifiableFile, ctx: OutlineC
 }
 
 /** Every listed file (not directories) → its purpose. */
-export function classifyProjectFiles(files: readonly OutlineClassifiableFile[]): Map<string, OutlineClassification> {
+export function classifyProjectFiles(files: readonly OutlineClassificationInput[]): Map<string, OutlineClassification> {
   const ctx = outlineClassifyContext(files);
   const out = new Map<string, OutlineClassification>();
   for (const file of files) {

@@ -1,4 +1,5 @@
 import {
+  classifyProjectFiles,
   decodeRequirementsVersionFile,
   normalizeRequirementsText,
   requirementTitleFromDraft,
@@ -65,6 +66,7 @@ export async function captureWorkbenchShareSnapshot(input: {
     revision = { files, blob: (name) => history.blob(project, current, name, readOptions) };
   }
   const entries = new Map(revision.files.map((file) => [file.name, file]));
+  const outline = classifyProjectFiles(revision.files);
   const useDraft = access === 'team' && status.contentSha256 !== null;
   const documentPath = useDraft ? status.path : confirmed?.path;
   const versionFile = documentPath ? entries.get(documentPath) : undefined;
@@ -84,8 +86,11 @@ export async function captureWorkbenchShareSnapshot(input: {
     throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'The saved requirement content is unavailable for this preview link.');
   }
 
-  const pages = [...entries.keys()].filter((name) => PAGE_EXT.test(name) && (page === undefined || name === page)
-    && resolvePrototypeResource('index.html', '/' + name) === name).sort();
+  const pages = [...entries.keys()].filter((name) => {
+    const kind = outline.get(name)?.kind;
+    return (kind === 'page' || kind === 'variant') && PAGE_EXT.test(name) && (page === undefined || name === page)
+      && resolvePrototypeResource('index.html', '/' + name) === name;
+  }).sort();
   if (pages.length === 0 && (page !== undefined || access === 'public')) {
     throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'The selected preview is unavailable in the saved project version.');
   }

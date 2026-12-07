@@ -52,7 +52,7 @@ export interface WorkbenchPersistedPrefs {
 }
 
 const DEFAULT_PREFS: WorkbenchPersistedPrefs = {
-  locale: 'zh',
+  locale: 'en',
   theme: 'light',
   sidebarCollapsed: false,
   contextPanelTab: 'ai',

@@ -6,6 +6,7 @@ import { loadPersistedWorkbenchPrefs, savePersistedWorkbenchPrefs } from '../che
 import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
 import { readWorkbenchRequirementDraft, sectionsFromMarkdown } from '../requirement-draft';
 import type { RequirementSection, WorkbenchLocale } from '../types';
+import { useWorkbenchPinGeometry } from '../use-workbench-pin-geometry';
 import '../workbench.css';
 
 function SharedRequirement({ share, locale }: { share: ShareLinkResolveResponse; locale: WorkbenchLocale }) {
@@ -60,29 +61,35 @@ function SharedPrototype({ share, locale }: { share: ShareLinkResolveResponse; l
   const [pinId, setPinId] = useState<string | null>(null);
   const isZh = locale === 'zh';
   const pins = share.pins ?? [];
-  const active = pins.find((pin) => pin.id === pinId);
-  if (!share.previewUrl) return null;
+  const geometry = useWorkbenchPinGeometry(share.previewUrl, pins, pins.length > 0 ? share.shareLink.id : null);
+  const frameUrl = geometry.frameUrl;
+  const selected = pins.find((pin) => pin.id === pinId);
+  const activePoint = selected ? geometry.pointFor(selected) : undefined;
+  const active = selected && activePoint ? { ...selected, xPct: activePoint.x, yPct: activePoint.y } : undefined;
+  if (!frameUrl) return null;
 
   return (
     <section className="wb-shared-prototype" aria-label={isZh ? '原型预览' : 'Prototype preview'}>
       <h2>{share.selectedPage ?? (isZh ? '原型预览' : 'Prototype preview')}</h2>
       <div className="wb-shared-canvas">
-        <iframe src={share.previewUrl} title={isZh ? '分享的原型' : 'Shared prototype'}
+        <iframe ref={geometry.frame} onLoad={geometry.load} src={frameUrl} title={isZh ? '分享的原型' : 'Shared prototype'}
           sandbox="allow-scripts" referrerPolicy="no-referrer" />
         {pins.length > 0 && (
           <div className="wb-pin-overlay">
-            {pins.map((pin) => {
+            {pins.flatMap((pin) => {
+              const point = geometry.pointFor(pin);
+              if (!point) return [];
               const label = typeof pin.layerLabel === 'string' ? pin.layerLabel : pin.layerLabel[locale];
-              return (
+              return [
                 <button type="button" key={pin.id}
                   className={`wb-pin${pin.id === pinId ? ' wb-pin--active' : ''}${pin.resolved ? ' wb-pin--resolved' : ''}`}
-                  style={{ left: `${pin.xPct}%`, top: `${pin.yPct}%` }}
+                  style={{ left: `${point.x}%`, top: `${point.y}%` }}
                   aria-label={`#${pin.pinNumber} ${label}`}
                   aria-expanded={pin.id === pinId}
                   onClick={() => setPinId(pin.id === pinId ? null : pin.id)}>
                   #{pin.pinNumber}
                 </button>
-              );
+              ];
             })}
             {active && (
               <aside className={`wb-pin-popover${active.xPct > 55 ? ' wb-pin-popover--flip-x' : ''}${active.yPct > 60 ? ' wb-pin-popover--flip-y' : ''}`}

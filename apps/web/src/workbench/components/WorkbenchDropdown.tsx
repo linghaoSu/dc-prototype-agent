@@ -59,6 +59,7 @@ export const WorkbenchDropdown: React.FC<WorkbenchDropdownProps> = ({
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault();
         setOpen(false);
         triggerRef.current?.focus();
       }

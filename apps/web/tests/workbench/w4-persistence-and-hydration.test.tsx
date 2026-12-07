@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { parseRequirementSections, requirementsContentSha, type FeishuBotConfigDto, type RequirementsConfirmRequest, type RequirementsStatusResponse } from '@open-design/contracts';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetWorkspaceContextCache } from '../../src/collab/useWorkspaceContext';
 import { WorkbenchApp } from '../../src/workbench/WorkbenchApp';
 import { mapDaemonAgentsToWorkbench } from '../../src/workbench/daemon-bridge';
@@ -55,6 +55,10 @@ function workbenchDocument(
     return null;
   };
 }
+
+beforeEach(() => {
+  window.localStorage.setItem('od.workbench.prefs.v1', JSON.stringify({ locale: 'zh' }));
+});
 
 afterEach(() => {
   cleanup();
@@ -547,7 +551,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
   });
 
   it('uses custom accessible WorkbenchDropdown without native select controls', async () => {
-    render(<WorkbenchApp disablePersistence skipRemoteHydration initialRoute={{ page: 'settings' }} />);
+    render(<WorkbenchApp disablePersistence skipRemoteHydration initialRoute={{ page: 'workbench' }} />);
 
     expect(document.querySelectorAll('select')).toHaveLength(0);
 
@@ -673,9 +677,33 @@ describe('Wave 4A persistence & daemon hydration', () => {
     expect(alignedFile).toBe(file);
     await waitFor(() => expect(rereadAlignedPages).toBe(true));
 
+    const pinFrame = screen.getByTitle(file) as HTMLIFrameElement;
+    const frameWindow = pinFrame.contentWindow!;
+    const nonce = new URL(pinFrame.src).searchParams.get('odWorkbenchPins');
+    const sendToFrame = vi.fn();
+    const port = { postMessage: sendToFrame, close: vi.fn(), onmessage: null as ((event: MessageEvent) => void) | null };
+    const sendFromFrame = (message: Record<string, unknown>) => {
+      act(() => port.onmessage?.(new MessageEvent('message', { data: { ...message, nonce } })));
+    };
+    fireEvent.load(pinFrame);
+    const ready = new MessageEvent('message', {
+      origin: 'null', source: frameWindow, data: { type: 'od:workbench-pin-ready', nonce },
+    });
+    Object.defineProperty(ready, 'ports', { value: [port] });
+    fireEvent(window, ready);
+    const placePin = () => {
+      fireEvent.click(screen.getByRole('button', { name: '放置图钉' }));
+      fireEvent.click(screen.getByRole('button', { name: '在此处放置图钉' }));
+      const request = sendToFrame.mock.calls.map(([message]) => message)
+        .filter((message) => message?.type === 'od:workbench-pin-place').at(-1);
+      expect(request).toBeTruthy();
+      sendFromFrame({
+        type: 'od:workbench-pin-point', request: request.request,
+        anchor: { path: [1, 0], tag: 'main', x: 0.5, y: 0.5 },
+      });
+    };
     const pinBodyPlaceholder = '输入针对该原型层级的修改批注…';
-    fireEvent.click(screen.getByRole('button', { name: '放置图钉' }));
-    fireEvent.click(screen.getByRole('button', { name: '在此处放置图钉' }));
+    placePin();
     fireEvent.change(screen.getByPlaceholderText(pinBodyPlaceholder), { target: { value: '检查订单筛选器' } });
     fireEvent.click(screen.getByRole('button', { name: '保存标点' }));
     expect(await screen.findByText(/暂时无法保存图钉/)).toBeTruthy();
@@ -683,6 +711,8 @@ describe('Wave 4A persistence & daemon hydration', () => {
     const savePin = screen.getByRole('button', { name: '保存标点' });
     await waitFor(() => expect(savePin).toBeEnabled());
     fireEvent.click(savePin);
+    await waitFor(() => expect(pinPayload).toBeTruthy());
+    sendFromFrame({ type: 'od:workbench-pin-positions', positions: [{ id: 'pin-stored', x: 50, y: 50 }] });
     expect(await screen.findByRole('button', { name: '图钉 #3' })).toBeTruthy();
     expect(pinPayload).toMatchObject({ reqId, screenId: file, xPct: 50, yPct: 50, body: '检查订单筛选器' });
 
@@ -693,8 +723,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
     expect(await screen.findByText(/暂时无法保存回复/)).toBeTruthy();
     expect(reply).toHaveValue('这个筛选器需要日期范围');
 
-    fireEvent.click(screen.getByRole('button', { name: '放置图钉' }));
-    fireEvent.click(screen.getByRole('button', { name: '在此处放置图钉' }));
+    placePin();
     fireEvent.change(screen.getByPlaceholderText(pinBodyPlaceholder), { target: { value: '只属于第一个项目的图钉' } });
     window.history.pushState(null, '', `/projects/${secondProjectId}/req/${reqId}?mode=prototype&screen=${encodeURIComponent(file)}&tab=annotations`);
     fireEvent(window, new PopStateEvent('popstate'));
@@ -755,11 +784,14 @@ describe('Wave 4A persistence & daemon hydration', () => {
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
-      if (url.includes('/conversations') && (!init?.method || init.method === 'GET')) {
+      if (url.endsWith('/assistant-conversation')) {
         return new Response(
-          JSON.stringify({ conversations: [{ id: 'conv-live-1', title: 'Main' }] }),
+          JSON.stringify({ conversationId: 'conv-live-1' }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
+      }
+      if (url.endsWith('/conversations/conv-live-1/messages')) {
+        return new Response(JSON.stringify({ messages: [] }), { status: 200 });
       }
       if (url.endsWith('/api/runs') && init?.method === 'POST') {
         runCallCount += 1;

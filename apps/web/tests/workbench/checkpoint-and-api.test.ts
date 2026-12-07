@@ -402,7 +402,7 @@ describe('checkpoint-store: persisted workbench prefs', () => {
   it('returns defaults safely in SSR (without window) and persists in browser storage', () => {
     vi.stubGlobal('window', undefined);
     expect(loadPersistedWorkbenchPrefs()).toEqual({
-      locale: 'zh',
+      locale: 'en',
       theme: 'light',
       sidebarCollapsed: false,
       contextPanelTab: 'ai',
@@ -431,7 +431,7 @@ describe('checkpoint-store: persisted workbench prefs', () => {
     expect(loadPersistedWorkbenchPrefs()).toEqual(saved);
 
     bag.set(WORKBENCH_PREFS_STORAGE_KEY, '{corrupted json');
-    expect(loadPersistedWorkbenchPrefs().locale).toBe('zh');
+    expect(loadPersistedWorkbenchPrefs().locale).toBe('en');
   });
 });
 

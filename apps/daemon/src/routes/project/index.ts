@@ -176,6 +176,7 @@ import type { WorkspaceDirectoryFetchResult } from '../../collab/native-hub-work
 import { requestPrincipal, type RunActor } from '../../auth/principal.js';
 import type { PreviewHolderAccessCheck, ProjectPreviewScopeHolder } from '../../services/project-preview-scopes.js';
 import { isPreviewDocumentLoad, PREVIEW_HISTORY_VERSION_RE, PREVIEW_HISTORY_VERSIONS_MAX } from '../../services/project-preview-scopes.js';
+import { addWorkbenchPinPreviewBridge } from '../../services/workbench-pin-preview.js';
 import type { ProjectHistoryService } from '../../services/project-history/index.js';
 import { DAEMON_OWNED_HISTORY_FILES } from '../../services/project-history/repo.js';
 import { isProjectSpecOwnedPath } from '../../services/project-spec/paths.js';
@@ -7479,15 +7480,20 @@ export function registerProjectFileRoutes(app: Express, ctx: RegisterProjectFile
         relPath,
         project.metadata,
         () => setProjectPreviewHeaders(res),
-        async (file) => maybeResolveVitePreviewHtml({
-          file,
-          projectId: project.id,
-          relPath,
-          metadata: project.metadata,
-          projectsRoot: PROJECTS_DIR,
-          readProjectFile,
-          actor: previewActor,
-        }),
+        async (file) => {
+          const source = await maybeResolveVitePreviewHtml({
+            file,
+            projectId: project.id,
+            relPath,
+            metadata: project.metadata,
+            projectsRoot: PROJECTS_DIR,
+            readProjectFile,
+            actor: previewActor,
+          });
+          return typeof req.query.odWorkbenchPins === 'string' && /^text\/html(?:;|$)/iu.test(file.mime)
+            ? addWorkbenchPinPreviewBridge(typeof source === 'string' ? source : source.toString('utf8'), req.query.odWorkbenchPins)
+            : source;
+        },
         false,
         previewActor,
       );

@@ -5,6 +5,7 @@ import {
   parseGitLabIssueImport,
 } from '../wave2-engines';
 import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
+import { readIntakeAttachmentDraft, rememberIntakeAttachmentDraft } from '../intake-attachment-draft';
 import type {
   FeatureGroup,
   FeishuGateSummary,
@@ -28,6 +29,7 @@ export interface ConversationalIntakeConfirmPayload {
   proposedTitle: LocalizedText;
   feishuFolder: string;
   selectedReferenceIds: string[];
+  attachmentPaths: string[];
 }
 
 export interface ConversationalIntakeViewProps {
@@ -37,6 +39,10 @@ export interface ConversationalIntakeViewProps {
   requirements: RequirementItem[];
   screens: PrototypeScreen[];
   initialPrompt?: string;
+  initialFiles?: readonly File[];
+  expectsFiles?: boolean;
+  onStageAttachment?: (file: File) => Promise<string>;
+  attachmentScope?: string;
   proposal?: IntakeProposal | null;
   feishuGate?: FeishuGateSummary;
   onGenerateProposal?: (
@@ -200,6 +206,10 @@ export function ConversationalIntakeView({
   requirements,
   screens,
   initialPrompt,
+  initialFiles,
+  expectsFiles,
+  onStageAttachment,
+  attachmentScope,
   proposal: externalProposal,
   feishuGate,
   onGenerateProposal,
@@ -212,14 +222,23 @@ export function ConversationalIntakeView({
 }: ConversationalIntakeViewProps) {
   const isZh = locale === 'zh';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const sketchInputRef = useRef<HTMLInputElement | null>(null);
   const autoSubmittedPromptRef = useRef<string | null>(null);
+  const stagedFiles = useRef(new Map<File, string>());
+  const draftFiles = useRef(new Map<string, string>());
+  const restoreAttempted = useRef(false);
+  const mounted = useRef(true);
+  const generating = useRef(false);
 
   const defaultFolder =
     project.feishuTarget?.folderLabel ??
     (isZh ? '/产研需求库/未归档' : '/Product/Inbox');
 
   const [promptInput, setPromptInput] = useState(initialPrompt ?? '');
-  const [attachments, setAttachments] = useState<string[]>([]);
+  const [attachments, setAttachments] = useState<File[]>(() => [...(initialFiles ?? [])]);
+  const [attachmentPaths, setAttachmentPaths] = useState<string[]>([]);
+  const [reattachOnReload, setReattachOnReload] = useState(Boolean(expectsFiles && !initialFiles?.length));
+  const [proposalError, setProposalError] = useState<string | null>(null);
   const [demoFolder, setDemoFolder] = useState(defaultFolder);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const feishuFolder = liveActions ? project.feishuTarget?.folderLabel ?? '' : demoFolder;
@@ -238,6 +257,11 @@ export function ConversationalIntakeView({
   const [localProposal, setLocalProposal] = useState<IntakeProposal | null>(
     externalProposal ?? null,
   );
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const activeProposal = externalProposal ?? localProposal;
 
@@ -295,9 +319,11 @@ export function ConversationalIntakeView({
     [isZh],
   );
 
-  const submitIdea = async (rawPrompt: string, attachedNames: string[] = attachments) => {
+  const submitIdea = async (rawPrompt: string, files = attachments, sourceLabel?: string, restoring = false) => {
     const trimmed = rawPrompt.trim();
-    if (!trimmed && attachedNames.length === 0) return;
+    if (generating.current || (reattachOnReload && files.length === 0 && !restoring) || (!trimmed && files.length === 0)) return;
+    const attachedNames = restoring ? [...draftFiles.current.values()] : files.map((file) => file.name);
+    if (sourceLabel) attachedNames.push(sourceLabel);
 
     const effectivePrompt =
       trimmed ||
@@ -312,12 +338,23 @@ export function ConversationalIntakeView({
       attachments: attachedNames.length > 0 ? [...attachedNames] : undefined,
     };
 
-    setMessages((prev) => [...prev, userMsg]);
-    setPromptInput('');
-    setAttachments([]);
+    generating.current = true;
+    const intakePath = window.location.pathname;
     setIsGenerating(true);
+    setProposalError(null);
 
     try {
+      if (onStageAttachment) {
+        for (const file of files) {
+          let path = stagedFiles.current.get(file);
+          if (!path) {
+            path = await onStageAttachment(file);
+            if (!mounted.current || window.location.pathname !== intakePath) return;
+            stagedFiles.current.set(file, path);
+          }
+          draftFiles.current.set(path, file.name);
+        }
+      }
       const nextProposal = onGenerateProposal
         ? await onGenerateProposal(effectivePrompt, feishuFolder, attachedNames)
         : buildFallbackProposal(
@@ -329,29 +366,57 @@ export function ConversationalIntakeView({
             isZh,
           );
 
+      if (!mounted.current || window.location.pathname !== intakePath) return;
       setLocalProposal(nextProposal);
+      const savedFiles = [...draftFiles.current].map(([path, name]) => ({ path, name }));
+      setAttachmentPaths(savedFiles.map(({ path }) => path));
+      if (attachmentScope && !restoring) {
+        rememberIntakeAttachmentDraft(attachmentScope, project.id, { prompt: effectivePrompt, files: savedFiles });
+      }
+      setReattachOnReload(false);
+      setPromptInput('');
+      setAttachments([]);
       setMessages((prev) => [
         ...prev,
+        userMsg,
         {
           id: `msg-a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           role: 'assistant',
           text: nextProposal.rationale[locale],
         },
       ]);
+      return true;
+    } catch (error) {
+      setProposalError(error instanceof Error ? error.message : String(error));
+      return false;
     } finally {
+      generating.current = false;
       setIsGenerating(false);
     }
   };
 
   useEffect(() => {
+    if (!expectsFiles || initialFiles?.length || !attachmentScope || restoreAttempted.current) return;
+    restoreAttempted.current = true;
+    const restored = readIntakeAttachmentDraft(attachmentScope, project.id);
+    if (!restored) return;
+    draftFiles.current = new Map(restored.files.map(({ path, name }) => [path, name]));
+    autoSubmittedPromptRef.current = initialPrompt ?? null;
+    void submitIdea(restored.prompt, [], undefined, true);
+    // The route's initial attachment consumes the saved selection only once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attachmentScope, expectsFiles, initialFiles, initialPrompt, project.id]);
+
+  useEffect(() => {
     if (
       initialPrompt &&
       initialPrompt.trim() &&
+      !reattachOnReload &&
       !externalProposal &&
       autoSubmittedPromptRef.current !== initialPrompt
     ) {
       autoSubmittedPromptRef.current = initialPrompt;
-      void submitIdea(initialPrompt, []);
+      void submitIdea(initialPrompt, attachments);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialPrompt, externalProposal]);
@@ -366,9 +431,8 @@ export function ConversationalIntakeView({
         : input.sourceKind === 'gitlab_issue'
           ? parseGitLabIssueImport(input)
           : parseFeishuGroupImport({ ...input, messagesText: input.messagesText ?? '' });
-      setImportMode(null);
       const source = input.sourceKind === 'feishu_group' && !onImportSource ? `飞书群 · ${draft.sourceRef}` : draft.sourceRef;
-      await submitIdea(draft.distilledPrompt, [source]);
+      if (await submitIdea(draft.distilledPrompt, attachments, source)) setImportMode(null);
     } catch (error) {
       setImportError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -388,7 +452,7 @@ export function ConversationalIntakeView({
     feishuGate?.allowedWrite && strategy === 'merge_existing'
     && requirements.some((requirement) => requirement.id === targetReqId && requirement.feishuDocToken)
   ));
-  const saveBusy = Boolean(liveActions?.saving || folderPickerOpen);
+  const saveBusy = Boolean(liveActions?.saving || folderPickerOpen || isGenerating || isImporting);
   const placementActions = [
     isZh ? '确认归位' : 'Confirm Placement',
     ...(canWriteFeishu ? [isZh ? '同步飞书' : 'Sync to Feishu'] : []),
@@ -423,6 +487,7 @@ export function ConversationalIntakeView({
       proposedTitle: resolvedTitle,
       feishuFolder,
       selectedReferenceIds: selectedRefIds,
+      attachmentPaths,
     });
   };
 
@@ -512,8 +577,8 @@ export function ConversationalIntakeView({
           </h1>
           <p className="wb-home-subtitle" style={{ marginTop: 4 }}>
             {isZh
-              ? '无需填写冗长表单，直接描述想法即可生成归位方案并同步写入飞书与原型。'
-              : 'Skip heavy forms — describe your idea to get AI placement, Feishu writeback, and prototype sync.'}
+              ? '根据描述给出分组建议。确认后可保存需求，并在服务就绪时同步飞书或生成原型。'
+              : 'Get a placement suggestion from your description. Confirm to save the draft and use connected services to sync or generate a prototype.'}
           </p>
         </div>
 
@@ -673,9 +738,10 @@ export function ConversationalIntakeView({
           <textarea
             className="wb-composer-textarea"
             value={promptInput}
+            disabled={isGenerating || isImporting}
             onChange={(event) => setPromptInput(event.target.value)}
             onKeyDown={(event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+              if (!event.nativeEvent.isComposing && (event.metaKey || event.ctrlKey) && event.key === 'Enter') {
                 event.preventDefault();
                 void submitIdea(promptInput);
               }
@@ -689,13 +755,15 @@ export function ConversationalIntakeView({
 
           {attachments.length > 0 ? (
             <div className="wb-composer-attachments">
-              {attachments.map((name, idx) => (
-                <span key={`${name}-${idx}`} className="wb-attachment-chip">
-                  <span>{name}</span>
+              {attachments.map((file, idx) => (
+                <span key={`${file.name}-${idx}`} className="wb-attachment-chip">
+                  <span>{file.name}</span>
                   <button
                     type="button"
                     className="wb-btn-ghost wb-btn-sm"
                     style={{ height: 18, padding: '0 4px' }}
+                    disabled={isGenerating}
+                    aria-label={isZh ? `移除 ${file.name}` : `Remove ${file.name}`}
                     onClick={() =>
                       setAttachments((prev) => prev.filter((_, i) => i !== idx))
                     }
@@ -706,26 +774,25 @@ export function ConversationalIntakeView({
               ))}
             </div>
           ) : null}
+          {proposalError && <p role="alert" className="wb-muted">{proposalError}</p>}
+          {reattachOnReload && <p role="status" className="wb-muted">{isZh
+            ? '页面已刷新，请重新选择附件后继续。'
+            : 'The page was refreshed. Select your attachments again to continue.'}</p>}
 
           <div className="wb-composer-actions">
             <div className="wb-composer-tools">
               <button
                 type="button"
                 className="wb-btn wb-btn-sm"
-                onClick={() =>
-                  setAttachments((prev) => [
-                    ...prev,
-                    isZh
-                      ? `草图-${prev.length + 1}.excalidraw`
-                      : `sketch-${prev.length + 1}.excalidraw`,
-                  ])
-                }
+                disabled={isGenerating}
+                onClick={() => sketchInputRef.current?.click()}
               >
                 {isZh ? '附带草图' : 'Attach Sketch'}
               </button>
               <button
                 type="button"
                 className="wb-btn wb-btn-sm"
+                disabled={isGenerating}
                 onClick={() => fileInputRef.current?.click()}
               >
                 {isZh ? '上传文件' : 'Attach File'}
@@ -737,8 +804,19 @@ export function ConversationalIntakeView({
                 onChange={(event) => {
                   const file = event.target.files?.[0];
                   if (file) {
-                    setAttachments((prev) => [...prev, file.name]);
+                    setAttachments((prev) => [...prev, file]);
                   }
+                  event.target.value = '';
+                }}
+              />
+              <input
+                ref={sketchInputRef}
+                type="file"
+                accept=".excalidraw,.svg,image/*"
+                hidden
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) setAttachments((prev) => [...prev, file]);
                   event.target.value = '';
                 }}
               />
@@ -747,7 +825,8 @@ export function ConversationalIntakeView({
             <button
               type="button"
               className="wb-btn-primary"
-              disabled={isGenerating || (!promptInput.trim() && attachments.length === 0)}
+              disabled={isGenerating || isImporting || (reattachOnReload && attachments.length === 0)
+                || (!promptInput.trim() && attachments.length === 0)}
               onClick={() => void submitIdea(promptInput)}
             >
               {isGenerating

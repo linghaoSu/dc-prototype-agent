@@ -148,6 +148,19 @@ export async function fetchWorkbenchRequirementStatus(projectId: string, reqId: 
   }));
 }
 
+export async function getWorkbenchRequirementConversation(
+  projectId: string,
+  reqId: string,
+  options: { create?: boolean; signal?: AbortSignal; workspaceContext?: WorkspaceCollabContext | null },
+): Promise<{ conversationId: string | null }> {
+  return readJson(await fetch(`${base(projectId, reqId)}/assistant-conversation`, {
+    method: options.create ? 'POST' : 'GET',
+    headers: headersFor(options.workspaceContext),
+    cache: 'no-store',
+    ...(options.signal ? { signal: options.signal } : {}),
+  }));
+}
+
 export async function fetchRequirementsStatus(projectId: string, workspaceContext?: WorkspaceCollabContext | null, signal?: AbortSignal, reqId: string = 'main'): Promise<RequirementsStatusResponse | null> {
   try {
     const resp = await fetch(workspaceResourceUrl(base(projectId, reqId), workspaceContext ?? null), { headers: headersFor(workspaceContext), ...(signal ? { signal } : {}) });

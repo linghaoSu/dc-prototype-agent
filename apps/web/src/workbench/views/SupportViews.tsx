@@ -256,7 +256,12 @@ export function MemoryView({
                   <button
                     type="button"
                     className="wb-btn-ghost wb-btn-sm"
-                    onClick={() => onDeleteMemory(item.id)}
+                    disabled={busy}
+                    onClick={() => {
+                      if (window.confirm(isZh ? `移除记忆「${item.title[locale]}」？` : `Remove memory “${item.title[locale]}”?`)) {
+                        onDeleteMemory(item.id);
+                      }
+                    }}
                   >
                     {isZh ? '移除' : 'Remove'}
                   </button>
@@ -380,6 +385,7 @@ export function AutomationView({
             <label className="wb-soft">
               {isZh ? '每日执行时间' : 'Daily run time'}{' '}
               <input type="time" value={scheduleTime} onChange={(event) => setScheduleTime(event.target.value)} />
+              {' '}{Intl.DateTimeFormat().resolvedOptions().timeZone}
             </label>
           ) : (
             <span className="wb-soft" style={{ fontSize: 12 }}>
@@ -396,6 +402,7 @@ export function AutomationView({
             {isZh ? '创建规则' : 'Create Rule'}
           </button>
         </div>
+        {scheduled && <p className="wb-muted">{isZh ? '新规则默认停用，核对后再启用。' : 'New rules are paused. Review a rule before enabling it.'}</p>}
       </div>
 
       <div className="wb-list-card">
@@ -428,6 +435,7 @@ export function AutomationView({
                           ? '尚未运行'
                           : 'Never run'}
                     </span>
+                    {rule.lastRunResult && <span>{rule.lastRunResult[locale]}</span>}
                   </div>
                 </div>
 
@@ -447,7 +455,9 @@ export function AutomationView({
                     type="button"
                     role="switch"
                     aria-checked={rule.active}
-                    aria-label={rule.name[locale]}
+                    aria-label={rule.active
+                      ? isZh ? `暂停 ${rule.name[locale]}` : `Pause ${rule.name[locale]}`
+                      : isZh ? `启用 ${rule.name[locale]}` : `Enable ${rule.name[locale]}`}
                     className={`wb-switch ${rule.active ? 'is-on' : ''}`}
                     disabled={busy}
                     onClick={() => onToggleRule(rule.id)}
@@ -460,7 +470,11 @@ export function AutomationView({
                       type="button"
                       className="wb-btn-ghost wb-btn-sm"
                       disabled={busy}
-                    onClick={() => onDeleteRule(rule.id)}
+                      onClick={() => {
+                        if (window.confirm(isZh ? `删除规则「${rule.name[locale]}」？` : `Delete rule “${rule.name[locale]}”?`)) {
+                          onDeleteRule(rule.id);
+                        }
+                      }}
                     >
                       {isZh ? '删除' : 'Delete'}
                     </button>
@@ -480,6 +494,7 @@ export interface WorkbenchAgentConfig {
   id: AgentProviderId;
   name: string;
   status: AgentConnectionStatus;
+  authUnverified?: boolean;
   accountLabel?: string;
   apiKeyMasked?: string;
   loginFileName?: string;
@@ -506,6 +521,7 @@ interface FeishuBotSettingsProps {
 export interface SettingsViewProps {
   locale: WorkbenchLocale;
   initialSection?: 'agents' | 'feishu' | 'design-system';
+  onSelectSection?: (section: NonNullable<SettingsViewProps['initialSection']>) => void;
   agents: WorkbenchAgentConfig[];
   feishuGate: FeishuGateSummary;
   botSettings: FeishuBotToggleConfig;
@@ -625,6 +641,7 @@ function FeishuBotTargetForm({ config, busy, onSave, isZh }: {
 export function SettingsView({
   locale,
   initialSection = 'agents',
+  onSelectSection,
   agents,
   feishuGate,
   botSettings,
@@ -684,6 +701,16 @@ export function SettingsView({
     });
   };
 
+  const settingsTabs = [
+    { id: 'agents', label: isZh ? 'AI 代理' : 'AI Agents' },
+    { id: 'feishu', label: isZh ? '飞书授权与机器人' : 'Feishu & Bot' },
+    { id: 'design-system', label: isZh ? '设计体系' : 'Design System' },
+  ] as const;
+  const selectSection = (id: typeof section) => {
+    setSection(id);
+    onSelectSection?.(id);
+  };
+
   const content = (
     <div className="wb-page">
       <header className="wb-page-header">
@@ -699,36 +726,29 @@ export function SettingsView({
         </div>
 
         <div className="wb-tabs" role="tablist" aria-label={isZh ? '设置分类' : 'Settings sections'}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={section === 'agents'}
-            className={`wb-tab ${section === 'agents' ? 'is-active' : ''}`}
-            onClick={() => setSection('agents')}
-          >
-            {isZh ? 'AI 代理' : 'AI Agents'}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={section === 'feishu'}
-            className={`wb-tab ${section === 'feishu' ? 'is-active' : ''}`}
-            onClick={() => setSection('feishu')}
-          >
-            {isZh ? '飞书授权与机器人' : 'Feishu & Bot'}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={section === 'design-system'}
-            className={`wb-tab ${section === 'design-system' ? 'is-active' : ''}`}
-            onClick={() => setSection('design-system')}
-          >
-            {isZh ? '设计体系' : 'Design System'}
-          </button>
+          {settingsTabs.map((tab, index) => (
+            <button key={tab.id} id={`wb-settings-tab-${tab.id}`} type="button" role="tab"
+              tabIndex={section === tab.id ? 0 : -1}
+              aria-selected={section === tab.id} aria-controls="wb-settings-panel"
+              className={`wb-tab ${section === tab.id ? 'is-active' : ''}`}
+              onClick={() => selectSection(tab.id)}
+              onKeyDown={(event) => {
+                const last = settingsTabs.length - 1;
+                const nextIndex = event.key === 'ArrowRight' ? (index + 1) % settingsTabs.length
+                  : event.key === 'ArrowLeft' ? (index + last) % settingsTabs.length
+                    : event.key === 'Home' ? 0 : event.key === 'End' ? last : -1;
+                const next = settingsTabs[nextIndex];
+                if (!next) return;
+                event.preventDefault();
+                selectSection(next.id);
+                document.getElementById(`wb-settings-tab-${next.id}`)?.focus();
+              }}
+            >{tab.label}</button>
+          ))}
         </div>
       </header>
 
+      <div role="tabpanel" id="wb-settings-panel" aria-labelledby={`wb-settings-tab-${section}`}>
       {section === 'agents' ? (
         liveAgentSettings ?? <section className="wb-settings-grid">
           {strictAgents.map((agent) => {
@@ -1241,6 +1261,7 @@ export function SettingsView({
         </section>
       ) : null}
 
+      </div>
       {onResetLocalDraft ? (
         <div className="wb-panel-card" style={{ marginTop: 16 }}>
           <div className="wb-section-head">

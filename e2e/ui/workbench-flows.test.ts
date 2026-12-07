@@ -32,6 +32,14 @@ import { T } from '@/timeouts';
 
 test.use({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', colorScheme: 'light' });
 
+async function preferChinese(page: Page) {
+  await page.addInitScript(() => {
+    if (window.top !== window) return;
+    const key = 'od.workbench.prefs.v1';
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ locale: 'zh' }));
+  });
+}
+
 clusterTest('persists Workbench settings and previews an imported project through the native Hub', async ({ browser }, testInfo) => {
   clusterTest.setTimeout(T.xlong * 5);
   const providerRoot = testInfo.outputPath('settings-gitlab');
@@ -62,6 +70,7 @@ clusterTest('persists Workbench settings and previews an imported project throug
     const runtime = await startNativeGitLabRuntime(browser, testInfo, gitlab.url, { locale: 'zh-CN' });
     try {
       const { page } = runtime;
+      await preferChinese(page);
       await page.setViewportSize({ width: 1440, height: 900 });
       await suppressWhatsNew(page);
       const browserErrors: string[] = [];
@@ -167,7 +176,9 @@ clusterTest('persists Workbench settings and previews an imported project throug
         });
         expect(updatedFile.ok(), await updatedFile.text()).toBeTruthy();
         await expect(canvas.getByText('2 页面 · 1 流转', { exact: true })).toBeVisible({ timeout: T.long });
-        await expect(canvas.getByText('index.html → details.html（查看服务详情）', { exact: true })).toBeVisible();
+        const from = canvas.getByRole('article').filter({ has: page.getByRole('button', { name: 'index.html', exact: true }) });
+        await expect(from.getByText('查看服务详情', { exact: true })).toBeVisible();
+        await expect(from.getByRole('button', { name: 'details.html', exact: true })).toBeVisible();
       });
       await clusterTest.step('publish and revoke an anonymous snapshot of a confirmed requirement and prototype', async () => {
         const visitor = await browser.newContext({ baseURL: runtime.webUrl });
@@ -186,14 +197,33 @@ clusterTest('persists Workbench settings and previews an imported project throug
           'x-od-workspace-member-id': team.workspaceMemberId,
         };
         const { sharePath, projectPath, linkId } = await verifyTeamShare(page, testInfo, teamId, workspaceHeaders, teamHeaders);
+        const personalConversation = await page.request.post(`${projectPath}/requirements/models/assistant-conversation`, { headers: teamHeaders });
+        expect(personalConversation.ok(), await personalConversation.text()).toBeTruthy();
+        const { conversationId } = await personalConversation.json() as { conversationId: string };
+        const assistantMessages = `${projectPath}/conversations/${conversationId}/messages`;
         const reviewer = await browser.newContext({ baseURL: runtime.webUrl, locale: 'zh-CN' });
         let scopedPreviewUrl: string | null = null;
         try {
           const reviewerPage = await reviewer.newPage();
+          await preferChinese(reviewerPage);
           browserUserId = reviewerId;
           await reviewerPage.goto(`${AUTH_LOGIN_PATH}?next=${encodeURIComponent(sharePath)}`);
           const reviewerSession = await reviewer.request.get('/api/auth/me');
           expect(await reviewerSession.json()).toMatchObject({ principal: { kind: 'user', hubUserId: String(reviewerId) } });
+          const reviewerDirectory = await reviewer.request.get('/api/workspace/directory');
+          expect(reviewerDirectory.ok()).toBeTruthy();
+          const reviewerTeam = (await reviewerDirectory.json() as WorkspaceDirectoryResponse).items.find((item) => item.workspaceId === team.workspaceId);
+          if (!reviewerTeam) throw new Error('The reviewer has no team workspace membership');
+          const reviewerHeaders = {
+            ...teamHeaders,
+            'x-od-workspace-member-id': reviewerTeam.workspaceMemberId,
+          };
+          const reviewerConversations = await reviewer.request.get(`${projectPath}/conversations`, { headers: reviewerHeaders });
+          expect(reviewerConversations.ok(), await reviewerConversations.text()).toBeTruthy();
+          expect(await reviewerConversations.json()).not.toMatchObject({
+            conversations: expect.arrayContaining([expect.objectContaining({ id: conversationId })]),
+          });
+          expect((await reviewer.request.get(assistantMessages, { headers: reviewerHeaders })).status()).toBe(404);
           const resolved = await reviewer.request.get(`/api${sharePath}`);
           expect(resolved.ok(), await resolved.text()).toBeTruthy();
           const shared = await resolved.json() as ShareLinkResolveResponse;
@@ -419,6 +449,7 @@ async function verifyTeamShare(page: Page, testInfo: TestInfo, teamId: number,
 
 test('opens an imported HTML prototype from its project before a requirement exists', async ({ page }, testInfo) => {
   test.setTimeout(T.xlong);
+  await preferChinese(page);
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await verifyImportedPrototypeWorkspace(page, testInfo);
@@ -490,6 +521,8 @@ test('renders all Workbench routes in both languages and themes at 1440×900', a
   const zhControl = page.getByRole('button', { name: /^(切换语言|Switch to English)$/u });
   const enControl = page.getByRole('button', { name: /^(Switch language|切换中文)$/u });
   const themeControl = page.getByRole('button', { name: /^(切换主题|Toggle theme|深色模式|Dark mode)$/u });
+  await page.goto('/');
+  await expect(heading('Requirement Workbench')).toBeVisible({ timeout: T.long });
   for (const view of views) {
     await test.step(`Capture ${view.name} in four display modes`, async () => {
       await page.goto(view.path);
@@ -548,6 +581,7 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
   const files = [
     ['details.html', '服务详情 · 导入验收'],
     ['index.html', '模型服务 · 导入验收'],
+    ['design-system/preview/components/button.html', '组件示例 · 导入验收'],
   ] as const;
   for (const [name, heading] of files) {
     const saved = await page.request.post(`${projectApi}/files`, {
@@ -560,6 +594,9 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
   await page.goto(projectPage);
   await expect(page.getByRole('heading', { name: '导入的原型项目' })).toBeVisible({ timeout: T.long });
   await expect(page.getByText(/共 0 项需求 · 2 个原型画布|0 requirements · 2 screens/)).toBeVisible({ timeout: T.long });
+  await expect(page.getByRole('button', { name: /design-system\/preview/ })).toHaveCount(0);
+  const asset = await page.request.get(`${projectApi}/raw/design-system/preview/components/button.html`, { headers });
+  expect(asset.ok()).toBeTruthy();
   await page.getByRole('button', { name: /原型工作区|Prototype Workspace/ }).click();
   await expect(page).toHaveURL(new URL(`${projectPage}?view=prototype&screen=index.html`, page.url()).href);
   const indexFrame = page.locator('iframe[title="index.html"]');
@@ -568,6 +605,7 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
   await expect(page.getByRole('button', { name: /放置图钉|Place a pin/ })).toHaveCount(0);
 
   await page.getByRole('button', { name: /切换原型页面|Select prototype page/ }).click();
+  await expect(page.getByRole('option', { name: /design-system\/preview/ })).toHaveCount(0);
   await page.getByRole('option', { name: 'details.html' }).click();
   await expect(page).toHaveURL(new URL(`${projectPage}?view=prototype&screen=details.html`, page.url()).href);
   await page.reload();
@@ -584,6 +622,40 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
     animations: 'disabled',
     style: 'nextjs-portal { visibility: hidden; }',
   });
+
+  const desktop = page.viewportSize();
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${projectPage}/new`);
+    const editor = page.locator('main textarea').first();
+    await expect(editor).toBeVisible({ timeout: T.long });
+    await expect.poll(async () => (await editor.boundingBox())?.width ?? 0).toBeGreaterThan(240);
+    await expect(page.getByRole('button', { name: /生成归位方案|Propose Placement/ }).first()).toBeVisible();
+  } finally {
+    if (desktop) await page.setViewportSize(desktop);
+  }
+
+  await page.goto('/');
+  await page.getByRole('button', { name: /目标项目|Target Project/ }).click();
+  await page.getByRole('option', { name: '导入的原型项目', exact: true }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: /附加文件|Attach File/ }).click();
+  const attachment = { name: 'ux-evidence.txt', mimeType: 'text/plain', buffer: Buffer.from('Attachment bytes from the Workbench composer') };
+  await (await chooser).setFiles(attachment);
+  await expect(page.getByText(attachment.name, { exact: true })).toBeVisible();
+  const uploaded = page.waitForResponse((response) =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname === `${projectApi}/upload`);
+  await page.getByRole('button', { name: /开始梳理需求|Start Intake/ }).click();
+  const upload = await uploaded;
+  expect(upload.ok(), await upload.text()).toBeTruthy();
+  const uploadedPath = (await upload.json()).files[0].path as string;
+  const content = await page.request.get(`${projectApi}/raw/${uploadedPath.split('/').map(encodeURIComponent).join('/')}`, { headers });
+  expect(content.ok(), await content.text()).toBeTruthy();
+  expect(await content.body()).toEqual(attachment.buffer);
+  await expect(page.getByText(attachment.name, { exact: true }).first()).toBeVisible({ timeout: T.long });
+  await expect(page).toHaveURL(/attachmentDraft=/u);
+  await page.reload();
+  await expect(page.getByText(attachment.name, { exact: true }).first()).toBeVisible({ timeout: T.long });
   return projectPage;
 }
 
@@ -639,6 +711,7 @@ async function verifyProjectFeatureGroups(page: Page, projectPage: string, heade
 }
 
 test('reads a saved PRD and prototype, saves workbench changes, and manages a share link', async ({ page }, testInfo) => {
+  await preferChinese(page);
   test.setTimeout(T.xlong);
   const browserErrors: string[] = [];
   page.on('pageerror', (error) => browserErrors.push(error.message));
@@ -666,7 +739,7 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   expect(draft.status(), await draft.text()).toBe(201);
 
   const file = await page.request.post(`${projectPath}/files`, {
-    data: { name: 'index.html', content: `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><body><main><h1>${previewText}</h1><p>输入订单编号查询</p></main></body></html>` },
+    data: { name: 'index.html', content: `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><body><main style="min-height:180vh"><h1 id="order-query">${previewText}</h1><p>输入订单编号查询</p></main></body></html>` },
   });
   expect(file.ok(), await file.text()).toBeTruthy();
 
@@ -687,14 +760,32 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await page.goto(`${path}?mode=prototype&screen=index.html&tab=annotations`);
   const preview = page.locator('iframe[title="index.html"]');
   await expect(preview).toHaveAttribute('sandbox', 'allow-scripts', { timeout: T.long });
-  await expect(page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: previewText })).toBeVisible({ timeout: T.long });
+  const previewHeading = page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: previewText });
+  await expect(previewHeading).toBeVisible({ timeout: T.long });
   await page.getByRole('button', { name: /放置图钉|Place a pin/ }).click();
-  await page.getByRole('button', { name: /在此处放置图钉|Place the pin here/ }).click();
+  const placePin = page.getByRole('button', { name: /在此处放置图钉|Place the pin here/ });
+  const placementArea = await placePin.boundingBox();
+  const targetHeading = await previewHeading.boundingBox();
+  if (!placementArea || !targetHeading) throw new Error('The element pin placement area is unavailable');
+  await placePin.click({
+    position: { x: targetHeading.x - placementArea.x + 20, y: targetHeading.y - placementArea.y + 12 },
+  });
   await page.getByPlaceholder(/输入针对该原型层级的修改批注|Write pin feedback/).fill(pinText);
   await page.getByRole('button', { name: /保存标点|Save Pin/ }).click();
   const marker = page.getByRole('button', { name: /图钉 #1|Pin #1/ });
   const pinThread = page.getByTestId('wb-pin-thread-popover');
   const pinReply = '筛选操作已核对。';
+  await expect(marker).toBeVisible();
+  const anchoredPins = await page.request.get(`${projectPath}/pins?reqId=orders`);
+  expect(anchoredPins.ok(), await anchoredPins.text()).toBeTruthy();
+  expect(await anchoredPins.json()).toMatchObject({
+    pins: expect.arrayContaining([expect.objectContaining({
+      uiState: expect.objectContaining({ anchor: expect.objectContaining({ elementId: 'order-query' }) }),
+    })]),
+  });
+  await previewHeading.evaluate((heading) => heading.ownerDocument.defaultView?.scrollTo(0, 250));
+  await expect(marker).toHaveCount(0);
+  await previewHeading.evaluate((heading) => heading.ownerDocument.defaultView?.scrollTo(0, 0));
   await expect(marker).toBeVisible();
   await marker.click();
   await expect(pinThread.getByText(pinText, { exact: true })).toBeVisible();
@@ -801,6 +892,9 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   const openShare = page.getByRole('button', { name: /^(分享链接|Share)$/u });
   await openShare.click();
   const createShare = page.getByRole('button', { name: /创建链接|Create link/ });
+  await expect(createShare).toBeDisabled();
+  await page.getByRole('button', { name: '分享的原型页面' }).click();
+  await page.getByRole('option', { name: 'index.html', exact: true }).click();
   await expect(createShare).toBeEnabled({ timeout: T.long });
   await createShare.click();
   const shareInput = page.getByRole('textbox', { name: /分享链接地址|Share URL/ });
@@ -815,6 +909,7 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await openShare.click();
   await expect(shareInput).toHaveValue(shareUrl, { timeout: T.long });
   await page.getByRole('button', { name: /撤销链接|Revoke link/ }).click();
+  await page.getByRole('button', { name: /确认撤销|Confirm revoke/ }).click();
   await expect(shareInput).toHaveCount(0);
   await page.goto(shareUrl);
   await expect(page.getByText(/链接已失效或已撤销|This link has expired or was revoked/)).toBeVisible({ timeout: T.long });
@@ -863,6 +958,7 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
 });
 
 test('shows current Feishu changes and only the affected prototype from the daemon', async ({ page }, testInfo) => {
+  await preferChinese(page);
   test.setTimeout(T.xlong);
   const projectId = randomUUID();
   const projectPath = `/api/projects/${projectId}`;
@@ -1012,6 +1108,7 @@ test('shows current Feishu changes and only the affected prototype from the daem
 });
 
 test('selects a nested Feishu directory and keeps the saved project target', async ({ page }, testInfo) => {
+  await preferChinese(page);
   test.setTimeout(T.xlong);
   const projectId = randomUUID();
   const targetPath = projectFeishuTargetPath(projectId);
@@ -1084,6 +1181,7 @@ test('selects a nested Feishu directory and keeps the saved project target', asy
 });
 
 test('saves Intake drafts, retries a Feishu write, and sends a design run for confirmed placement', async ({ page }, testInfo) => {
+  await preferChinese(page);
   test.setTimeout(T.xlong);
   const projectId = randomUUID();
   const projectPath = `/api/projects/${projectId}`;

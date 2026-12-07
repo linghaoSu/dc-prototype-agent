@@ -26,6 +26,8 @@ export interface WorkbenchShellProps {
   feishuGate: FeishuGateSummary;
   connectedAgentsCount: number;
   totalAgentsCount?: number;
+  unverifiedAgentsCount?: number;
+  projectFeishuConfigured?: boolean;
   legacyHref?: string;
   notices?: WorkbenchNotice[];
   onNavigate: (route: WorkbenchRoute) => void;
@@ -108,6 +110,8 @@ export function WorkbenchShell({
   feishuGate,
   connectedAgentsCount,
   totalAgentsCount = 3,
+  unverifiedAgentsCount = 0,
+  projectFeishuConfigured,
   legacyHref = '?legacy=1',
   notices,
   onNavigate,
@@ -137,9 +141,9 @@ export function WorkbenchShell({
         : '';
 
   const feishuLabel = feishuReady
-    ? isZh
-      ? '飞书已授权'
-      : 'Feishu Ready'
+    ? projectFeishuConfigured === false
+      ? isZh ? '飞书待选目录' : 'Feishu folder needed'
+      : isZh ? '飞书账号已授权' : 'Feishu account authorized'
     : feishuGate.step === 1
       ? isZh
         ? '飞书待授权文档'
@@ -148,8 +152,8 @@ export function WorkbenchShell({
         ? '飞书未绑定'
         : 'Feishu Unbound';
 
-  const aiLabel = isZh
-    ? `AI ${connectedAgentsCount}/${totalAgentsCount}`
+  const aiLabel = unverifiedAgentsCount > 0
+    ? isZh ? `AI ${connectedAgentsCount}/${totalAgentsCount} 已验证` : `AI ${connectedAgentsCount}/${totalAgentsCount} verified`
     : `AI ${connectedAgentsCount}/${totalAgentsCount}`;
 
   return (
@@ -249,7 +253,7 @@ export function WorkbenchShell({
       <div className="wb-main">
         <header className="wb-topbar">
           <div className="wb-topbar-left">
-            <WorkbenchDropdown
+            {route.page === 'workbench' && departments.length > 0 && <WorkbenchDropdown
               ariaLabel={isZh ? '部门筛选' : 'Department filter'}
               size="sm"
               value={selectedDeptId}
@@ -261,7 +265,7 @@ export function WorkbenchShell({
                 })),
               ]}
               onChange={onSelectDept}
-            />
+            />}
 
             <nav className="wb-breadcrumbs" aria-label={isZh ? '面包屑导航' : 'Breadcrumbs'}>
               {breadcrumbs.map((crumb, index) => {
@@ -293,7 +297,8 @@ export function WorkbenchShell({
               onClick={() =>
                 onNavigate({
                   page: 'settings',
-                  section: feishuReady ? 'agents' : 'feishu',
+                  section: feishuReady && projectFeishuConfigured !== false ? 'agents' : 'feishu',
+                  ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
                 })
               }
               title={isZh ? '查看飞书与 AI 代理就绪状态' : 'View Feishu & AI agent readiness'}
@@ -321,9 +326,8 @@ export function WorkbenchShell({
           </div>
         </header>
 
-        {notices && notices.length > 0 ? (
-          <div className="wb-notice-stack">
-            {notices.map((notice) => (
+        <div className="wb-notice-stack" role="status" aria-live="polite" aria-relevant="additions text">
+            {(notices ?? []).map((notice) => (
               <div key={notice.id} className={`wb-notice-bar is-${notice.tone}`}>
                 <span>{notice.text}</span>
                 {onDismissNotice ? (
@@ -337,8 +341,7 @@ export function WorkbenchShell({
                 ) : null}
               </div>
             ))}
-          </div>
-        ) : null}
+        </div>
 
         <main className="wb-body">{children}</main>
       </div>

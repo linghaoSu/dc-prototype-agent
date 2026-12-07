@@ -1,6 +1,7 @@
 import type { Express } from 'express';
 import type { RouteDeps } from '../server-context.js';
 import type { AuthorizeProjectRequest } from '../collab/project-request-authority.js';
+import { isWorkbenchRequirementConversation } from '../services/workbench-conversation-scope.js';
 
 export interface RegisterHandoffRoutesDeps
   extends RouteDeps<
@@ -99,7 +100,7 @@ export function registerHandoffRoutes(app: Express, ctx: RegisterHandoffRoutesDe
       // belong to this project, otherwise the synthesized transcript would
       // either be empty or (worse) summarize an unrelated project's chat.
       const conversation = getConversation(db, conversationId);
-      if (!conversation || conversation.projectId !== req.params.id) {
+      if (!conversation || conversation.projectId !== req.params.id || isWorkbenchRequirementConversation(conversation.id)) {
         return sendApiError(
           res,
           404,

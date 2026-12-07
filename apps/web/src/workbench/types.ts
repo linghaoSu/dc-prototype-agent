@@ -4,6 +4,8 @@
  * (Feishu docs/comments/refs/gate + data-driven prototypes).
  */
 
+import type { WorkbenchPinAnchorDto } from '@open-design/contracts';
+
 export type WorkbenchLocale = 'zh' | 'en';
 export type WorkbenchTheme = 'light' | 'dark';
 
@@ -19,7 +21,7 @@ export type AgentConnectionStatus = 'unconnected' | 'connected' | 'expired';
 export type WorkbenchRoute =
   | { page: 'workbench' }
   | { page: 'project'; projectId: string; view?: 'prototype'; screenId?: string }
-  | { page: 'intake'; projectId: string; initialPrompt?: string }
+  | { page: 'intake'; projectId: string; initialPrompt?: string; initialFiles?: readonly File[]; expectsFiles?: boolean }
   | {
       page: 'requirement';
       projectId: string;
@@ -109,6 +111,7 @@ export interface PrototypeUiState {
   tab: 'list' | 'config';
   openRowIndex: number | null;
   variantOpen: boolean;
+  anchor?: WorkbenchPinAnchorDto;
 }
 
 export type PrototypeScreenStatus = 'aligned' | 'outdated' | 'pending' | 'generating';
@@ -250,6 +253,7 @@ export interface AutomationRule {
   triggerLabel: LocalizedText;
   active: boolean;
   lastRunAt: string | null;
+  lastRunResult?: LocalizedText;
   sourcePrompt?: string;
 }
 

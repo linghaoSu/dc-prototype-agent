@@ -10,6 +10,7 @@ import type { RouteDeps } from '../server-context.js';
 import { createProjectPreviewScopeRegistry, isPreviewDocumentLoad, type PreviewHolderAccessCheck } from '../services/project-preview-scopes.js';
 import type { RequirementsDocService } from '../services/requirements-doc/index.js';
 import { rewritePublicWorkbenchHtml, rewriteWorkbenchSnapshotCss } from '../services/workbench-public-share.js';
+import { addWorkbenchPinPreviewBridge } from '../services/workbench-pin-preview.js';
 import { getShareLinkByToken, getShareSnapshot, getShareSnapshotFile, listWorkbenchPins } from '../storage/workbench-store.js';
 
 export const SHARE_TOKEN_PARAM_RE = /^[A-Za-z0-9_-]{8,128}$/u;
@@ -120,7 +121,9 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
     ].join('; '));
     res.setHeader('Content-Type', file.mime);
     if (file.mime.startsWith('text/html')) {
-      return res.send(rewritePublicWorkbenchHtml(file.bytes.toString('utf8'), name, rootPath));
+      const html = rewritePublicWorkbenchHtml(file.bytes.toString('utf8'), name, rootPath);
+      return res.send(link.shareLink.access === 'team'
+        ? addWorkbenchPinPreviewBridge(html, req.query.odWorkbenchPins) : html);
     }
     if (file.mime.startsWith('text/css')) {
       return res.send(rewriteWorkbenchSnapshotCss(file.bytes.toString('utf8'), name, rootPath));

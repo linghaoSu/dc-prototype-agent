@@ -1,4 +1,5 @@
 import type { Express, Request, Response } from 'express';
+import { createHash } from 'node:crypto';
 import {
   isDraftPrototypeData,
   isLocalizedTextDto,
@@ -21,6 +22,7 @@ import {
 
 import { projectCaptureRouteContext, type ProjectCaptureRouteAuthorityDeps } from '../spec-snapshots.js';
 import { workspaceResourceContextFromRequest } from '../../collab/workspace-resource-mutation.js';
+import { getConversation, insertConversation } from '../../db.js';
 import { isGitLabBacked } from '../../projects.js';
 import { NativeWorkspaceAuthorityError } from '../../services/native-workspace-authority.js';
 import {
@@ -224,6 +226,29 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     if (ownerId === null) sendApiError(res, 401, 'UNAUTHORIZED', 'Sign in to access personal workbench data.');
     return ownerId;
   };
+
+  const requirementConversation = (create: boolean) => handle(create ? 'writeFiles' : 'read', async (req, res, context) => {
+    const ownerId = privateWorkbenchOwner(context, res);
+    if (ownerId === null) return;
+    const reqId = context.reqId!;
+    if (!(await ctx.requirementsDoc.exists(context, reqId))) {
+      return sendApiError(res, 404, 'REQ_NOT_FOUND', 'Requirement not found.');
+    }
+    const identity = [context.actor?.hubUrl, ownerId, context.workspace?.workspaceId, context.projectId, reqId];
+    const id = 'workbench-' + createHash('sha256').update(JSON.stringify(identity)).digest('hex').slice(0, 40);
+    let conversation = getConversation(ctx.db, id);
+    if (!conversation && create) {
+      const now = Date.now();
+      conversation = insertConversation(ctx.db, {
+        id, projectId: context.projectId, title: `Workbench requirement · ${reqId}`, sessionMode: 'design',
+        createdAt: now, updatedAt: now, ownerUserId: ownerId, ownerName: ctx.callerDisplayName?.(req),
+      });
+    }
+    return res.json({ conversationId: conversation?.id ?? null });
+  }, { reqScoped: true });
+
+  app.get('/api/projects/:id/requirements/:reqId/assistant-conversation', requirementConversation(false));
+  app.post('/api/projects/:id/requirements/:reqId/assistant-conversation', requirementConversation(true));
 
   app.get('/api/projects/:id/requirements/:reqId/checkpoints', handle('read', async (_req, res, context) => {
     const reqId = context.reqId!;

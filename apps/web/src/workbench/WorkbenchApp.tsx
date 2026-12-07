@@ -1,4 +1,5 @@
 import {
+  CHAT_ATTACHMENTS_DIR,
   DESIGN_LOOM_PRODUCT,
   nextRequirementsVersion,
   renderWorkbenchSectionsToMarkdown,
@@ -120,6 +121,7 @@ import {
   fetchRequirementsVersion,
   fetchWorkbenchProjectPlan,
   fetchWorkbenchRequirementStatus,
+  getWorkbenchRequirementConversation,
   loadWorkbenchCheckpoints,
   rollbackWorkbenchCheckpoint,
   saveWorkbenchRequirementDraft,
@@ -133,7 +135,7 @@ import {
   runWorkbenchRoutine,
   updateWorkbenchRoutine,
 } from '../providers/workbench-automation';
-import { fetchAgents, invalidateProjectFilesCache } from '../providers/registry';
+import { fetchAgents, invalidateProjectFilesCache, prepareChatAttachmentFiles, uploadProjectFiles } from '../providers/registry';
 import { createWorkbenchMemory, deleteWorkbenchMemory, loadWorkbenchMemories } from '../providers/workbench-memory';
 import {
   createWorkbenchTicket,
@@ -153,9 +155,8 @@ import {
 } from '../providers/workbench-pins';
 import {
   bootstrapProjectRoute,
-  createConversation,
   createProject,
-  listConversations,
+  listMessages,
   listProjects,
 } from '../state/projects';
 import {
@@ -456,7 +457,7 @@ function WorkbenchSurface({
   const [liveRoutines, setLiveRoutines] = useState<Routine[]>([]);
   const intakePending = useRef(false);
   const [intakeSaving, setIntakeSaving] = useState(false);
-  const intakeGeneration = useRef<{ projectId: string; reqId: string; prompt: string } | null>(null);
+  const intakeGeneration = useRef<{ projectId: string; reqId: string; prompt: string; attachmentPaths: string[] } | null>(null);
   const feishuDraftWritePending = useRef(false);
   const [feishuDraftWriting, setFeishuDraftWriting] = useState(false);
   const [prototypeRefresh, setPrototypeRefresh] = useState(0);
@@ -586,7 +587,7 @@ function WorkbenchSurface({
   const skipNextSaveRef = useRef(true);
   const wasResetRef = useRef(false);
   const activeRunAbortRef = useRef<AbortController | null>(null);
-  const conversationIdByProjectRef = useRef<Record<string, string>>({});
+  const conversationIdByRequirement = useRef<Record<string, string>>({});
 
   const isZh = locale === 'zh';
 
@@ -934,7 +935,14 @@ function WorkbenchSurface({
       || !liveProjects.some((project) => project.id === target.projectId)) return [];
     const triggerLabel = schedule.kind === 'hourly'
       ? { zh: '每小时', en: 'Hourly' }
-      : { zh: '定时 ' + schedule.time, en: 'Scheduled ' + schedule.time };
+      : { zh: `定时 ${schedule.time} · ${schedule.timezone}`, en: `Scheduled ${schedule.time} · ${schedule.timezone}` };
+    const runResults = {
+      queued: { zh: '排队中', en: 'Queued' },
+      running: { zh: '运行中', en: 'Running' },
+      succeeded: { zh: '成功', en: 'Succeeded' },
+      failed: { zh: '失败', en: 'Failed' },
+      canceled: { zh: '已取消', en: 'Canceled' },
+    };
     return [{
       id: routine.id,
       projectId: target.projectId,
@@ -943,6 +951,7 @@ function WorkbenchSurface({
       triggerLabel,
       active: routine.enabled,
       lastRunAt: routine.lastRun ? new Date(routine.lastRun.startedAt).toLocaleString() : null,
+      ...(routine.lastRun ? { lastRunResult: runResults[routine.lastRun.status] } : {}),
     }];
   });
 
@@ -962,6 +971,30 @@ function WorkbenchSurface({
     );
     return () => controller.abort();
   }, [isZh, pushNotice, route.page, skipRemoteHydration]);
+
+  const automationRunInProgress = liveRoutines.some(({ lastRun }) =>
+    lastRun?.status === 'queued' || lastRun?.status === 'running');
+  useEffect(() => {
+    if (route.page !== 'automation' || !automationRunInProgress) return;
+    const controller = new AbortController();
+    let timer: number;
+    const refresh = async () => {
+      const epoch = routineEpoch.current;
+      try {
+        const { routines } = await loadWorkbenchRoutines(controller.signal);
+        if (!controller.signal.aborted && !routineRequest.current && epoch === routineEpoch.current) setLiveRoutines(routines);
+      } catch {
+        // Keep the current result visible while a transient refresh fails.
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(refresh, 5000);
+      }
+    };
+    timer = window.setTimeout(refresh, 5000);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [automationRunInProgress, route.page]);
 
   async function mutateRoutine(action: () => Promise<void>): Promise<boolean> {
     if (routineRequest.current) return false;
@@ -1238,6 +1271,35 @@ function WorkbenchSurface({
     ?? projectRequirements[0]
     ?? INITIAL_REQUIREMENTS[0]!;
   const activeChatKey = skipRemoteHydration ? activeReq.id : `${activeReq.projectId}/${activeReq.id}`;
+  useEffect(() => {
+    if (!liveProjectId || !liveReqId || route.page !== 'requirement') return;
+    const controller = new AbortController();
+    const routeKey = `${liveProjectId}/${liveReqId}`;
+    void getWorkbenchRequirementConversation(liveProjectId, liveReqId, {
+      workspaceContext: projectWorkspaceContext, signal: controller.signal,
+    }).then(async ({ conversationId }) => {
+      if (controller.signal.aborted || !conversationId) return;
+      conversationIdByRequirement.current[routeKey] = conversationId;
+      const saved = await listMessages(liveProjectId, conversationId, projectWorkspaceContext, controller.signal);
+      if (controller.signal.aborted) return;
+      setChatByReq((previous) => {
+        if (previous[routeKey]?.length) return previous;
+        return {
+          ...previous,
+          [routeKey]: saved.flatMap((message): AiChatMessage[] => {
+            if (message.role !== 'user' && message.role !== 'assistant') return [];
+            return [{
+              id: message.id, role: message.role,
+              author: message.role === 'user' ? (isZh ? '我' : 'You') : `${DESIGN_LOOM_PRODUCT.name} AI`,
+              text: message.content,
+              createdAt: typeof message.createdAt === 'number' ? new Date(message.createdAt).toLocaleString(locale) : '',
+            }];
+          }),
+        };
+      });
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [isZh, liveProjectId, liveReqId, locale, projectWorkspaceContext, route.page]);
   const detailError = requirementLoadError?.projectId === liveProjectId && requirementLoadError.reqId === liveReqId
     ? requirementLoadError.message : null;
 
@@ -1565,7 +1627,7 @@ function WorkbenchSurface({
   }
 
   const connectedAgentsCount = useMemo(
-    () => agents.filter((a) => a.status === 'connected').length,
+    () => agents.filter((a) => a.status === 'connected' && !a.authUnverified).length,
     [agents],
   );
 
@@ -1652,8 +1714,13 @@ function WorkbenchSurface({
       promptText: string,
       checkpointLabel: string,
       resolveItemsOnSuccess?: { pinIds: string[]; commentIds: string[] },
+      attachmentPaths?: string[],
     ) => {
       if (!currentDetail || currentDetail.item.projectId !== activeReq.projectId || currentDetail.item.id !== activeReq.id) return;
+      if (route.page !== 'requirement' || route.version !== 'draft') {
+        pushNotice('info', isZh ? '打开当前草稿后再运行 AI 修改。' : 'Open the current draft before running AI changes.');
+        return;
+      }
       if (activeRunAbortRef.current) {
         activeRunAbortRef.current.abort();
       }
@@ -1666,7 +1733,7 @@ function WorkbenchSurface({
       const originalStatus = currentDetail.status;
       const mode = route.page === 'requirement' && route.mode === 'prototype' ? 'design' : 'author';
       const priorMessages = chatByReq[activeChatKey] ?? [];
-      const assistantMsgId = `msg_${Date.now().toString(36)}_live`;
+      const assistantMsgId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}_live`;
 
       setIsSending(true);
       setChatByReq((prev) => ({
@@ -1696,20 +1763,14 @@ function WorkbenchSurface({
           }, controller.signal);
           if (controller.signal.aborted) return;
           setRequirementRefresh((value) => value + 1);
-          let conversationId = conversationIdByProjectRef.current[targetProjectId] ?? null;
+          let conversationId = conversationIdByRequirement.current[activeChatKey] ?? null;
           if (!conversationId) {
-            const existing = await listConversations(targetProjectId, { workspaceContext: projectWorkspaceContext }).catch(() => []);
+            ({ conversationId } = await getWorkbenchRequirementConversation(targetProjectId, targetReq.id, {
+              create: true, workspaceContext: projectWorkspaceContext, signal: controller.signal,
+            }));
             if (controller.signal.aborted) return;
-            if (existing.length > 0) {
-              conversationId = existing[0]!.id;
-            } else {
-              const created = await createConversation(targetProjectId, targetReq.title.zh, { workspaceContext: projectWorkspaceContext }).catch(() => null);
-              if (controller.signal.aborted) return;
-              conversationId = created?.id ?? null;
-            }
-            if (conversationId) {
-              conversationIdByProjectRef.current[targetProjectId] = conversationId;
-            }
+            if (!conversationId) throw new Error(isZh ? '无法打开需求对话' : 'Could not open the requirement conversation');
+            conversationIdByRequirement.current[activeChatKey] = conversationId;
           }
 
           let streamedText = '';
@@ -1722,6 +1783,8 @@ function WorkbenchSurface({
             agentProvider: targetAgent,
             prompt: promptText,
             priorMessages,
+            attachmentPaths,
+            assistantMessageId: assistantMsgId,
             reqId: targetReq.id,
             mode,
             locale,
@@ -1810,11 +1873,12 @@ function WorkbenchSurface({
     }
     if (!currentDetail) return;
     intakeGeneration.current = null;
-    dispatchLiveAiRun(pending.prompt, isZh ? '生成草稿原型前' : 'Before generating the draft prototype');
+    dispatchLiveAiRun(pending.prompt, isZh ? '生成草稿原型前' : 'Before generating the draft prototype', undefined, pending.attachmentPaths);
   }, [currentDetail, dispatchLiveAiRun, isZh, route]);
 
   const handleSendAiMessage = useCallback(
     (text: string) => {
+      if (route.page !== 'requirement' || route.version !== 'draft') return;
       const userMsg: AiChatMessage = {
         id: `usr_${Date.now().toString(36)}`,
         role: 'user',
@@ -1826,9 +1890,6 @@ function WorkbenchSurface({
         ...prev,
         [activeChatKey]: [...(prev[activeChatKey] ?? []), userMsg],
       }));
-      if (route.page === 'requirement' && route.version !== 'draft') {
-        navigate({ ...route, version: 'draft' });
-      }
       if (!skipRemoteHydration) {
         dispatchLiveAiRun(text, text.slice(0, 32));
         return;
@@ -1844,7 +1905,6 @@ function WorkbenchSurface({
       dispatchLiveAiRun,
       isZh,
       route,
-      navigate,
       pushNotice,
       skipRemoteHydration,
     ],
@@ -1951,6 +2011,10 @@ function WorkbenchSurface({
 
   const handleBatchSendToAi = useCallback(
     ({ pinIds, commentIds }: { pinIds: string[]; commentIds: string[] }) => {
+      if (route.page !== 'requirement' || route.version !== 'draft') {
+        pushNotice('info', isZh ? '打开当前草稿后再批量处理批注。' : 'Open the current draft to apply feedback.');
+        return;
+      }
       const selectedPins = (skipRemoteHydration ? pins : projectPins).filter((p) => pinIds.includes(p.id));
       const selectedComments = (skipRemoteHydration ? comments : activeComments).filter((c) => commentIds.includes(c.id));
       const totalCount = selectedPins.length + selectedComments.length;
@@ -2139,7 +2203,7 @@ function WorkbenchSurface({
   const canGenerateIntakePrototype = Boolean(liveIntakeProjectId && agents.some((agent) => agent.id === activeAgent && agent.status === 'connected'));
 
   const saveIntakeDraft = useCallback(async (
-    saveDraft: (projectId: string) => Promise<{ reqId: string; sync: boolean; generationPrompt?: string }>,
+    saveDraft: (projectId: string) => Promise<{ reqId: string; sync: boolean; generationPrompt?: string; attachmentPaths?: string[] }>,
   ) => {
     if (!liveIntakeProjectId) {
       pushNotice('warning', isZh ? '请选择已连接的项目' : 'Select a connected project');
@@ -2152,11 +2216,11 @@ function WorkbenchSurface({
     setIntakeSaving(true);
     projectPlanEpoch.current += 1;
     try {
-      const { reqId, sync, generationPrompt } = await saveDraft(projectId);
+      const { reqId, sync, generationPrompt, attachmentPaths = [] } = await saveDraft(projectId);
       pushNotice('success', isZh ? '需求草稿已保存' : 'Requirement draft saved');
       if (sync) await syncLiveDraftToFeishu(projectId, reqId);
       if (window.location.href !== intakeUrl) return;
-      if (generationPrompt) intakeGeneration.current = { projectId, reqId, prompt: generationPrompt };
+      if (generationPrompt) intakeGeneration.current = { projectId, reqId, prompt: generationPrompt, attachmentPaths };
       navigate({
         page: 'requirement', projectId, reqId, version: 'draft', contextTab: 'ai',
         mode: generationPrompt ? 'prototype' : 'document',
@@ -2176,12 +2240,22 @@ function WorkbenchSurface({
         void saveIntakeDraft(async (projectId) => {
           let reqId: string;
           let sync = canWriteNewFeishuDoc;
+          const sections = [...payload.proposal.draftSections];
+          if (payload.attachmentPaths.length > 0) {
+            const body = payload.attachmentPaths.map((path) => `- ${path.replace(/[\r\n]/gu, ' ')}`).join('\n');
+            sections.push({
+              id: `intake-attachments-${Date.now().toString(36)}`,
+              key: 'intake_attachments',
+              title: { zh: '需求附件', en: 'Requirement attachments' },
+              body: { zh: body, en: body },
+            });
+          }
           if (payload.strategy === 'merge_existing') {
             const item = projectRequirements.find((row) => row.id === payload.targetReqId);
             if (!item) throw new Error(isZh ? '请选择已有需求' : 'Select an existing requirement');
             const status = await fetchWorkbenchRequirementStatus(projectId, item.id, undefined, projectWorkspaceContext);
             const draft = await readWorkbenchRequirementDraft(projectId, status, undefined, projectWorkspaceContext);
-            const additions = payload.proposal.draftSections.slice(1);
+            const additions = sections.slice(1);
             const appendedMarkdown = renderWorkbenchSectionsToMarkdown(status.title, additions);
             await saveWorkbenchRequirementDraft(projectId, item.id, {
               expectedContentSha256: status.contentSha256,
@@ -2199,7 +2273,7 @@ function WorkbenchSurface({
             const draft = await createWorkbenchRequirement(projectId, {
               title: payload.proposedTitle[locale],
               titleI18n: payload.proposedTitle,
-              sections: payload.proposal.draftSections,
+              sections,
               ...(groupId ? { groupId } : {}),
             });
             reqId = draft.id;
@@ -2213,7 +2287,7 @@ function WorkbenchSurface({
             ...references,
           ].join('\n\n') : undefined;
           setSelectedRefIdsByReq((prev) => ({ ...prev, [reqId]: payload.selectedReferenceIds }));
-          return { reqId, sync, generationPrompt };
+          return { reqId, sync, generationPrompt, attachmentPaths: payload.attachmentPaths };
         });
         return;
       }
@@ -2523,13 +2597,13 @@ function WorkbenchSurface({
           setPinPlacementMode((previous) => !previous);
           setPendingPin(null);
         },
-        onPlacePin: (xPct, yPct) => {
+        onPlacePin: (xPct, yPct, anchor) => {
           if (!currentDetail || !activeScreen) return;
           handlePlacePin({
             screenId: activeScreen.id,
             reqId: currentDetail.item.id,
             layerLabel: activeScreen.name,
-            uiState: prototypeUiState,
+            uiState: { ...prototypeUiState, anchor },
             xPct: Math.min(100, Math.max(0, xPct)),
             yPct: Math.min(100, Math.max(0, yPct)),
           });
@@ -2553,12 +2627,15 @@ function WorkbenchSurface({
       locale={locale}
       theme={theme}
       route={route}
-      departments={departments}
+      departments={departments.filter((department) => skipRemoteHydration || projects.some((project) => project.deptId === department.id))}
       selectedDeptId={selectedDeptId}
       activeProjectId={activeProject.id}
       breadcrumbs={breadcrumbs}
       feishuGate={feishuGate}
       connectedAgentsCount={connectedAgentsCount}
+      unverifiedAgentsCount={agents.filter((agent) => agent.authUnverified).length}
+      {...(route.page === 'project' || route.page === 'intake' || route.page === 'requirement'
+        ? { projectFeishuConfigured: Boolean(activeProject.feishuTarget) } : {})}
       totalAgentsCount={3}
       legacyHref="?legacy=1"
       notices={notices}
@@ -2576,40 +2653,29 @@ function WorkbenchSurface({
           selectedDeptId={selectedDeptId}
           defaultProjectId={activeProject.id}
           pendingJobs={pendingJobs}
-          onSubmitPrompt={(projectId: string, prompt: string, _attachments: WorkbenchComposerAttachment[]) => {
+          showProjectMetrics={skipRemoteHydration}
+          onSubmitPrompt={async (projectId: string, prompt: string, attachments: WorkbenchComposerAttachment[]) => {
+            const initialFiles = attachments.map(({ file }) => file);
             if (
               backendMode === 'live' &&
               !skipRemoteHydration &&
               (projectId === '__new__' || !daemonProjectIds.includes(projectId))
             ) {
-              void (async () => {
-                try {
-                  if (requiresWorkspace && !workspaceContext) {
-                    pushNotice('warning', isZh ? '请先连接工作区再新建项目。' : 'Connect to a workspace before creating a project.');
-                    return;
-                  }
-                  const created = await createProject({
-                    name: prompt.trim().slice(0, 32) || (isZh ? '新建需求项目' : 'New Project'),
-                    skillId: null,
-                    ...(requiresWorkspace ? { workspaceContext } : {}),
-                    pendingPrompt: prompt,
-                  });
-                  const mapped = mapDaemonProjectsToWorkbench([created.project], projects)[0]!;
-                  conversationIdByProjectRef.current[mapped.id] = created.conversationId;
-                  setDaemonProjectIds((prev) => (prev.includes(mapped.id) ? prev : [mapped.id, ...prev]));
-                  setProjects((prev) => (prev.some((p) => p.id === mapped.id) ? prev : [mapped, ...prev]));
-                  navigate({ page: 'intake', projectId: mapped.id, initialPrompt: prompt });
-                } catch (err) {
-                  const msg = err instanceof Error ? err.message : String(err);
-                  pushNotice(
-                    'warning',
-                    isZh ? `创建后台项目失败：${msg}` : `Failed to create backend project: ${msg}`,
-                  );
-                }
-              })();
+              if (requiresWorkspace && !workspaceContext) {
+                throw new Error(isZh ? '请先连接工作区再新建项目。' : 'Connect to a workspace before creating a project.');
+              }
+              const created = await createProject({
+                name: prompt.trim().slice(0, 32) || (isZh ? '新建需求项目' : 'New Project'),
+                skillId: null,
+                ...(requiresWorkspace ? { workspaceContext } : {}),
+              });
+              const mapped = mapDaemonProjectsToWorkbench([created.project], projects)[0]!;
+              setDaemonProjectIds((prev) => (prev.includes(mapped.id) ? prev : [mapped.id, ...prev]));
+              setProjects((prev) => (prev.some((p) => p.id === mapped.id) ? prev : [mapped, ...prev]));
+              navigate({ page: 'intake', projectId: mapped.id, initialPrompt: prompt, initialFiles });
               return;
             }
-            navigate({ page: 'intake', projectId, initialPrompt: prompt });
+            navigate({ page: 'intake', projectId, initialPrompt: prompt, initialFiles });
           }}
           onOpenProject={(projectId) => navigate({ page: 'project', projectId })}
           onOpenJob={(job) =>
@@ -2726,12 +2792,27 @@ function WorkbenchSurface({
 
       {route.page === 'intake' && canOpenProject ? (
         <ConversationalIntakeView
+          key={activeProject.id}
           locale={locale}
           project={activeProject}
           featureGroups={projectGroups}
           requirements={projectRequirements}
           screens={projectScreens}
           initialPrompt={route.initialPrompt}
+          initialFiles={route.initialFiles}
+          expectsFiles={route.expectsFiles}
+          attachmentScope={liveIntakeProjectId ? workspaceIdentityCacheKey(projectWorkspaceContext) : undefined}
+          {...(liveIntakeProjectId ? { onStageAttachment: async (file: File) => {
+            const result = await uploadProjectFiles(
+              liveIntakeProjectId, prepareChatAttachmentFiles([file]), CHAT_ATTACHMENTS_DIR, projectWorkspaceContext,
+            );
+            const path = result.uploaded[0]?.path;
+            if (!path || result.failed.length > 0) {
+              throw new Error(result.error ?? result.failed[0]?.error ??
+                (isZh ? `无法上传 ${file.name}` : `Could not upload ${file.name}`));
+            }
+            return path;
+          } } : {})}
           feishuGate={feishuGate}
           onGenerateProposal={(prompt, folder) =>
             buildIntakeProposal(
@@ -2868,6 +2949,7 @@ function WorkbenchSurface({
                   enabled: false,
                 });
                 replaceLiveRoutine(routine);
+                pushNotice('success', isZh ? '规则已创建，当前处于停用状态。' : 'Rule created and paused.');
               });
             }
             setRules((prev) => [
@@ -2927,6 +3009,7 @@ function WorkbenchSurface({
         <SettingsView
           locale={locale}
           initialSection={route.section}
+          onSelectSection={(section) => navigate({ ...route, section })}
           agents={agents}
           feishuGate={feishuGate}
           {...(!skipRemoteHydration ? {
@@ -3097,7 +3180,7 @@ function WorkbenchSurface({
                   projectId: activeProject.id,
                   reqId,
                   mode: activeMode === 'compare' ? 'compare' : 'prototype',
-                  version: activeVersion,
+                  version: reqId === activeReq.id ? activeVersion : 'draft',
                   screenId,
                   contextTab: activeContextTab,
                 });
@@ -3109,7 +3192,7 @@ function WorkbenchSurface({
                   projectId: activeProject.id,
                   reqId: hl.reqId,
                   mode: 'document',
-                  version: activeVersion,
+                  version: hl.reqId === activeReq.id ? activeVersion : 'draft',
                   contextTab: activeContextTab,
                 });
               }}
@@ -3461,6 +3544,7 @@ function WorkbenchSurface({
                 onAgentProviderChange={setActiveAgent}
                 onSendMessage={handleSendAiMessage}
                 isSending={isSending}
+                {...(activeVersion === 'draft' ? {} : { onSwitchToDraft: () => navigate({ ...route, version: 'draft', contextTab: 'ai' }) })}
                 onRollback={handleRollback}
                 onOpenSketch={() => setSketchModalOpen(true)}
                 sketchSummary={pendingSketchSummary}
@@ -3569,8 +3653,12 @@ function WorkbenchSurface({
           key={`${currentDetail.item.projectId}/${currentDetail.item.id}`}
           projectId={currentDetail.item.projectId}
           reqId={currentDetail.item.id}
-          screenId={activeScreen?.projectId === currentDetail.item.projectId ? activeScreen.id : undefined}
+          screenId={activeScreen?.projectId === currentDetail.item.projectId
+            && (route.page === 'requirement' && route.screenId === activeScreen.id
+              || activeLinkedScreens.some((screen) => screen.id === activeScreen.id)) ? activeScreen.id : undefined}
           screens={projectScreens}
+          screenStatus={prototypeListResult?.projectId === currentDetail.item.projectId
+            ? prototypeListResult.status : 'loading'}
           title={currentDetail.item.title[locale]}
           locale={locale}
           refreshKey={shareRefresh}

@@ -32,6 +32,7 @@ import {
   exportProjectTranscript,
   TranscriptExportLockedError,
 } from '../src/transcript-export.js';
+import { resolveConversationReferences } from '../src/services/conversation-references.js';
 
 const PROJECT_ID = 'project-1';
 const FIXED_NOW = () => new Date('2026-05-04T12:00:00.000Z');
@@ -135,6 +136,29 @@ function seedMessage(
 }
 
 describe('exportProjectTranscript', () => {
+  it('omits private Workbench threads from export and limits their references to the owner', async () => {
+    const { db, projectsRoot } = setup();
+    const sharedId = 'shared-conversation';
+    const privateId = 'workbench-' + 'a'.repeat(40);
+    seedConversation(db, { id: sharedId, createdAt: 1 });
+    insertConversation(db, {
+      id: privateId, projectId: PROJECT_ID, title: 'Requirement assistant',
+      createdAt: 2, updatedAt: 2, ownerUserId: 'member-one',
+    });
+    seedMessage(db, sharedId, { id: 'shared', role: 'user', content: 'Team discussion' });
+    seedMessage(db, privateId, { id: 'private', role: 'user', content: 'Personal draft feedback' });
+
+    const exported = exportProjectTranscript(db, projectsRoot, PROJECT_ID, { now: FIXED_NOW });
+    expect(exported.conversationCount).toBe(1);
+    expect(fs.readFileSync(exported.path, 'utf8')).not.toContain('Personal draft feedback');
+
+    const reference = (requesterId: string) => resolveConversationReferences({
+      db, requesterId, raw: [{ conversationId: privateId }], authorizeRead: async () => 'allowed',
+    });
+    await expect(reference('member-one')).resolves.toMatchObject({ ok: true });
+    await expect(reference('member-two')).resolves.toMatchObject({ ok: false, status: 404 });
+  });
+
   it('writes a header-only file when the project has no conversations', () => {
     const { db, projectsRoot } = setup();
     const result = exportProjectTranscript(db, projectsRoot, PROJECT_ID, { now: FIXED_NOW });

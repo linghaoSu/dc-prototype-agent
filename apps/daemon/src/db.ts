@@ -3422,6 +3422,7 @@ export function getFirstProjectConversationOwnedBy(db: SqliteDb, projectId: stri
          FROM conversations
         WHERE project_id = ? AND owner_user_id = ?
           AND id NOT LIKE 'comment-anchor-%'
+          AND id NOT LIKE 'workbench-%'
         ORDER BY created_at ASC, rowid ASC
         LIMIT 1`,
     )
@@ -3434,7 +3435,7 @@ export function getFirstProjectConversation(db: SqliteDb, projectId: string) {
     .prepare(
       `SELECT id
          FROM conversations
-        WHERE project_id = ?
+        WHERE project_id = ? AND id NOT LIKE 'workbench-%'
         ORDER BY created_at ASC, rowid ASC
         LIMIT 1`,
     )

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Use and integrate the Design Loom Workbench.">
+  <title>Design Loom Workbench Guide</title>
+  <link rel="alternate" hreflang="zh" href="zh/">
+  <link rel="stylesheet" href="guide.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="site-name" href="./">Design Loom</a>
+    <a href="zh/" lang="zh" hreflang="zh">简体中文</a>
+  </header>
+  <main>
+    <header class="intro">
+      <h1>Workbench guide</h1>
+      <p>Connect a project, turn a requirement into a prototype, and share it for review.</p>
+    </header>
+    <nav aria-label="On this page">
+      <a href="#start">Get started</a>
+      <a href="#integrate">Connect services</a>
+      <a href="#practice">Best practices</a>
+    </nav>
+
+    <section id="start">
+      <h2>Get started</h2>
+      <ol>
+        <li>Open your team's Design Loom URL. For a multi-user deployment, sign in with GitLab and select a workspace you can edit.</li>
+        <li>Open an existing project or choose <strong>Create New Project</strong>. Check <strong>Target Project</strong> before submitting a requirement.</li>
+        <li>Describe the goal, affected page, and acceptance criteria. Choose <strong>Attach File</strong>, <strong>Attach Image</strong>, or <strong>Attach Sketch</strong> to add a reference. Keep a short written description so the placement suggestion has context.</li>
+        <li>Review the suggested group and target requirement. Confirm placement to save a draft. When a supported agent is available, the prototype run can use the uploaded files as references.</li>
+        <li>Open <strong>Prototype Workspace</strong> to switch between business screens. Review the document and prototype together before confirming a version or creating a share link.</li>
+      </ol>
+      <figure>
+        <img src="images/workbench-en.png" width="1440" height="900" loading="lazy" alt="Workbench home showing the target project, requirement text area, attachment controls, and Start Intake button.">
+        <figcaption>Start with the target project and add references before proposing placement. The screenshots in this guide use test projects.</figcaption>
+      </figure>
+      <figure>
+        <img src="images/intake-en.png" width="1440" height="900" loading="lazy" alt="Conversational Intake with GitLab and Feishu import controls and the placement panel to the right.">
+        <figcaption>Use the intake panel to describe the requirement, import context, and review the placement suggestion.</figcaption>
+      </figure>
+    </section>
+
+    <section id="integrate">
+      <h2>Connect services</h2>
+      <h3>GitLab and existing prototypes</h3>
+      <p>Connect a repository through the project’s GitLab controls using an authorized account. Import the project entry point together with its CSS, scripts and assets. Open the project overview and check the screen count and <code>index.html</code> preview before inviting reviewers.</p>
+      <h3>Design system</h3>
+      <p>Open <strong>Settings → Design System → Manage and import</strong>. Import an authorized design system package such as DCE6, publish it to the library, and select it in the project. Set a workspace default in <strong>Settings → Design System</strong> when new projects should inherit it. Keep component previews in the design system package.</p>
+      <figure>
+        <img src="images/design-system-en.png" width="1440" height="900" loading="lazy" alt="Workbench Settings on the Design System tab with the Manage and import link on the right.">
+        <figcaption>Import and manage systems through the design system library.</figcaption>
+      </figure>
+      <h3>AI agents and Feishu</h3>
+      <p>Use <strong>Settings → AI Agents</strong> to connect an available runtime to your account. Try a small draft change before running a full generation. To sync to Feishu, bind your account in <strong>Feishu &amp; Bot</strong>, then choose a writable project sync folder. Confirm the selected destination in the project before saving.</p>
+      <p>Feishu authorization returns the browser to your deployment's OAuth callback. If you enable incoming bot events, configure an event endpoint reachable from Feishu. Document writeback sends requests from the Hub to the Feishu API.</p>
+      <p>For a self-hosted installation, configure the deployment’s Hub URL, approved GitLab OAuth redirect, and Feishu callbacks and scopes. Store credentials in the deployment’s secret store. The repository includes the <a href="https://github.com/linghaoSu/dc-prototype-agent/blob/main/docs/deployment/self-hosted-hub.md">Hub setup guide</a> and <a href="https://github.com/linghaoSu/dc-prototype-agent/blob/main/docs/deployment/multi-user.md">multi-user deployment guide</a>.</p>
+    </section>
+
+    <section id="practice">
+      <h2>Best practices</h2>
+      <ul>
+        <li>Write one observable behavior per acceptance criterion. Include the starting screen, user role, and expected result.</li>
+        <li>Use separate requirements for independent workflows. Use a project group to collect requirements that ship together.</li>
+        <li>Review changes in the draft, then confirm a version for review and Feishu sync. Put annotations on the affected business screen.</li>
+        <li>Use a team link for internal review. For an external audience, check the previewed version, selected pages and expiry before creating a public snapshot.</li>
+        <li>Start automations in a test project, check the scheduled time and time zone, and review a first run before enabling regular execution.</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

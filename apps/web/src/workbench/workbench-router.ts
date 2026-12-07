@@ -110,9 +110,11 @@ export function parseWorkbenchRoute(pathname: string, search: string = ''): Work
     const third = segments[2];
     if ((third === 'new' || third === 'intake') && segments.length === 3) {
       const initialPrompt = params.get('prompt');
-      return initialPrompt
-        ? { page: 'intake', projectId, initialPrompt }
-        : { page: 'intake', projectId };
+      return {
+        page: 'intake', projectId,
+        ...(initialPrompt ? { initialPrompt } : {}),
+        ...(params.get('files') === '1' ? { expectsFiles: true } : {}),
+      };
     }
 
     if ((third === 'req' || third === 'requirements') && segments.length === 4) {
@@ -160,8 +162,10 @@ export function buildWorkbenchPath(route: WorkbenchRoute): string {
 
     case 'intake': {
       const base = `/projects/${encodeURIComponent(route.projectId)}/new`;
-      if (!route.initialPrompt) return base;
-      const params = new URLSearchParams({ prompt: route.initialPrompt });
+      const params = new URLSearchParams();
+      if (route.initialPrompt) params.set('prompt', route.initialPrompt);
+      if (route.expectsFiles || route.initialFiles?.length) params.set('files', '1');
+      if (!params.size) return base;
       return `${base}?${params.toString()}`;
     }
 

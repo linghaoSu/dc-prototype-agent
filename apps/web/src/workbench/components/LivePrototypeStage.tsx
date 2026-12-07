@@ -1,7 +1,9 @@
-import { useEffect, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { Button } from '@open-design/components';
+import type { WorkbenchPinAnchorDto } from '@open-design/contracts';
 import { fetchProjectPreviewBaseHref } from '../../providers/registry';
 import type { LayerPinAnnotation, PrototypeScreen, WorkbenchLocale } from '../types';
+import { useWorkbenchPinGeometry } from '../use-workbench-pin-geometry';
 
 interface PrototypeAnnotations {
   scopeKey: string;
@@ -9,7 +11,7 @@ interface PrototypeAnnotations {
   placing: boolean;
   activePinId: string | null;
   onTogglePinPlacement: () => void;
-  onPlacePin: (xPct: number, yPct: number) => void;
+  onPlacePin: (xPct: number, yPct: number, anchor: WorkbenchPinAnchorDto) => void;
   onSelectPin: (pin: LayerPinAnnotation) => void;
   onClosePin: () => void;
   onReplyPin: (pinId: string, message: string) => Promise<boolean>;
@@ -24,6 +26,10 @@ interface LivePrototypeStageProps {
   aligning?: boolean;
   onAlign?: () => void;
 }
+
+const PIN_KEY_STEPS: Record<string, [number, number]> = {
+  ArrowUp: [0, -5], ArrowDown: [0, 5], ArrowLeft: [-5, 0], ArrowRight: [5, 0],
+};
 
 interface LivePinThreadProps {
   pin: LayerPinAnnotation;
@@ -106,14 +112,30 @@ function LivePinThread({ pin, locale, onClose, onReply, onToggleResolve }: LiveP
 export function LivePrototypeStage({ screen, locale, pagePicker, annotations, aligning = false, onAlign }: LivePrototypeStageProps) {
   const [result, setResult] = useState<{ projectId: string; file: string; mtime: number | undefined; url: string | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [keyboardPoint, setKeyboardPoint] = useState({ x: 50, y: 50 });
+  const [placementError, setPlacementError] = useState(false);
+  const placementControl = useRef<HTMLButtonElement>(null);
+  const placementToggle = useRef<HTMLButtonElement>(null);
   const file = screen?.id;
   const projectId = screen?.projectId;
   const mtime = screen?.previewMtime;
   const current = result?.projectId === projectId && result?.file === file && result?.mtime === mtime ? result : null;
   const placing = annotations?.placing ?? false;
   const screenPins = annotations?.pins.filter((pin) => pin.screenId === file) ?? [];
-  const activePin = placing ? null : screenPins.find((pin) => pin.id === annotations?.activePinId);
+  const geometry = useWorkbenchPinGeometry(current?.url ?? null, screenPins, annotations?.scopeKey ?? null);
+  const cancelPendingPlacement = geometry.cancelPendingPlacement;
+  const selectedPin = placing ? null : screenPins.find((pin) => pin.id === annotations?.activePinId);
+  const activePoint = selectedPin ? geometry.pointFor(selectedPin) : undefined;
+  const activePin = selectedPin && activePoint ? { ...selectedPin, xPct: activePoint.x, yPct: activePoint.y } : null;
   const isZh = locale === 'zh';
+
+  useEffect(() => {
+    if (!placing) {
+      cancelPendingPlacement();
+      return;
+    }
+    placementControl.current?.focus({ preventScroll: true });
+  }, [cancelPendingPlacement, placing]);
 
   useEffect(() => {
     if (!file || !projectId) return;
@@ -130,12 +152,20 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
 
   function place(event: MouseEvent<HTMLButtonElement>) {
     if (!annotations) return;
-    if (event.detail === 0) {
-      annotations.onPlacePin(50, 50);
-      return;
+    let point = keyboardPoint;
+    if (event.detail !== 0) {
+      const rect = geometry.frame.current?.getBoundingClientRect();
+      if (!rect?.width || !rect.height) return;
+      point = {
+        x: ((event.clientX - rect.left) / rect.width) * 100,
+        y: ((event.clientY - rect.top) / rect.height) * 100,
+      };
     }
-    const rect = event.currentTarget.getBoundingClientRect();
-    annotations.onPlacePin(((event.clientX - rect.left) / rect.width) * 100, ((event.clientY - rect.top) / rect.height) * 100);
+    setPlacementError(false);
+    geometry.place(point, (anchor) => {
+      if (anchor) annotations.onPlacePin(point.x, point.y, anchor);
+      else setPlacementError(true);
+    });
   }
 
   if (!screen) {
@@ -152,8 +182,13 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
               {aligning ? (isZh ? '正在对齐…' : 'Aligning…') : (isZh ? '对齐需求' : 'Align')}
             </Button>}
             {annotations && (
-              <button type="button" className="wb-btn wb-btn-sm" disabled={!current?.url} aria-pressed={placing}
-                onClick={annotations.onTogglePinPlacement}>
+              <button ref={placementToggle} type="button" className="wb-btn wb-btn-sm" disabled={!geometry.ready} aria-pressed={placing}
+                onClick={() => {
+                  geometry.cancelPendingPlacement();
+                  setKeyboardPoint({ x: 50, y: 50 });
+                  setPlacementError(false);
+                  annotations.onTogglePinPlacement();
+                }}>
                 {placing ? (isZh ? '取消放置' : 'Cancel placement') : (isZh ? '放置图钉' : 'Place a pin')}
               </button>
             )}
@@ -167,10 +202,32 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
         </div>
       ) : (
         <div className="wb-live-prototype-canvas">
-          <iframe title={screen.name[locale]} src={current.url} sandbox="allow-scripts" referrerPolicy="no-referrer" />
-          {placing ? <button className="wb-live-prototype-placement" type="button" onClick={place}
-            aria-label={isZh ? '在此处放置图钉' : 'Place the pin here'} /> : null}
-          {screenPins.map((pin) => (
+          <iframe ref={geometry.frame} onLoad={geometry.load} title={screen.name[locale]}
+            src={geometry.frameUrl ?? undefined} sandbox="allow-scripts" referrerPolicy="no-referrer" />
+          {placing ? <button ref={placementControl} className="wb-live-prototype-placement" type="button" onClick={place}
+            onKeyDown={(event) => {
+              const step = PIN_KEY_STEPS[event.key];
+              if (!step && event.key !== 'Escape') return;
+              event.preventDefault();
+              if (event.key === 'Escape') {
+                geometry.cancelPendingPlacement();
+                annotations?.onTogglePinPlacement();
+                placementToggle.current?.focus();
+              } else if (step) {
+                const [dx = 0, dy = 0] = step;
+                const bound = (value: number) => Math.max(5, Math.min(95, value));
+                setKeyboardPoint((point) => ({ x: bound(point.x + dx), y: bound(point.y + dy) }));
+              }
+            }}
+            aria-label={isZh ? '在此处放置图钉' : 'Place the pin here'}
+            aria-describedby="wb-placement-help">
+              <span className="wb-live-prototype-reticle" aria-hidden="true"
+                style={{ left: `${keyboardPoint.x}%`, top: `${keyboardPoint.y}%` }}>+</span>
+          </button> : null}
+          {screenPins.flatMap((pin) => {
+            const point = geometry.pointFor(pin);
+            if (!point) return [];
+            return [
             <button
               key={pin.id}
               type="button"
@@ -179,16 +236,19 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
               aria-expanded={activePin?.id === pin.id}
               title={pin.body}
               onClick={() => annotations?.onSelectPin(pin)}
-              style={{ left: `${pin.xPct}%`, top: `${pin.yPct}%` }}>
+              style={{ left: `${point.x}%`, top: `${point.y}%` }}>
               {pin.pinNumber}
-            </button>
-          ))}
+            </button>];
+          })}
           {activePin && annotations ? (
             <LivePinThread key={`${annotations.scopeKey}/${activePin.id}`} pin={activePin} locale={locale} onClose={annotations.onClosePin}
               onReply={annotations.onReplyPin} onToggleResolve={annotations.onToggleResolvePin} />
           ) : null}
         </div>
       )}
+      {placing && <p id="wb-placement-help" role="status" className="wb-muted">{placementError
+        ? (isZh ? '该位置暂不可用，请在预览加载后选择页面内容。' : 'This position is unavailable. Choose page content after the preview loads.')
+        : (isZh ? '点击页面，或用方向键移动标记后按 Enter 放置。' : 'Click the page, or move the marker with arrow keys and press Enter.')}</p>}
     </section>
   );
 }

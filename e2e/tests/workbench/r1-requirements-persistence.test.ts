@@ -26,6 +26,29 @@ const thresholdSection = (percentage: number): WorkbenchRequirementSectionDto =>
   body: { zh: `${percentage}%`, en: `${percentage}%` },
 });
 
+it('keeps Workbench AI conversations stable for one requirement and separate across requirements', async () => {
+  await withToolsDevWorkbench({ name: 'workbench-conversation-scope' }, async ({ baseUrl }) => {
+    const project = await createDaemonProject(baseUrl, 'Conversation scope');
+    for (const id of ['ordering', 'shipping']) {
+      await createDaemonRequirement(baseUrl, project.id, { id, title: 'Identical user-facing title' });
+    }
+    const conversation = (id: string, method: 'GET' | 'POST' = 'GET') => apiRequest<{ conversationId: string | null }>(
+      baseUrl, `/api/projects/${project.id}/requirements/${id}/assistant-conversation`, { method },
+    );
+    expect((await conversation('ordering')).json).toEqual({ conversationId: null });
+    const first = await conversation('ordering', 'POST');
+    expect(first.status).toBe(200);
+    expect(first.json?.conversationId).toBeTruthy();
+    expect((await conversation('ordering', 'POST')).json).toEqual(first.json);
+    expect((await conversation('ordering')).json).toEqual(first.json);
+    const second = await conversation('shipping', 'POST');
+    expect(second.status).toBe(200);
+    expect(second.json?.conversationId).toBeTruthy();
+    expect(second.json?.conversationId).not.toBe(first.json?.conversationId);
+    expect((await conversation('missing', 'POST')).status).toBe(404);
+  });
+});
+
 describe('[F4] Feature Groups persistence & API', () => {
   it('[Tier 1][P0] creates, lists, and fetches bilingual FeatureGroupRecord items', async () => {
     await withToolsDevWorkbench({ name: 'f4-t1-crud' }, async ({ baseUrl }) => {

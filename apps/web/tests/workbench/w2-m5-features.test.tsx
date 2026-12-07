@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WorkbenchApp } from '../../src/workbench/WorkbenchApp';
 import { matchSmartReferences } from '../../src/workbench/checkpoint-store';
 import {
@@ -17,6 +17,10 @@ import {
   parseGitLabIssueImport,
   syncDevTicketStatus,
 } from '../../src/workbench/wave2-engines';
+
+beforeEach(() => {
+  window.localStorage.setItem('od.workbench.prefs.v1', JSON.stringify({ locale: 'zh' }));
+});
 
 afterEach(() => {
   cleanup();
@@ -130,14 +134,14 @@ describe('Wave 2 M5 UI workflows', () => {
     fireEvent.click(screen.getByRole('button', { name: '填入示例' }));
     fireEvent.click(screen.getByRole('button', { name: '解析并生成归位方案' }));
 
-    expect(screen.getAllByText(/GitLab Issue #1042/).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/GitLab Issue #1042/)).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole('button', { name: '从飞书群聊导入' }));
     expect(screen.getByTestId('wb-import-feishu-card')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '填入示例' }));
     fireEvent.click(screen.getByRole('button', { name: '解析群聊并梳理需求' }));
 
-    expect(screen.getAllByText(/Example 产研协同群/).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/Example 产研协同群/)).length).toBeGreaterThan(0);
   });
 
   it('opens Frontend Inspect panel on PrototypeStage with dce6 tokens and Mock JSON', () => {

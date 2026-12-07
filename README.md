@@ -6,7 +6,7 @@
 
 A self-hosted design workspace for HTML prototypes, editable project files, documents, and GitLab-backed collaboration.
 
-[简体中文](docs/i18n/README.zh-CN.md) · [Quickstart](QUICKSTART.md) · [User guide](docs/design-loom.md) · [Delivery status](specs/current/design-loom-selfhost-refactor.md)
+[简体中文](docs/i18n/README.zh-CN.md) · [Quickstart](QUICKSTART.md) · [Workbench guide](https://linghaosu.github.io/dc-prototype-agent/) · [Delivery status](specs/current/design-loom-selfhost-refactor.md)
 
 ## Current capabilities
 
