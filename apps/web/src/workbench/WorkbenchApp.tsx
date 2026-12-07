@@ -1717,6 +1717,10 @@ function WorkbenchSurface({
       attachmentPaths?: string[],
     ) => {
       if (!currentDetail || currentDetail.item.projectId !== activeReq.projectId || currentDetail.item.id !== activeReq.id) return;
+      if (route.page !== 'requirement' || route.version !== 'draft') {
+        pushNotice('info', isZh ? '打开当前草稿后再运行 AI 修改。' : 'Open the current draft before running AI changes.');
+        return;
+      }
       if (activeRunAbortRef.current) {
         activeRunAbortRef.current.abort();
       }
@@ -2007,6 +2011,10 @@ function WorkbenchSurface({
 
   const handleBatchSendToAi = useCallback(
     ({ pinIds, commentIds }: { pinIds: string[]; commentIds: string[] }) => {
+      if (route.page !== 'requirement' || route.version !== 'draft') {
+        pushNotice('info', isZh ? '打开当前草稿后再批量处理批注。' : 'Open the current draft to apply feedback.');
+        return;
+      }
       const selectedPins = (skipRemoteHydration ? pins : projectPins).filter((p) => pinIds.includes(p.id));
       const selectedComments = (skipRemoteHydration ? comments : activeComments).filter((c) => commentIds.includes(c.id));
       const totalCount = selectedPins.length + selectedComments.length;

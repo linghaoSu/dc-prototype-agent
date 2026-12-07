@@ -74,7 +74,7 @@ describe('Wave 3 M6 UI workflows', () => {
     const flowCanvas = screen.getByTestId('wb-userflow-canvas');
     expect(flowCanvas).toBeTruthy();
 
-    fireEvent.click(flowCanvas.querySelector('button.wb-userflow-node')!);
+    fireEvent.click(flowCanvas.querySelector('button.wb-userflow-open')!);
     expect(screen.getByRole('tab', { name: '原型' }).getAttribute('aria-selected')).toBe('true');
   });
 

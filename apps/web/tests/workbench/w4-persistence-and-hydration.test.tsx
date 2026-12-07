@@ -677,9 +677,30 @@ describe('Wave 4A persistence & daemon hydration', () => {
     expect(alignedFile).toBe(file);
     await waitFor(() => expect(rereadAlignedPages).toBe(true));
 
+    const pinFrame = screen.getByTitle(file) as HTMLIFrameElement;
+    const frameWindow = pinFrame.contentWindow!;
+    const nonce = new URL(pinFrame.src).searchParams.get('odWorkbenchPins');
+    const sendFromFrame = (message: Record<string, unknown>) => {
+      fireEvent(window, new MessageEvent('message', {
+        origin: 'null', source: frameWindow, data: { ...message, nonce },
+      }));
+    };
+    const sendToFrame = vi.spyOn(frameWindow, 'postMessage');
+    fireEvent.load(pinFrame);
+    sendFromFrame({ type: 'od:workbench-pin-ready' });
+    const placePin = () => {
+      fireEvent.click(screen.getByRole('button', { name: '放置图钉' }));
+      fireEvent.click(screen.getByRole('button', { name: '在此处放置图钉' }));
+      const request = sendToFrame.mock.calls.map(([message]) => message)
+        .findLast((message) => message?.type === 'od:workbench-pin-place');
+      expect(request).toBeTruthy();
+      sendFromFrame({
+        type: 'od:workbench-pin-point', request: request.request,
+        anchor: { path: [1, 0], tag: 'main', x: 0.5, y: 0.5 },
+      });
+    };
     const pinBodyPlaceholder = '输入针对该原型层级的修改批注…';
-    fireEvent.click(screen.getByRole('button', { name: '放置图钉' }));
-    fireEvent.click(screen.getByRole('button', { name: '在此处放置图钉' }));
+    placePin();
     fireEvent.change(screen.getByPlaceholderText(pinBodyPlaceholder), { target: { value: '检查订单筛选器' } });
     fireEvent.click(screen.getByRole('button', { name: '保存标点' }));
     expect(await screen.findByText(/暂时无法保存图钉/)).toBeTruthy();
@@ -687,6 +708,8 @@ describe('Wave 4A persistence & daemon hydration', () => {
     const savePin = screen.getByRole('button', { name: '保存标点' });
     await waitFor(() => expect(savePin).toBeEnabled());
     fireEvent.click(savePin);
+    await waitFor(() => expect(pinPayload).toBeTruthy());
+    sendFromFrame({ type: 'od:workbench-pin-positions', positions: [{ id: 'pin-stored', x: 50, y: 50 }] });
     expect(await screen.findByRole('button', { name: '图钉 #3' })).toBeTruthy();
     expect(pinPayload).toMatchObject({ reqId, screenId: file, xPct: 50, yPct: 50, body: '检查订单筛选器' });
 
@@ -697,8 +720,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
     expect(await screen.findByText(/暂时无法保存回复/)).toBeTruthy();
     expect(reply).toHaveValue('这个筛选器需要日期范围');
 
-    fireEvent.click(screen.getByRole('button', { name: '放置图钉' }));
-    fireEvent.click(screen.getByRole('button', { name: '在此处放置图钉' }));
+    placePin();
     fireEvent.change(screen.getByPlaceholderText(pinBodyPlaceholder), { target: { value: '只属于第一个项目的图钉' } });
     window.history.pushState(null, '', `/projects/${secondProjectId}/req/${reqId}?mode=prototype&screen=${encodeURIComponent(file)}&tab=annotations`);
     fireEvent(window, new PopStateEvent('popstate'));

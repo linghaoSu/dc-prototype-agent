@@ -4051,7 +4051,10 @@ dialog.wb-modal--share {
 }
 
 dialog.wb-modal--share:not([open]) { display: none; }
-dialog.wb-modal--share::backdrop { background: rgb(0 0 0 / 42%); }
+dialog.wb-modal--share::backdrop {
+  background: var(--bg-fill-secondary);
+  backdrop-filter: blur(4px);
+}
 
 .wb-modal-subtitle,
 .wb-modal-hint {
