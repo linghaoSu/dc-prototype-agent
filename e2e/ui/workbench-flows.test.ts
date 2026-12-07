@@ -828,8 +828,15 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await expect(preview).toHaveAttribute('sandbox', 'allow-scripts', { timeout: T.long });
   const previewHeading = page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: previewText });
   await expect(previewHeading).toBeVisible({ timeout: T.long });
+  const pinPreviewSize = page.getByRole('button', { name: /预览尺寸|Preview size/ });
+  await pinPreviewSize.click();
+  await page.getByRole('option', { name: /1280 × 800/ }).click();
+  await expect.poll(() => previewHeading.evaluate(() => window.innerWidth)).toBe(1280);
   await page.getByRole('button', { name: /放置图钉|Place a pin/ }).click();
   const placePin = page.getByRole('button', { name: /在此处放置图钉|Place the pin here/ });
+  await expect(placePin).toBeFocused();
+  await expect(pinPreviewSize).toBeDisabled();
+  await expect(page.getByRole('button', { name: /重新加载预览|Reload preview/ })).toBeDisabled();
   const placementArea = await placePin.boundingBox();
   const targetHeading = await previewHeading.boundingBox();
   if (!placementArea || !targetHeading) throw new Error('The element pin placement area is unavailable');
@@ -849,6 +856,19 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
       uiState: expect.objectContaining({ anchor: expect.objectContaining({ elementId: 'order-query' }) }),
     })]),
   });
+  await pinPreviewSize.click();
+  await page.getByRole('option', { name: /390 × 844/ }).click();
+  await expect.poll(() => previewHeading.evaluate(() => window.innerWidth)).toBe(390);
+  await expect.poll(async () => {
+    const [pinBox, headingBox] = await Promise.all([marker.boundingBox(), previewHeading.boundingBox()]);
+    if (!pinBox || !headingBox) return false;
+    const x = pinBox.x + pinBox.width / 2;
+    const y = pinBox.y + pinBox.height / 2;
+    return x >= headingBox.x && x <= headingBox.x + headingBox.width
+      && y >= headingBox.y && y <= headingBox.y + headingBox.height;
+  }).toBe(true);
+  await pinPreviewSize.click();
+  await page.getByRole('option', { name: /自适应|^Fit$/ }).click();
   await previewHeading.evaluate((heading) => heading.ownerDocument.defaultView?.scrollTo(0, 250));
   await expect(marker).toHaveCount(0);
   await previewHeading.evaluate((heading) => heading.ownerDocument.defaultView?.scrollTo(0, 0));

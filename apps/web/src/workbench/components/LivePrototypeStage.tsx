@@ -160,8 +160,8 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
       cancelPendingPlacement();
       return;
     }
-    placementControl.current?.focus({ preventScroll: true });
-  }, [cancelPendingPlacement, placing]);
+    if (geometry.ready) placementControl.current?.focus({ preventScroll: true });
+  }, [cancelPendingPlacement, geometry.ready, placing]);
 
   useEffect(() => {
     if (!file || !projectId) return;
@@ -177,7 +177,7 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
   }, [attempt, file, mtime, projectId]);
 
   function place(event: MouseEvent<HTMLButtonElement>) {
-    if (!annotations) return;
+    if (!annotations || !geometry.ready) return;
     let point = keyboardPoint;
     if (event.detail !== 0) {
       const rect = geometry.frame.current?.getBoundingClientRect();
@@ -215,8 +215,9 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
               if (value === 'fit' || value === 'desktop' || value === 'mobile') setViewport(value);
             }}
             size="sm"
+            disabled={placing}
           />
-          <Button size="sm" variant="secondary" disabled={!hasPreview} onClick={() => setAttempt((value) => value + 1)}>
+          <Button size="sm" variant="secondary" disabled={!hasPreview || placing} onClick={() => setAttempt((value) => value + 1)}>
             {isZh ? '重新加载预览' : 'Reload preview'}
           </Button>
           {onShare && <Button size="sm" variant="secondary" disabled={!current?.url} onClick={onShare}>
@@ -254,6 +255,7 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
               <iframe ref={geometry.frame} onLoad={geometry.load} title={screen.name[locale]}
                 src={geometry.frameUrl ?? undefined} sandbox="allow-scripts" referrerPolicy="no-referrer" />
               {placing ? <button ref={placementControl} className="wb-live-prototype-placement" type="button" onClick={place}
+                disabled={!geometry.ready}
                 onKeyDown={(event) => {
                   const step = PIN_KEY_STEPS[event.key];
                   if (!step && event.key !== 'Escape') return;
