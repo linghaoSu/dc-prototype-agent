@@ -14,6 +14,7 @@ import { getProjectGitLabScaffold, getProjectGitLabSync } from '../../src/db.js'
 import { __resetGitLabCloneResolverForTests, installGitLabCloneResolver } from '../../src/projects.js';
 import { createOwnLineService } from '../../src/services/gitlab/own-line.js';
 import { cloneRootFor } from '../../src/services/gitlab/clone.js';
+import { GitLabLeaseError } from '../../src/services/gitlab/token-lease.js';
 import { createProjectHistoryService, type ProjectHistoryService } from '../../src/services/project-history/index.js';
 import { gitAvailable, scaffoldHarness, type ScaffoldHarness } from './helpers.js';
 
@@ -26,7 +27,7 @@ describe.skipIf(!gitAvailable())('own line (T10)', () => {
     h = null; history = null;
   });
 
-  async function ready(id = 'p1') {
+  async function ready(id = 'p1', beforeOwnRepo?: () => void) {
     h = await scaffoldHarness();
     h.insertGitLabProject(id, { namespaceKind: 'group', groupId: 100 });
     await h.scaffold.start(h.actorU, id, { namespace: { groupId: 100 }, slug: id, templateFiles: [{ name: 'index.html', content: '<h1>tpl</h1>' }] });
@@ -45,7 +46,11 @@ describe.skipIf(!gitAvailable())('own line (T10)', () => {
       log: () => {},
       gitlab: {
         isScaffoldReady: (project) => (project.metadata?.gitlab as { scaffold?: { state?: string } })?.scaffold?.state === 'ready',
-        ownRepo: (actor, project) => ownLine.ownRepo(actor, h!.project(project.id)),
+        currentOwnRef: (actor, projectId) => ownLine.currentBranch(actor, projectId).ref,
+        ownRepo: (actor, project) => {
+          beforeOwnRepo?.();
+          return ownLine.ownRepo(actor, h!.project(project.id));
+        },
         afterCommit: (actor, project, versionId, trigger) => {
           pushes.push(`${trigger}:${versionId}`);
           void ownLine.push(actor, h!.project(project.id), { versionId, trigger }).catch(() => undefined);
@@ -54,6 +59,30 @@ describe.skipIf(!gitAvailable())('own line (T10)', () => {
     });
     return { ownLine, pushes };
   }
+
+  it('waits for a rate-limited background edit before opening the saved line for sharing', async () => {
+    let attempts = 0;
+    await ready('p-share', () => {
+      if (++attempts === 1) {
+        throw new GitLabLeaseError('GITLAB_LEASE_RATE_LIMITED', 429, 'wait to acquire the lease', {
+          retryable: true, retryAfterSec: 1,
+        });
+      }
+    });
+    const project = h!.project('p-share');
+    const actor = h!.actorU;
+    const { root } = h!.clones.cloneRootFor(actor.hubUserId, project.id);
+    const page = 'prototype.html';
+    const html = '<h1>Prototype to share</h1>';
+    await writeFile(path.join(root, page), html);
+    history!.commitEdit({ project, actor, path: page, kind: 'chore' });
+    await history!.flushEdits(project.id, actor);
+
+    expect(attempts).toBe(2);
+    const revision = await history!.openSavedOwnRevision(project, actor);
+    expect(revision?.files.map((file) => file.name)).toContain(page);
+    expect((await revision!.blob(page)).buffer.toString('utf8')).toBe(html);
+  });
 
   it('T10-a: run commit lands on the own line with OD-Work, never on main; push follows; after a direct merge first-parent main lists every OD-Run-Id', async () => {
     const { ownLine, pushes } = await ready();

@@ -8,6 +8,7 @@
 import { execFile as nodeExecFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { DESIGN_LOOM_PRODUCT } from '@open-design/release';
 import type {
@@ -840,17 +841,27 @@ export async function createProjectHistoryService(optionsIn: ProjectHistoryServi
     return { type: 'edit', scope, title: input.label?.trim() || 'Manual edit', kind: 'edit', actor, changed, skipped };
   }
 
-  async function commitNow(input: CommitEditInput): Promise<CommitResult> {
+  async function commitNow(input: CommitEditInput, retryGitLabLease = false): Promise<CommitResult> {
     const release = claimPaths(input.project.id, [input.path, ...(input.extraPaths ?? [])]);
     try {
-      return await commitNowInner(input);
+      return await commitNowInner(input, retryGitLabLease);
     } finally {
       release();
     }
   }
 
-  async function commitNowInner(input: CommitEditInput): Promise<CommitResult> {
-    const guard = await guardWritable(input.project, input.actor ?? null);
+  async function commitNowInner(input: CommitEditInput, retryGitLabLease: boolean): Promise<CommitResult> {
+    const actor = input.actor ?? null;
+    const guard = await guardWritable(input.project, actor).catch(async (error: unknown) => {
+      // Background edits have already written the file. Keep the commit in flight
+      // until this retry settles so a share can flush it before reading the saved line.
+      if (!retryGitLabLease || !(error instanceof ProjectHistoryError)
+        || error.code !== 'GITLAB_LEASE_RATE_LIMITED' || error.details?.retryable !== true) throw error;
+      const seconds = error.details.retryAfterSec;
+      if (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds < 1 || seconds > 60) throw error;
+      await delay(seconds * 1000);
+      return guardWritable(input.project, actor);
+    });
     if (!guard.ok) return guard.result;
     const pathOptions = { [FLOW_INTERNAL_ACCESS]: input[FLOW_INTERNAL_ACCESS] === true };
     const paths = validatePaths(input.project, [input.path, ...(input.extraPaths ?? [])], pathOptions);
@@ -921,7 +932,7 @@ export async function createProjectHistoryService(optionsIn: ProjectHistoryServi
   function commitTracked(key: string, input: CommitEditInput): Promise<CommitResult> {
     const set = inflightEdits.get(key) ?? new Set<Promise<CommitResult>>();
     inflightEdits.set(key, set);
-    const commit = commitNow(input);
+    const commit = commitNow(input, true);
     set.add(commit);
     const done = () => {
       set.delete(commit);

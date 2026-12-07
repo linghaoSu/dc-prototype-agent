@@ -21,7 +21,8 @@ case "$1" in
       tests/routes/workbench-routes.test.ts \
       tests/transcript-export.test.ts \
       tests/cli/workbench.test.ts \
-      tests/gitlab/gitlab-api-issues.test.ts
+      tests/gitlab/gitlab-api-issues.test.ts \
+      tests/gitlab/own-line.test.ts
     node deploy/ci/warm-browser.ts
     pnpm --filter @open-design/daemon exec vitest run -c vitest.config.ts --project daemon-browser \
       tests/auth/project-flow-multi-user.test.ts
