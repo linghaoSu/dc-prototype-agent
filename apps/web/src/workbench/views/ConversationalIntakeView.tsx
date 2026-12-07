@@ -4,6 +4,7 @@ import {
   parseFeishuGroupImport,
   parseGitLabIssueImport,
 } from '../wave2-engines';
+import { buildIntakeProposal } from '../checkpoint-store';
 import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
 import { readIntakeAttachmentDraft, rememberIntakeAttachmentDraft } from '../intake-attachment-draft';
 import type {
@@ -16,7 +17,6 @@ import type {
   ProjectSummary,
   PrototypeScreen,
   RequirementItem,
-  SmartReferenceItem,
   WorkbenchLocale,
 } from '../types';
 
@@ -66,137 +66,8 @@ export interface ConversationalIntakeViewProps {
 
 interface IntakeChatMessage {
   id: string;
-  role: 'user' | 'assistant';
   text: string;
   attachments?: string[];
-}
-
-function buildFallbackProposal(
-  prompt: string,
-  feishuFolder: string,
-  featureGroups: FeatureGroup[],
-  requirements: RequirementItem[],
-  screens: PrototypeScreen[],
-  isZh: boolean,
-): IntakeProposal {
-  const normalized = prompt.trim();
-  const matchedReq = requirements.find((req) => {
-    const zhWords = req.title.zh.split(/\s+/);
-    const enWords = req.title.en.toLowerCase().split(/\s+/);
-    const lowerPrompt = normalized.toLowerCase();
-    return (
-      zhWords.some((w) => w.length >= 2 && normalized.includes(w)) ||
-      enWords.some((w) => w.length >= 4 && lowerPrompt.includes(w))
-    );
-  });
-
-  const sortedGroups = [...featureGroups].sort((a, b) => a.order - b.order);
-  const defaultGroupId =
-    matchedReq?.groupId ?? sortedGroups[0]?.id ?? 'group-general';
-
-  const recommendedStrategy: IntakePlacementStrategy = matchedReq
-    ? 'merge_existing'
-    : sortedGroups.length > 0
-      ? 'new_in_group'
-      : 'new_group';
-
-  const shortTitleZh =
-    normalized.length > 22 ? `${normalized.slice(0, 22)}…` : normalized;
-  const shortTitleEn =
-    normalized.length > 36 ? `${normalized.slice(0, 36)}…` : normalized;
-
-  const existingRefs: SmartReferenceItem[] = screens.slice(0, 2).map((screen, idx) => ({
-    id: `ref-screen-${screen.id}`,
-    kind: 'existing_screen',
-    title: screen.name,
-    description: screen.description,
-    matchReason: {
-      zh: idx === 0 ? '同项目现有画布结构高度匹配，可直接复用列表与抽屉骨架' : '可复用顶部过滤与状态标签规范',
-      en: idx === 0 ? 'Matches existing project layout and drawer pattern' : 'Reuses filter bar and status badge tokens',
-    },
-    layoutHint: screen.kind,
-    screenId: screen.id,
-    selected: idx === 0,
-  }));
-
-  const templateRef: SmartReferenceItem = {
-    id: 'ref-tpl-dce6-table-drawer',
-    kind: 'template',
-    title: {
-      zh: 'DCE6 列表 + 详情抽屉模板',
-      en: 'DCE6 Table + Detail Drawer Template',
-    },
-    description: {
-      zh: '标准中后台筛选栏、指标卡与右侧抽屉联动模板',
-      en: 'Standard console filter bar, summary metrics, and detail drawer',
-    },
-    matchReason: {
-      zh: '符合团队默认设计体系 dce6 的交互与密度规范',
-      en: 'Aligned with team default design system dce6',
-    },
-    layoutHint: 'drawer',
-    selected: existingRefs.length === 0,
-  };
-
-  return {
-    prompt: normalized,
-    recommendedStrategy,
-    targetReqId: matchedReq?.id,
-    targetGroupId: defaultGroupId,
-    newGroupName:
-      recommendedStrategy === 'new_group'
-        ? { zh: '新增功能域', en: 'New Capability' }
-        : undefined,
-    proposedTitle: matchedReq
-      ? matchedReq.title
-      : {
-          zh: shortTitleZh || '新需求草案',
-          en: shortTitleEn || 'New Requirement Draft',
-        },
-    proposedReqId: matchedReq?.id ?? `req-${Date.now().toString(36)}`,
-    feishuFolder,
-    rationale: matchedReq
-      ? {
-          zh: `识别到与现有需求「${matchedReq.title.zh}」高度相关，建议直接合并更新并触发关联原型同步。`,
-          en: `Strongly overlaps with "${matchedReq.title.en}"; recommended to merge and sync linked prototypes.`,
-        }
-      : {
-          zh: isZh
-            ? '建议在当前功能分组下新建需求文档，并基于已选参考模板同步生成交互原型。'
-            : 'Recommended to create a new requirement in the matched feature group and sync prototype screens.',
-          en: 'Recommended to create a new requirement in the matched feature group and sync prototype screens.',
-        },
-    draftSections: [
-      {
-        id: 'sec-goal',
-        key: 'goal',
-        title: { zh: '1. 背景与目标', en: '1. Goal & Context' },
-        body: { zh: normalized, en: normalized },
-        keywords: ['目标', 'goal'],
-      },
-      {
-        id: 'sec-rules',
-        key: 'rules',
-        title: { zh: '2. 核心业务规则', en: '2. Core Business Rules' },
-        body: {
-          zh: '支持配置项校验、权限隔离与变更审计记录。',
-          en: 'Support validation, role-based access, and change audit log.',
-        },
-        keywords: ['规则', 'rule'],
-      },
-      {
-        id: 'sec-acceptance',
-        key: 'acceptance',
-        title: { zh: '3. 验收标准', en: '3. Acceptance Criteria' },
-        body: {
-          zh: '关键操作具备明确状态反馈，边界异常可恢复。',
-          en: 'All primary actions provide clear status feedback and recoverable error states.',
-        },
-        keywords: ['验收', 'acceptance'],
-      },
-    ],
-    references: [...existingRefs, templateRef],
-  };
 }
 
 export function ConversationalIntakeView({
@@ -229,6 +100,7 @@ export function ConversationalIntakeView({
   const restoreAttempted = useRef(false);
   const mounted = useRef(true);
   const generating = useRef(false);
+  const placementEdited = useRef(false);
 
   const defaultFolder =
     project.feishuTarget?.folderLabel ??
@@ -287,7 +159,7 @@ export function ConversationalIntakeView({
   );
 
   useEffect(() => {
-    if (!activeProposal) return;
+    if (!activeProposal || placementEdited.current) return;
     setStrategy(activeProposal.recommendedStrategy);
     setTargetGroupId(activeProposal.targetGroupId || featureGroups[0]?.id || '');
     setTargetReqId(activeProposal.targetReqId ?? requirements[0]?.id ?? '');
@@ -333,7 +205,6 @@ export function ConversationalIntakeView({
 
     const userMsg: IntakeChatMessage = {
       id: `msg-u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      role: 'user',
       text: effectivePrompt,
       attachments: attachedNames.length > 0 ? [...attachedNames] : undefined,
     };
@@ -355,36 +226,27 @@ export function ConversationalIntakeView({
           draftFiles.current.set(path, file.name);
         }
       }
+      const previousPrompt = restoring ? undefined : activeProposal?.prompt;
+      const description = previousPrompt ? [previousPrompt, effectivePrompt].join('\n\n') : effectivePrompt;
       const nextProposal = onGenerateProposal
-        ? await onGenerateProposal(effectivePrompt, feishuFolder, attachedNames)
-        : buildFallbackProposal(
-            effectivePrompt,
-            feishuFolder,
-            featureGroups,
-            requirements,
-            screens,
-            isZh,
-          );
+        ? await onGenerateProposal(description, feishuFolder, attachedNames)
+        : { ...buildIntakeProposal(description, project, featureGroups, requirements, screens), feishuFolder };
 
       if (!mounted.current || window.location.pathname !== intakePath) return;
-      setLocalProposal(nextProposal);
+      const retainedReferences = placementEdited.current
+        ? activeProposal?.references.filter((item) => selectedRefIds.includes(item.id)
+          && !nextProposal.references.some((candidate) => candidate.id === item.id)) ?? []
+        : [];
+      setLocalProposal({ ...nextProposal, references: [...nextProposal.references, ...retainedReferences] });
       const savedFiles = [...draftFiles.current].map(([path, name]) => ({ path, name }));
       setAttachmentPaths(savedFiles.map(({ path }) => path));
       if (attachmentScope && !restoring) {
-        rememberIntakeAttachmentDraft(attachmentScope, project.id, { prompt: effectivePrompt, files: savedFiles });
+        rememberIntakeAttachmentDraft(attachmentScope, project.id, { prompt: description, files: savedFiles });
       }
       setReattachOnReload(false);
       setPromptInput('');
       setAttachments([]);
-      setMessages((prev) => [
-        ...prev,
-        userMsg,
-        {
-          id: `msg-a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          role: 'assistant',
-          text: nextProposal.rationale[locale],
-        },
-      ]);
+      setMessages((prev) => [...prev, userMsg]);
       return true;
     } catch (error) {
       setProposalError(error instanceof Error ? error.message : String(error));
@@ -443,10 +305,16 @@ export function ConversationalIntakeView({
   const hasStartedChat = messages.length > 0 || activeProposal !== null;
 
   const toggleReference = (refId: string) => {
+    placementEdited.current = true;
     setSelectedRefIds((prev) =>
       prev.includes(refId) ? prev.filter((id) => id !== refId) : [...prev, refId],
     );
   };
+
+  function chooseStrategy(next: IntakePlacementStrategy) {
+    placementEdited.current = true;
+    setStrategy(next);
+  }
 
   const canWriteFeishu = Boolean(liveActions?.canCreateFeishuDoc || (
     feishuGate?.allowedWrite && strategy === 'merge_existing'
@@ -587,10 +455,10 @@ export function ConversationalIntakeView({
             {messages.map((msg) => (
               <div
                 key={msg.id}
-                className={`wb-chat-bubble ${msg.role === 'user' ? 'is-user' : ''}`}
+                className="wb-chat-bubble is-user"
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11 }} className="wb-soft">
-                  <span>{msg.role === 'user' ? (isZh ? '你' : 'You') : 'OpenDesign AI'}</span>
+                  <span>{isZh ? '你' : 'You'}</span>
                   {msg.attachments && msg.attachments.length > 0 ? (
                     <span>{msg.attachments.join(', ')}</span>
                   ) : null}
@@ -924,15 +792,11 @@ export function ConversationalIntakeView({
         </details>
 
         {activeProposal ? (
-          <div className="wb-panel-card">
+          <section className="wb-panel-card" aria-labelledby="wb-intake-draft-title">
             <div className="wb-section-head">
-              <span className="wb-section-title">
-                {isZh ? '结构化 PRD 预览' : 'Structured PRD Preview'}
-              </span>
-              <span className="wb-badge is-brand">
-                {activeProposal.draftSections.length}{' '}
-                {isZh ? '个章节' : 'sections'}
-              </span>
+              <h2 id="wb-intake-draft-title" className="wb-section-title">
+                {isZh ? '需求草稿预览' : 'Requirement draft preview'}
+              </h2>
             </div>
             {activeProposal.draftSections.map((sec) => (
               <div
@@ -948,16 +812,16 @@ export function ConversationalIntakeView({
                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-strong)' }}>
                   {sec.title[locale]}
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                   {sec.body[locale]}
                 </div>
               </div>
             ))}
-          </div>
+          </section>
         ) : null}
       </section>
 
-      {/* Right column: AI Placement Recommendation + 3 toggleable strategies + smart refs + confirm CTA */}
+      {/* Right column: requirement placement, reference selection, and draft actions */}
       <aside className="wb-context-col">
         {!activeProposal ? (
           <div className="wb-panel-card">
@@ -965,12 +829,12 @@ export function ConversationalIntakeView({
               {isZh ? '等待输入' : 'Awaiting Idea'}
             </span>
             <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-strong)' }}>
-              {isZh ? 'AI 归位与原型匹配面板' : 'AI Placement & Prototype Match'}
+              {isZh ? '需求归属建议' : 'Requirement placement'}
             </div>
             <p className="wb-muted" style={{ margin: 0, fontSize: 12, lineHeight: 1.55 }}>
               {isZh
-                ? '发送需求描述后，右侧将自动给出功能分组归位策略、飞书写入位置与可复用原型参考。'
-                : 'Send your idea on the left to inspect placement strategies, Feishu target, and smart prototype references.'}
+                ? '描述要改的页面或流程、遇到的问题，以及期望的结果。工作台会按关键词匹配已有需求和分组。'
+                : 'Describe the page or workflow to change, the problem, and the expected result. Workbench matches your description to existing requirements and groups by keyword.'}
             </p>
             <div className="wb-row-meta">
               <span>
@@ -991,7 +855,7 @@ export function ConversationalIntakeView({
             <div className="wb-card">
               <div className="wb-section-head">
                 <span className="wb-section-title">
-                  {isZh ? 'AI 归位建议' : 'Placement Recommendation'}
+                  {isZh ? '需求归属建议' : 'Requirement placement'}
                 </span>
                 <span className="wb-badge is-brand">
                   {strategy === activeProposal.recommendedStrategy
@@ -1012,7 +876,7 @@ export function ConversationalIntakeView({
                 <button
                   type="button"
                   className={`wb-strategy-card ${strategy === 'merge_existing' ? 'is-selected' : ''}`}
-                  onClick={() => setStrategy('merge_existing')}
+                  onClick={() => chooseStrategy('merge_existing')}
                 >
                   <span style={{ fontSize: 12, fontWeight: 700 }}>
                     {isZh ? '归入已有需求' : 'Merge Existing'}
@@ -1025,7 +889,7 @@ export function ConversationalIntakeView({
                 <button
                   type="button"
                   className={`wb-strategy-card ${strategy === 'new_in_group' ? 'is-selected' : ''}`}
-                  onClick={() => setStrategy('new_in_group')}
+                  onClick={() => chooseStrategy('new_in_group')}
                 >
                   <span style={{ fontSize: 12, fontWeight: 700 }}>
                     {isZh ? '现有分组新开需求' : 'New in Group'}
@@ -1038,7 +902,7 @@ export function ConversationalIntakeView({
                 <button
                   type="button"
                   className={`wb-strategy-card ${strategy === 'new_group' ? 'is-selected' : ''}`}
-                  onClick={() => setStrategy('new_group')}
+                  onClick={() => chooseStrategy('new_group')}
                 >
                   <span style={{ fontSize: 12, fontWeight: 700 }}>
                     {isZh ? '新开功能分组' : 'New Group'}
@@ -1063,6 +927,7 @@ export function ConversationalIntakeView({
                       label: req.title[locale],
                     }))}
                     onChange={(nextId) => {
+                      placementEdited.current = true;
                       setTargetReqId(nextId);
                       const found = requirements.find((r) => r.id === nextId);
                       if (found) {
@@ -1085,7 +950,10 @@ export function ConversationalIntakeView({
                         value: group.id,
                         label: group.name[locale],
                       }))}
-                      onChange={setTargetGroupId}
+                      onChange={(nextId) => {
+                        placementEdited.current = true;
+                        setTargetGroupId(nextId);
+                      }}
                     />
                   </div>
                   <label className="wb-field">
@@ -1095,7 +963,10 @@ export function ConversationalIntakeView({
                     <input
                       className="wb-input"
                       value={proposedTitle}
-                      onChange={(event) => setProposedTitle(event.target.value)}
+                      onChange={(event) => {
+                        placementEdited.current = true;
+                        setProposedTitle(event.target.value);
+                      }}
                     />
                   </label>
                 </>
@@ -1109,7 +980,10 @@ export function ConversationalIntakeView({
                       className="wb-input"
                       value={newGroupName}
                       placeholder={isZh ? '输入新功能分组名称' : 'Enter new group name'}
-                      onChange={(event) => setNewGroupName(event.target.value)}
+                      onChange={(event) => {
+                        placementEdited.current = true;
+                        setNewGroupName(event.target.value);
+                      }}
                     />
                   </label>
                   <label className="wb-field">
@@ -1119,7 +993,10 @@ export function ConversationalIntakeView({
                     <input
                       className="wb-input"
                       value={proposedTitle}
-                      onChange={(event) => setProposedTitle(event.target.value)}
+                      onChange={(event) => {
+                        placementEdited.current = true;
+                        setProposedTitle(event.target.value);
+                      }}
                     />
                   </label>
                 </>
@@ -1144,6 +1021,7 @@ export function ConversationalIntakeView({
                       key={ref.id}
                       type="button"
                       className={`wb-ref-card ${isSelected ? 'is-selected' : ''}`}
+                      disabled={isGenerating}
                       onClick={() => toggleReference(ref.id)}
                     >
                       <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>

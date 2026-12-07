@@ -2236,11 +2236,20 @@ function WorkbenchSurface({
 
   const handleIntakeConfirm = useCallback(
     (payload: ConversationalIntakeConfirmPayload) => {
+      const intakeId = `intake-${Date.now().toString(36)}`;
+      const addedSections = payload.proposal.draftSections.map((section, index) => ({
+        ...section,
+        id: `${intakeId}-${index}`,
+        ...(section.key === 'goal' ? {
+          key: 'intake_supplement',
+          title: { zh: '需求补充', en: 'Additional requirement details' },
+        } : {}),
+      }));
       if (!skipRemoteHydration) {
         void saveIntakeDraft(async (projectId) => {
           let reqId: string;
           let sync = canWriteNewFeishuDoc;
-          const sections = [...payload.proposal.draftSections];
+          const sections = payload.strategy === 'merge_existing' ? addedSections : [...payload.proposal.draftSections];
           if (payload.attachmentPaths.length > 0) {
             const body = payload.attachmentPaths.map((path) => `- ${path.replace(/[\r\n]/gu, ' ')}`).join('\n');
             sections.push({
@@ -2255,14 +2264,13 @@ function WorkbenchSurface({
             if (!item) throw new Error(isZh ? '请选择已有需求' : 'Select an existing requirement');
             const status = await fetchWorkbenchRequirementStatus(projectId, item.id, undefined, projectWorkspaceContext);
             const draft = await readWorkbenchRequirementDraft(projectId, status, undefined, projectWorkspaceContext);
-            const additions = sections.slice(1);
-            const appendedMarkdown = renderWorkbenchSectionsToMarkdown(status.title, additions);
+            const appendedMarkdown = renderWorkbenchSectionsToMarkdown(status.title, sections);
             await saveWorkbenchRequirementDraft(projectId, item.id, {
               expectedContentSha256: status.contentSha256,
               content: draft.markdown.trim()
                 ? draft.markdown.trimEnd() + '\n\n' + appendedMarkdown.split('\n').slice(2).join('\n')
                 : appendedMarkdown,
-              sections: [...draft.sections, ...additions],
+              sections: [...draft.sections, ...sections],
             });
             reqId = item.id;
             sync ||= feishuGate.allowedWrite && Boolean(status.feishu?.docToken ?? status.feishuDoc?.token);
@@ -2306,7 +2314,7 @@ function WorkbenchSurface({
         if (existing) {
           applyAiRequirementUpdate(
             existing,
-            [...existing.draftSections, ...payload.proposal.draftSections.slice(1)],
+            [...existing.draftSections, ...addedSections],
             payload.proposedTitle.zh,
           );
           navigate({

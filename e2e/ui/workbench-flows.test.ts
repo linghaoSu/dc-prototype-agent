@@ -650,7 +650,19 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
     const editor = page.locator('main textarea').first();
     await expect(editor).toBeVisible({ timeout: T.long });
     await expect.poll(async () => (await editor.boundingBox())?.width ?? 0).toBeGreaterThan(240);
-    await expect(page.getByRole('button', { name: /生成归位方案|Propose Placement/ }).first()).toBeVisible();
+    await editor.fill('aaa');
+    await page.getByRole('button', { name: /生成归位方案|Propose Placement/ }).click();
+    const draft = page.getByRole('region', { name: /需求草稿预览|Requirement draft preview/ });
+    await expect(draft.getByText('aaa', { exact: true })).toBeVisible();
+    await expect(page.getByText('OpenDesign AI', { exact: true })).toHaveCount(0);
+    await expect(draft.getByText(/列表分页|Support pagination/)).toHaveCount(0);
+    const title = page.getByRole('textbox', { name: /新需求标题|Requirement Title/ });
+    await title.fill('GPU 筛选');
+    await editor.fill('服务列表要支持按 GPU 型号筛选。');
+    await page.getByRole('button', { name: /继续补充|Send Follow-up/ }).click();
+    await expect(draft).toContainText('aaa');
+    await expect(draft).toContainText('服务列表要支持按 GPU 型号筛选。');
+    await expect(title).toHaveValue('GPU 筛选');
   } finally {
     if (desktop) await page.setViewportSize(desktop);
   }
@@ -1300,4 +1312,21 @@ test('saves Intake drafts, retries a Feishu write, and sends a design run for co
   expect(writes).toHaveLength(3);
   expect(writes[2]).not.toBe(writes[0]);
   await expect(page.getByText(/AI 代理执行失败/u)).toBeVisible({ timeout: T.long });
+
+  const supplement = '查询超时后允许用户手动重试。';
+  await page.goto(`${intakePath}?prompt=${encodeURIComponent(supplement)}`);
+  await page.getByRole('button', { name: /归入已有需求/ }).click();
+  await page.getByRole('button', { name: '目标已有需求', exact: true }).click();
+  await page.getByRole('option', { name: idea, exact: true }).click();
+  const draftPath = `${projectPath}/requirements/${generatedReqId}`;
+  const [merged] = await Promise.all([
+    page.waitForResponse((response) => new URL(response.url()).pathname === `${draftPath}/draft`
+      && response.request().method() === 'PUT'),
+    confirm.click(),
+  ]);
+  expect(merged.ok(), await merged.text()).toBeTruthy();
+  const saved = await page.request.get(draftPath);
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  const savedStatus = await saved.json() as RequirementsStatusResponse;
+  expect(savedStatus.draftSections?.map((section) => section.body.zh)).toEqual(expect.arrayContaining([idea, supplement]));
 });
