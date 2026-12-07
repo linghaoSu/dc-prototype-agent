@@ -166,7 +166,7 @@ clusterTest('persists Workbench settings and previews an imported project throug
       });
       await clusterTest.step('read real prototype links in the project flow', async () => {
         const canvas = page.getByTestId('wb-userflow-canvas');
-        await expect(canvas.getByText('2 页面 · 0 流转', { exact: true })).toBeVisible({ timeout: T.long });
+        await expect(canvas.getByText('3 页面 · 0 流转', { exact: true })).toBeVisible({ timeout: T.long });
         const updatedFile = await page.request.post(`/api${projectPage}/files`, {
           headers: workspaceHeaders,
           data: {
@@ -175,7 +175,7 @@ clusterTest('persists Workbench settings and previews an imported project throug
           },
         });
         expect(updatedFile.ok(), await updatedFile.text()).toBeTruthy();
-        await expect(canvas.getByText('2 页面 · 1 流转', { exact: true })).toBeVisible({ timeout: T.long });
+        await expect(canvas.getByText('3 页面 · 1 流转', { exact: true })).toBeVisible({ timeout: T.long });
         const from = canvas.getByRole('article').filter({ has: page.getByRole('button', { name: 'index.html', exact: true }) });
         await expect(from.getByText('查看服务详情', { exact: true })).toBeVisible();
         await expect(from.getByRole('button', { name: 'details.html', exact: true })).toBeVisible();
@@ -602,6 +602,7 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
     ['details.html', '服务详情 · 导入验收'],
     ['index.html', '模型服务 · 导入验收'],
     ['design-system/preview/components/button.html', '组件示例 · 导入验收'],
+    ['index.variants/empty.html', '模型服务空状态 · 导入验收'],
   ] as const;
   for (const [name, heading] of files) {
     const saved = await page.request.post(`${projectApi}/files`, {
@@ -613,7 +614,7 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
 
   await page.goto(projectPage);
   await expect(page.getByRole('heading', { name: '导入的原型项目' })).toBeVisible({ timeout: T.long });
-  await expect(page.getByText(/共 0 项需求 · 2 个原型画布|0 requirements · 2 screens/)).toBeVisible({ timeout: T.long });
+  await expect(page.getByText(/共 0 项需求 · 3 个原型画布|0 requirements · 3 screens/)).toBeVisible({ timeout: T.long });
   await expect(page.getByRole('button', { name: /design-system\/preview/ })).toHaveCount(0);
   const asset = await page.request.get(`${projectApi}/raw/design-system/preview/components/button.html`, { headers });
   expect(asset.ok()).toBeTruthy();
@@ -624,11 +625,18 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
   await expect(page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: files[1][1] })).toBeVisible({ timeout: T.long });
   await expect(page.getByRole('button', { name: /放置图钉|Place a pin/ })).toHaveCount(0);
 
-  await page.getByRole('button', { name: /切换原型页面|Select prototype page/ }).click();
-  await expect(page.getByRole('option', { name: /design-system\/preview/ })).toHaveCount(0);
-  await page.getByRole('option', { name: 'details.html' }).click();
+  const inventory = page.getByRole('navigation', { name: /原型页面目录|Prototype pages/ });
+  await expect(inventory.getByRole('button', { name: /design-system\/preview/ })).toHaveCount(0);
+  await expect(inventory.getByRole('button', { name: 'index.html' })).toHaveAttribute('aria-current', 'page');
+  const indexEntry = inventory.getByRole('listitem').filter({
+    has: page.getByRole('button', { name: 'index.html', exact: true }),
+  });
+  await expect(indexEntry.getByRole('button', { name: files[3][0] })).toBeVisible();
+  const detailsPage = inventory.getByRole('button', { name: 'details.html' });
+  await detailsPage.click();
   await expect(page).toHaveURL(new URL(`${projectPage}?view=prototype&screen=details.html`, page.url()).href);
   await page.reload();
+  await expect(detailsPage).toHaveAttribute('aria-current', 'page');
   const detail = page.frameLocator('iframe[title="details.html"]');
   await expect(detail.getByRole('heading', { name: files[0][1] })).toBeVisible({ timeout: T.long });
   const updated = await page.request.post(`${projectApi}/files`, {
@@ -646,6 +654,13 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
   const desktop = page.viewportSize();
   try {
     await page.setViewportSize({ width: 390, height: 844 });
+    await inventory.getByRole('button', { name: 'index.html' }).click();
+    await expect(page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: files[1][1] })).toBeVisible();
+    await expect.poll(async () => (await indexFrame.boundingBox())?.width ?? 0).toBeGreaterThan(250);
+    await expect.poll(async () => {
+      const frame = await indexFrame.boundingBox();
+      return frame ? frame.x + frame.width : Infinity;
+    }).toBeLessThanOrEqual(391);
     await page.goto(`${projectPage}/new`);
     const editor = page.locator('main textarea').first();
     await expect(editor).toBeVisible({ timeout: T.long });
