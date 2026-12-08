@@ -1,5 +1,17 @@
 import { createHash } from 'node:crypto';
 
+/**
+ * Format a deterministic RFC 4122 v4-shaped UUID from arbitrary inputs.
+ * Feishu `docx/v1` write endpoints strictly require `client_token` to be a 36-char UUID.
+ */
+function deterministicUuid(...parts: unknown[]): string {
+  const bytes = createHash('sha256').update(JSON.stringify(parts)).digest().subarray(0, 16);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
 import type { FeishuConfig } from './config.js';
 import { createFeishuHttp, FeishuUnavailableError, type FeishuHttp, type FeishuHttpMethod } from './feishu-client.js';
 import {
@@ -715,7 +727,7 @@ export class FeishuDocService {
         curRev = fresh.revision;
       }
       const data = await this.call(s, 'POST', `/open-apis/docx/v1/documents/${encodeURIComponent(docToken)}/blocks/${encodeURIComponent(parentId)}/descendant`, {
-        query: { document_revision_id: curRev, client_token: `${clientToken}-${part}` },
+        query: { document_revision_id: curRev, client_token: deterministicUuid('chunk', docToken, clientToken, part) },
         body: { children_id: chunk, descendants: chunkBlocks, index: at },
       });
       const lastTmpId = chunk[chunk.length - 1];
@@ -815,7 +827,8 @@ export class FeishuDocService {
     // Idempotency tokens come from WHAT is written WHERE at which revision
     // (never from a write id + step number: a retry with a different plan
     // would reuse a token and Feishu would silently skip the new insert).
-    const contentToken = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify([doc.docToken, ...parts])).digest('hex').slice(0, 32);
+    // Feishu docx OpenAPI strictly requires `client_token` to be a 36-char UUID.
+    const contentToken = (...parts: unknown[]) => deterministicUuid(doc.docToken, ...parts);
     const subtreeOf = (id: string): unknown => {
       const block = convIndex.get(id);
       return block ? [insertable(block), ...(block.children ?? []).map(subtreeOf)] : null;
@@ -1056,7 +1069,7 @@ export class FeishuDocService {
       return { dryRun: true, plan: [{ action: view.statusBlockId ? 'replace_status' : 'create_status', blocks: lines.length }] };
     }
     const all = new Map(lines.map((b) => [b.block_id, b]));
-    const token = createHash('sha256').update(JSON.stringify([doc.docToken, pinned.revision, label, input.confirmUrl ?? ''])).digest('hex').slice(0, 32);
+    const token = deterministicUuid(doc.docToken, pinned.revision, label, input.confirmUrl ?? '');
     let statusBlockId = view.statusBlockId;
     if (statusBlockId) {
       // New lines first, then the old ones (by count, inside our own callout only).

@@ -35,7 +35,8 @@ export type RegisterFeishuSpacesRoutesDeps = Pick<
 
 const SPACE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const NODE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
-const PAGE_TOKEN_PATTERN = /^[A-Za-z0-9_=-]{1,256}$/;
+// Feishu opaque pagination cursors can contain base64/URL-safe characters such as `+`, `/`, `.`, `=`, `:`.
+const PAGE_TOKEN_PATTERN = /^[^\s\x00-\x1f]{1,512}$/;
 
 function is2xx(result: HubHttpResult): boolean {
   return result.status >= 200 && result.status < 300;
