@@ -609,10 +609,16 @@ function slugifyId(input: string, fallback: string): string {
 }
 
 function deriveConciseTitle(prompt: string): LocalizedText {
-  const cleaned = prompt.trim().replace(/\s+/g, ' ');
-  const firstClause = cleaned.split(/[，。,.；;\n]/u)[0]?.trim() || cleaned;
+  const withoutSourcePrefix = prompt
+    .trim()
+    .replace(/^(?:\[(?:来自|From)\s+[^\]]+\]\s*)+/iu, '')
+    .trim();
+  const effective = withoutSourcePrefix || prompt.trim();
+  const firstLine = effective.split(/\r?\n/u)[0]?.trim() || effective;
+  const cleaned = firstLine.replace(/\s+/g, ' ');
+  const firstClause = cleaned.split(/[，。,.；;]/u)[0]?.trim() || cleaned;
   const zh = firstClause.length > 24 ? `${firstClause.slice(0, 24)}...` : (firstClause || '新需求提案');
-  const asciiMatch = cleaned.match(/[A-Za-z0-9][A-Za-z0-9\s_-]{2,36}/);
+  const asciiMatch = firstClause.match(/[A-Za-z0-9][A-Za-z0-9\s_-]{0,36}/);
   const en = asciiMatch ? asciiMatch[0].trim() : `Requirement: ${zh}`;
   return { zh, en };
 }

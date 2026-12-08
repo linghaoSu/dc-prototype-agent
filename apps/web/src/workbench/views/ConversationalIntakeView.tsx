@@ -327,8 +327,42 @@ export function ConversationalIntakeView({
     ...(liveActions?.canGenerate ? [isZh ? '生成原型' : 'Generate Prototype'] : []),
   ].join(isZh ? '、' : ' · ');
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (!activeProposal || saveBusy || liveActions?.ready === false) return;
+
+    let resolvedAttachmentPaths = attachmentPaths;
+    if (attachments.length > 0 && onStageAttachment) {
+      const intakePath = window.location.pathname;
+      setIsGenerating(true);
+      setProposalError(null);
+      try {
+        for (const file of attachments) {
+          let path = stagedFiles.current.get(file);
+          if (!path) {
+            path = await onStageAttachment(file);
+            if (!mounted.current || window.location.pathname !== intakePath) return;
+            stagedFiles.current.set(file, path);
+          }
+          draftFiles.current.set(path, file.name);
+        }
+        const savedFiles = [...draftFiles.current].map(([path, name]) => ({ path, name }));
+        resolvedAttachmentPaths = savedFiles.map(({ path }) => path);
+        setAttachmentPaths(resolvedAttachmentPaths);
+        setAttachments([]);
+        if (attachmentScope) {
+          rememberIntakeAttachmentDraft(attachmentScope, project.id, {
+            prompt: activeProposal.prompt,
+            files: savedFiles,
+          });
+        }
+      } catch (error) {
+        setProposalError(error instanceof Error ? error.message : String(error));
+        return;
+      } finally {
+        if (mounted.current) setIsGenerating(false);
+      }
+    }
+
     const resolvedTitle: LocalizedText = {
       zh: isZh
         ? proposedTitle.trim() || activeProposal.proposedTitle.zh
@@ -355,7 +389,7 @@ export function ConversationalIntakeView({
       proposedTitle: resolvedTitle,
       feishuFolder,
       selectedReferenceIds: selectedRefIds,
-      attachmentPaths,
+      attachmentPaths: resolvedAttachmentPaths,
     });
   };
 

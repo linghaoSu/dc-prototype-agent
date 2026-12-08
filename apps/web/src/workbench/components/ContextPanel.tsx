@@ -26,6 +26,47 @@ export interface PendingPinDraft {
   yPct: number;
 }
 
+/**
+ * Formats assistant messages that embed `<question-form ...>` XML markup into
+ * readable plain-text questions instead of leaking raw XML tags in the compact
+ * workbench chat column.
+ */
+export function formatWorkbenchChatText(text: string): string {
+  if (!text.includes('<question-form')) return text;
+  return text
+    .replace(/<question-form\b[^>]*>([\s\S]*?)<\/question-form>/gi, (_match, inner: string) => {
+      const lines: string[] = [];
+      const qRe = /<(?:question|q)\b([^>]*)>([\s\S]*?)<\/(?:question|q)>/gi;
+      let qMatch: RegExpExecArray | null;
+      let index = 1;
+      while ((qMatch = qRe.exec(inner)) !== null) {
+        const attrs = qMatch[1] ?? '';
+        const body = qMatch[2] ?? '';
+        const titleAttr = /\b(?:label|title|prompt|text)="([^"]+)"/i.exec(attrs)?.[1];
+        const options = Array.from(body.matchAll(/<option\b[^>]*>([\s\S]*?)<\/option>/gi))
+          .map((m) => m[1]?.replace(/<[^>]+>/g, '').trim())
+          .filter(Boolean);
+        const bodyText = body
+          .replace(/<option\b[^>]*>[\s\S]*?<\/option>/gi, '')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        const heading = titleAttr || bodyText;
+        if (heading) {
+          lines.push(`${index}. ${heading}`);
+          index += 1;
+        }
+        if (options.length > 0) {
+          lines.push(`   - ${options.join(' / ')}`);
+        }
+      }
+      if (lines.length > 0) return lines.join('\n');
+      return inner.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    })
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 interface AnnotationReplyDraft {
   scopeKey: string;
   targetId: string;
@@ -383,7 +424,9 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                       <time className="wb-chat-msg-time">{msg.createdAt}</time>
                     </header>
 
-                    <p className="wb-chat-msg-text">{msg.text}</p>
+                    <p className="wb-chat-msg-text">
+                      {msg.role === 'assistant' ? formatWorkbenchChatText(msg.text) : msg.text}
+                    </p>
 
                     {hasReceipt && (
                       <div className="wb-exec-receipt" data-checkpoint-id={msg.checkpointId}>

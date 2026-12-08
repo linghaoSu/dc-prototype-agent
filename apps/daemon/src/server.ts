@@ -6244,6 +6244,7 @@ export async function startServer({
   // docs/next/feishu.md: the caller's own Feishu link, proxied to the hub.
   registerFeishuLinkRoutes(app, {
     ...userSettingsRouteDeps,
+    publicOrigin: principalAuth?.publicOrigin,
     // specs/current/feishu-requirements.md §4: reading a project's Feishu location
     // needs project read; setting it is a project-level change.
     authorizeProject: (req, res, projectId, mode) => authorizeProjectRequest(req, res, projectId, mode === 'read' ? { mode: 'read' } : { mode: 'write', capability: 'rename' }),

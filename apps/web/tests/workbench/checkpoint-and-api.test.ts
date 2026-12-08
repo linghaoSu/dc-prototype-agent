@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspaceCollabContext } from '@open-design/contracts';
+import { formatWorkbenchChatText } from '../../src/workbench/components/ContextPanel';
 
 import {
   FeishuWorkbenchError,
@@ -641,5 +642,25 @@ describe('feishu-workbench provider: HTTP helpers & error handling', () => {
       message: 'HTTP 502',
       details: null,
     });
+  });
+
+  it('derives real issue title instead of GitLab Issue prefix and formats question-form chat blocks', () => {
+    const proposal = buildIntakeProposal(
+      '[来自 GitLab Issue #1] test\ntest',
+      makeProject(),
+      [],
+      [],
+      [],
+    );
+    expect(proposal.proposedTitle.zh).toBe('test');
+    expect(proposal.proposedTitle.en).toBe('test');
+    expect(proposal.newGroupName?.en).toBe('test');
+
+    const formatted = formatWorkbenchChatText(
+      'Before\n<question-form><question label="Target layout?"><option>Desktop</option><option>Mobile</option></question></question-form>\nAfter',
+    );
+    expect(formatted).not.toContain('<question-form');
+    expect(formatted).toContain('1. Target layout?');
+    expect(formatted).toContain('Desktop / Mobile');
   });
 });

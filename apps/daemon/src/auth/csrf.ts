@@ -59,14 +59,21 @@ function selfOrigin(req: CsrfRequestView, publicOrigin: string): string | null {
   return `${selfScheme(req, host, publicOrigin)}://${host}`;
 }
 
+/** True when the request carries an `Origin` header matching the daemon's own origin. */
+export function isSameDaemonOrigin(req: CsrfRequestView, publicOrigin: string): boolean {
+  const origin = req.get('origin');
+  if (typeof origin !== 'string' || origin.length === 0) return false;
+  const value = origin.trim();
+  if (publicOrigin && value === publicOrigin) return true;
+  return value.toLowerCase() === selfOrigin(req, publicOrigin);
+}
+
 export function cookieCsrfViolation(req: CsrfRequestView, p: Principal, publicOrigin: string): boolean {
   if (p.kind !== 'user' || p.source.via !== 'cookie') return false;
   if (SAFE_METHODS.has(req.method.toUpperCase())) return false;
   const origin = req.get('origin');
   if (typeof origin === 'string' && origin.length > 0) {
-    const value = origin.trim();
-    if (value === publicOrigin) return false;
-    return value.toLowerCase() !== selfOrigin(req, publicOrigin);
+    return !isSameDaemonOrigin(req, publicOrigin);
   }
   const site = req.get('sec-fetch-site');
   return (site ?? '').trim().toLowerCase() !== 'same-origin';

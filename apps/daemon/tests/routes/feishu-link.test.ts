@@ -213,10 +213,16 @@ describe('/api/user/feishu/authorize and /api/user/feishu/docs/:op', () => {
     // A browser page cannot reach the debug surface (product routes come with step 3).
     const fromPage = await fetch(`${h.base}/api/user/feishu/docs/read`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://web.test' }, body: '{"doc":"Dox1"}' });
     expect(fromPage.status).toBe(403);
+    const fromSameOriginBrowser = await fetch(`${h.base}/api/user/feishu/docs/read`, { method: 'POST', headers: { 'content-type': 'application/json', origin: h.base, 'sec-fetch-site': 'same-origin' }, body: '{"doc":"Dox1"}' });
+    expect(fromSameOriginBrowser.status).toBe(403);
+    // A CLI cookie-session caller (`OD_SESSION_COOKIE_FILE` / `verify-wiki.py`) sends the daemon's own Origin for CSRF with no Sec-Fetch-* headers.
+    const fromCliCookieSession = await fetch(`${h.base}/api/user/feishu/docs/read`, { method: 'POST', headers: { 'content-type': 'application/json', origin: h.base }, body: '{"doc":"Dox1"}' });
+    expect(fromCliCookieSession.status).toBe(200);
     expect(h.calls.map((c) => [c.key, c.req.path, c.req.body])).toEqual([
       [CONTROL, '/docs/read', { doc: 'Dox1' }],
       [CONTROL, '/docs/write', { doc: 'Dox1', markdown: '# A' }],
       [CONTROL, '/docs/comments', { doc: 'Dox1' }],
+      [CONTROL, '/docs/read', { doc: 'Dox1' }],
     ]);
     // A run's tool token is a service principal: hubTargetFor refuses it before the hub is called.
     const tool = await start(() => ({ status: 200, body: {} }), { signedIn: false });

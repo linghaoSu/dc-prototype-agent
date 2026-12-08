@@ -156,9 +156,13 @@ export function DocumentStage({
                 ? locale === 'en'
                   ? `Feishu Bound · ${requirement.feishuDocToken}`
                   : `已绑定飞书文档 · ${requirement.feishuDocToken}`
-                : locale === 'en'
-                  ? 'Feishu Unbound'
-                  : '未绑定飞书文档'}
+                : feishuGate?.step === 2
+                  ? locale === 'en'
+                    ? 'Doc Not Linked'
+                    : '文档未关联飞书'
+                  : locale === 'en'
+                    ? 'Feishu Unbound'
+                    : '未绑定飞书文档'}
               {feishuGate?.accountName ? ` (${feishuGate.accountName})` : ''}
             </span>
 
