@@ -394,6 +394,9 @@ export class FakeFeishu {
       if (!found.doc) return found.error();
       const body = json();
       const token = url.searchParams.get('client_token');
+      if (token !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token)) {
+        return this.send(res, 400, { code: 1770001, msg: 'invalid param: client_token must be a valid uuid' });
+      }
       if (token && this.appliedTokens.has(token)) {
         this.dedupedTokens += 1;
         return this.ok(res, this.appliedTokens.get(token));
@@ -437,6 +440,10 @@ export class FakeFeishu {
     if ((m = /^\/open-apis\/docx\/v1\/documents\/([^/]+)\/blocks\/([^/]+)$/.exec(p)) && req.method === 'PATCH') {
       const found = docFor(m[1]!);
       if (!found.doc) return found.error();
+      const token = url.searchParams.get('client_token');
+      if (token !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token)) {
+        return this.send(res, 400, { code: 1770001, msg: 'invalid param: client_token must be a valid uuid' });
+      }
       const block = found.doc.blocks.get(m[2]!);
       if (!block) return this.send(res, 400, { code: 1770002, msg: 'block not found' });
       const key = Object.keys(block).find((k) => /^(text|heading\d|bullet|ordered|todo|code|quote)$/.test(k))!;

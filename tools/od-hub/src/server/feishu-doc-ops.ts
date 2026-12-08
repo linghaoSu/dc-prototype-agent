@@ -25,6 +25,8 @@ export const FEISHU_DOC_OPS = [
 export type FeishuDocOp = (typeof FEISHU_DOC_OPS)[number];
 
 const TOKEN = /^[A-Za-z0-9_-]{1,128}$/;
+// Feishu opaque pagination cursors can contain base64/URL-safe characters such as `+`, `/`, `.`, `=`, `:`.
+const PAGE_TOKEN = /^[^\s\x00-\x1f]{1,512}$/;
 const MAX_MARKDOWN = 1024 * 1024;
 
 function bad(reason: string): never {
@@ -38,6 +40,13 @@ function token(body: Record<string, unknown>, key: string, optional = false): st
     bad(`${key}_required`);
   }
   if (typeof value !== 'string' || !TOKEN.test(value)) bad(`${key}_invalid`);
+  return value;
+}
+
+function pageToken(body: Record<string, unknown>): string | undefined {
+  const value = body.pageToken;
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'string' || !PAGE_TOKEN.test(value)) bad('pageToken_invalid');
   return value;
 }
 
@@ -67,9 +76,11 @@ export async function runFeishuDocOp(docs: FeishuDocService, userId: string, op:
   const dry = body.dryRun === true ? { dryRun: true } : {};
   switch (op as FeishuDocOp) {
     case 'spaces':
-      return docs.spaces(userId, token(body, 'pageToken', true));
-    case 'nodes':
-      return docs.nodes(userId, { spaceId: token(body, 'spaceId')!, parentNodeToken: token(body, 'parentNodeToken', true) ?? null, ...(token(body, 'pageToken', true) ? { pageToken: token(body, 'pageToken', true)! } : {}) });
+      return docs.spaces(userId, pageToken(body));
+    case 'nodes': {
+      const nextPageToken = pageToken(body);
+      return docs.nodes(userId, { spaceId: token(body, 'spaceId')!, parentNodeToken: token(body, 'parentNodeToken', true) ?? null, ...(nextPageToken ? { pageToken: nextPageToken } : {}) });
+    }
     case 'create':
     {
       const project = projectKey(body, 'project');

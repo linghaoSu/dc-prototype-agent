@@ -767,4 +767,15 @@ describe('feishu write guards (spec §3a)', () => {
     expect((await fx.call('DELETE', '/api/v1/admin/feishu/write-allowlist', ALICE_KEY, { spaceId: 'space_test', parentNodeToken: 'wikcnTEST' })).body).toEqual({ entries: [], dryRunForced: false });
     expect((await fx.store.listAudit()).map((r) => r.action).filter((a) => a.startsWith('feishu_write_allowlist'))).toEqual(['feishu_write_allowlist_add', 'feishu_write_allowlist_remove']);
   });
+
+  it('accepts opaque Feishu pagination cursors in spaces and nodes and rejects whitespace', async () => {
+    const fx = await setup();
+    const cursor = 'eyJvZmZzZXQiOjEwLCJ0b2tlbiI6ImFiYytkZWYvMTIzLjQ1Njo3ODkifQ==';
+    expect((await fx.op('spaces', { pageToken: cursor })).status).toBe(200);
+    expect((await fx.op('nodes', { spaceId: 'space_1', pageToken: cursor })).status).toBe(200);
+    expect(await fx.op('nodes', { spaceId: 'space_1', pageToken: 'bad cursor' })).toMatchObject({
+      status: 400,
+      body: { error: 'feishu_invalid_request', reason: 'pageToken_invalid' },
+    });
+  });
 });

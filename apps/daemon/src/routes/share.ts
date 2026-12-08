@@ -118,8 +118,8 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', [
       'sandbox allow-scripts', "default-src 'none'", `script-src 'unsafe-inline'${scope}`,
-      `style-src 'unsafe-inline'${scope}`, `img-src data: blob:${scope}`,
-      ...(source ? [`font-src ${source}`, `media-src ${source}`, `connect-src ${source}`] : []),
+      `style-src 'unsafe-inline'${scope}`, `img-src data: blob:${scope}`, `font-src data:${scope}`,
+      ...(source ? [`media-src ${source}`, `connect-src ${source}`] : []),
       "form-action 'none'", "base-uri 'none'", "frame-ancestors 'self'",
     ].join('; '));
     res.setHeader('Content-Type', file.mime);

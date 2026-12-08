@@ -619,6 +619,7 @@ describe('workbench routes & persistence', () => {
     const file = await fetch(`${baseUrl}${resolved.body.previewUrl}`);
     expect(file.status).toBe(200);
     expect(file.headers.get('content-security-policy')).toContain('sandbox allow-scripts');
+    expect(file.headers.get('content-security-policy')).toContain('font-src data:');
     expect(file.headers.get('referrer-policy')).toBe('no-referrer');
     expect(await file.text()).toContain(`href="${publicPath}/files/layout.css"`);
     expect((await reqJson('GET', `${publicPath}/files/pages/private.html`)).status).toBe(404);
