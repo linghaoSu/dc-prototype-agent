@@ -222,6 +222,11 @@ export function ProjectOverviewView({
               <span className="wb-badge">{department.name[locale]}</span>
             ) : null}
             <span className="wb-badge wb-mono">{project.repoSlug}</span>
+            {project.designSystemId ? (
+              <span className="wb-badge wb-mono" title={project.designSystemId}>
+                {project.designSystemId.replace(/^user:/u, '')}
+              </span>
+            ) : null}
           </div>
 
           <div className="wb-row-meta">

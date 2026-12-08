@@ -1981,8 +1981,8 @@
 }
 
 .wb-tree-filters {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 3px;
   border-radius: var(--radius-md);
@@ -1991,8 +1991,10 @@
 }
 
 .wb-filter-pill {
-  height: 26px;
-  padding: 0 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 26px;
+  padding: 3px 8px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
@@ -2003,6 +2005,7 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -4409,10 +4412,24 @@ dialog.wb-modal--share::backdrop {
 }
 
 @media (max-width: 700px) {
+  .wb-shell,
+  .wb-main {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: clip;
+  }
   .wb-topbar {
     height: auto;
     min-height: 48px;
-    padding-block: 8px;
+    padding: 8px 10px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .wb-topbar-left,
+  .wb-topbar-right,
+  .wb-breadcrumb {
+    min-width: 0;
+    max-width: 100%;
   }
   .wb-3col,
   .wb-3col--no-context {

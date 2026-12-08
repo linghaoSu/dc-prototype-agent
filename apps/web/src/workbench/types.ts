@@ -50,6 +50,7 @@ export interface ProjectSummary {
   name: LocalizedText;
   deptId: string;
   repoSlug: string;
+  designSystemId?: string | null;
   feishuTarget?: {
     spaceId: string;
     spaceName: string;

@@ -42,12 +42,15 @@ import {
   type FeishuReturnResult,
 } from '@open-design/contracts';
 
+import { isSameDaemonOrigin } from '../auth/csrf.js';
 import { isHubUnavailable, type HubHttpResult } from '../auth/hub-client.js';
 import type { HubTarget, HubTargetPrincipal } from '../auth/hub-target.js';
 import { sendApiError } from '../http/api-errors.js';
 import { mapHubFailure, type RegisterUserSettingsRoutesDeps } from './user-settings.js';
 
 export type RegisterFeishuLinkRoutesDeps = Pick<RegisterUserSettingsRoutesDeps, 'multiUser' | 'hubTargetFor' | 'isLocalSameOrigin' | 'clearSessionCookie'> & {
+  /** Daemon public origin for validating same-origin CLI cookie sessions on `/api/user/feishu/docs/:op`. */
+  publicOrigin?: string;
   /**
    * Project authority for `/api/projects/:id/feishu/target`: `read` to see the
    * location, `manage` (project-level write) to set it. Answers the refusal
@@ -266,16 +269,23 @@ export function registerFeishuLinkRoutes(app: Express, deps: RegisterFeishuLinkR
       res.setHeader('Cache-Control', 'no-store');
       return sendApiError(res, 404, 'FEISHU_INVALID_REQUEST', 'unknown Feishu document operation');
     }
-    // A debug surface for `od feishu doc` only (review 2026-11-20): product
-    // routes take a project + requirement id and resolve the document on the
-    // server (step 3). A browser page — ours or anyone's — always sends
-    // Origin / Sec-Fetch-Site on a POST; the CLI sends neither.
-    if (req.get('origin') || req.get('sec-fetch-site')) {
+    // A debug surface for `od feishu doc` / CLI verification only (review 2026-11-20):
+    // product routes take a project + requirement id and resolve the document on the
+    // server (step 3). Browser POSTs always carry `Sec-Fetch-Site`, which JS cannot
+    // strip (note: Node's built-in undici `fetch` sets `Sec-Fetch-Mode: cors` even
+    // for CLI calls, so we check `Sec-Fetch-Site` specifically); CLI cookie-session
+    // callers (`OD_SESSION_COOKIE_FILE` / `verify-wiki.py`) must send the daemon's
+    // own `Origin` to satisfy CSRF checks while sending no `Sec-Fetch-Site` header.
+    if (req.get('sec-fetch-site')) {
       res.setHeader('Cache-Control', 'no-store');
       return sendApiError(res, 403, 'FEISHU_INVALID_REQUEST', 'the Feishu document debug operations are for the od CLI only');
     }
     const ctx = target(req, res);
     if (!ctx) return;
+    if (req.get('origin') && (ctx.principal.via !== 'cookie' || !isSameDaemonOrigin(req, deps.publicOrigin ?? ''))) {
+      res.setHeader('Cache-Control', 'no-store');
+      return sendApiError(res, 403, 'FEISHU_INVALID_REQUEST', 'the Feishu document debug operations are for the od CLI only');
+    }
     const payload = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? (req.body as Record<string, unknown>) : {};
     const result = await ctx.target.hub.feishu!(ctx.target.controlKey, { method: 'POST', path: `/docs/${op}`, body: payload });
     if (!is2xx(result)) return failDoc(res, ctx, result);

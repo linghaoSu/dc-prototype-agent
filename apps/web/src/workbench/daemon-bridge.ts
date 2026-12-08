@@ -94,6 +94,7 @@ export function mapDaemonProjectsToWorkbench(
       name: prev?.name ?? { zh: label, en: label },
       deptId: prev?.deptId ?? '',
       repoSlug: prev?.repoSlug ?? (label.toLowerCase().replace(/[^a-z0-9-]+/g, '-') || remote.id),
+      designSystemId: remote.designSystemId ?? prev?.designSystemId ?? null,
       feishuTarget: prev?.feishuTarget ?? null,
       reviewingCount: prev?.reviewingCount ?? 0,
       outdatedScreensCount: prev?.outdatedScreensCount ?? 0,
