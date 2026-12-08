@@ -271,11 +271,12 @@ export function registerFeishuLinkRoutes(app: Express, deps: RegisterFeishuLinkR
     }
     // A debug surface for `od feishu doc` / CLI verification only (review 2026-11-20):
     // product routes take a project + requirement id and resolve the document on the
-    // server (step 3). Browser POSTs always carry Fetch Metadata (`Sec-Fetch-*`),
-    // which JS cannot strip; CLI cookie-session callers (`OD_SESSION_COOKIE_FILE` /
-    // `verify-wiki.py`) must send the daemon's own `Origin` to satisfy CSRF checks
-    // while sending no `Sec-Fetch-*` headers.
-    if (req.get('sec-fetch-site') || req.get('sec-fetch-mode') || req.get('sec-fetch-dest')) {
+    // server (step 3). Browser POSTs always carry `Sec-Fetch-Site`, which JS cannot
+    // strip (note: Node's built-in undici `fetch` sets `Sec-Fetch-Mode: cors` even
+    // for CLI calls, so we check `Sec-Fetch-Site` specifically); CLI cookie-session
+    // callers (`OD_SESSION_COOKIE_FILE` / `verify-wiki.py`) must send the daemon's
+    // own `Origin` to satisfy CSRF checks while sending no `Sec-Fetch-Site` header.
+    if (req.get('sec-fetch-site')) {
       res.setHeader('Cache-Control', 'no-store');
       return sendApiError(res, 403, 'FEISHU_INVALID_REQUEST', 'the Feishu document debug operations are for the od CLI only');
     }
