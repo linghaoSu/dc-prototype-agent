@@ -492,6 +492,14 @@
   grid-template-columns: 228px minmax(0, 1fr);
 }
 
+.wb-3col--no-tree {
+  grid-template-columns: minmax(0, 1fr) 320px;
+}
+
+.wb-3col--solo {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .wb-tree-col {
   border-right: 1px solid var(--border-soft);
   background: var(--bg-panel);
@@ -4498,6 +4506,12 @@ dialog.wb-modal--share::backdrop {
   min-width: 0;
 }
 
+.wb-compare-right {
+  position: sticky;
+  top: 0;
+  align-self: start;
+}
+
 .wb-context-body--ai,
 .wb-context-body--annotations {
   min-width: 0;
@@ -4571,6 +4585,10 @@ dialog.wb-modal--share::backdrop {
   .wb-3col {
     grid-template-columns: 220px minmax(0, 1fr);
   }
+  .wb-3col--no-tree,
+  .wb-3col--solo {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .wb-context-col {
     grid-column: 1 / -1;
     border-left: none;
@@ -4581,6 +4599,9 @@ dialog.wb-modal--share::backdrop {
   .wb-feishu-steps,
   .wb-intake-strategies {
     grid-template-columns: 1fr;
+  }
+  .wb-compare-right {
+    position: static;
   }
 }
 
@@ -4605,7 +4626,9 @@ dialog.wb-modal--share::backdrop {
     max-width: 100%;
   }
   .wb-3col,
-  .wb-3col--no-context {
+  .wb-3col--no-context,
+  .wb-3col--no-tree,
+  .wb-3col--solo {
     grid-template-columns: minmax(0, 1fr);
     height: auto;
     overflow-y: auto;

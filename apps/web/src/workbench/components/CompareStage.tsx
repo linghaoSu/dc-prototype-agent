@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { DocumentMarkdownBody } from './DocumentMarkdownBody';
 import type {
   LocalizedText,
   RequirementItem,
@@ -166,10 +167,14 @@ export function CompareStage({
                 .filter(Boolean)
                 .join(' ');
 
-              const lines = pickText(section.body, locale)
-                .split('\n')
-                .map((line) => line.trim())
-                .filter((line) => line.length > 0);
+              const bodyText = pickText(section.body, locale);
+
+              const handleSelectSection = () => {
+                if (activeDocSectionId === undefined) {
+                  setInternalDocSectionId(section.id);
+                }
+                onHighlightFromDoc(section.id);
+              };
 
               return (
                 <article
@@ -184,15 +189,25 @@ export function CompareStage({
                   className={sectionClasses}
                   data-section-id={section.id}
                 >
-                  <button
-                    type="button"
+                  <div
+                    role="button"
+                    tabIndex={0}
                     className="wb-compare-section-trigger"
                     aria-pressed={isActive}
-                    onClick={() => {
-                      if (activeDocSectionId === undefined) {
-                        setInternalDocSectionId(section.id);
+                    onClick={(event) => {
+                      if ((event.target as HTMLElement | null)?.closest('a')) {
+                        return;
                       }
-                      onHighlightFromDoc(section.id);
+                      handleSelectSection();
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.target !== event.currentTarget) {
+                        return;
+                      }
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        handleSelectSection();
+                      }
                     }}
                   >
                     <div className="wb-compare-section-head">
@@ -205,13 +220,9 @@ export function CompareStage({
                       )}
                     </div>
                     <div className="wb-compare-section-body">
-                      {lines.map((line, idx) => (
-                        <p key={`${section.id}-l-${idx}`} className="wb-compare-section-line">
-                          {line}
-                        </p>
-                      ))}
+                      <DocumentMarkdownBody content={bodyText} sectionId={`cmp-${section.id}`} />
                     </div>
-                  </button>
+                  </div>
                 </article>
               );
             })

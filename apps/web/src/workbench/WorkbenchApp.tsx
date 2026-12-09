@@ -553,6 +553,7 @@ function WorkbenchSurface({
   const [mrReviewEnabled, setMrReviewEnabled] = useState(false);
   const [feishuWarning, setFeishuWarning] = useState<(FeishuWarningInfo & { projectId: string; reqId: string }) | null>(null);
   const [notices, setNotices] = useState<WorkbenchNotice[]>([]);
+  const [featureTreeOpen, setFeatureTreeOpen] = useState(true);
   const [contextPanelOpen, setContextPanelOpen] = useState(true);
   const [connectionMode, setConnectionMode] = useState<'connecting' | 'live' | 'offline'>(
     skipRemoteHydration ? 'offline' : 'connecting',
@@ -3184,7 +3185,22 @@ function WorkbenchSurface({
       ) : null}
 
       {route.page === 'requirement' && (skipRemoteHydration || (currentDetail && !detailError)) ? (
-        <div className={`wb-3col${contextPanelOpen ? '' : ' wb-3col--no-context'}`} style={{ flex: 1, minHeight: 0 }}>
+        <div
+          className={[
+            'wb-3col',
+            !featureTreeOpen && !contextPanelOpen
+              ? 'wb-3col--solo'
+              : !featureTreeOpen
+                ? 'wb-3col--no-tree'
+                : !contextPanelOpen
+                  ? 'wb-3col--no-context'
+                  : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+          style={{ flex: 1, minHeight: 0 }}
+        >
+          {featureTreeOpen ? (
           <aside className="wb-tree-col">
             <ProductFeatureTree
               locale={locale}
@@ -3246,6 +3262,7 @@ function WorkbenchSurface({
               }}
             />
           </aside>
+          ) : null}
 
           <section className="wb-stage-col">
             <div
@@ -3253,6 +3270,20 @@ function WorkbenchSurface({
               style={{ borderBottom: '1px solid var(--border-soft)', minHeight: 48, flexWrap: 'wrap', gap: 8 }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="wb-btn wb-btn-sm"
+                  aria-expanded={featureTreeOpen}
+                  onClick={() => setFeatureTreeOpen((prev) => !prev)}
+                >
+                  {featureTreeOpen
+                    ? isZh
+                      ? '收起目录'
+                      : 'Hide Tree'
+                    : isZh
+                      ? '展开目录'
+                      : 'Show Tree'}
+                </button>
                 <WorkbenchDropdown
                   ariaLabel={isZh ? '版本选择' : 'Version selector'}
                   size="sm"
