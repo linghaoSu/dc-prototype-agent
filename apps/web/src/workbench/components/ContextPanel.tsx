@@ -475,13 +475,17 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                       <div className="wb-exec-receipt" data-checkpoint-id={msg.checkpointId}>
                         <div className="wb-exec-receipt-info">
                           <span className="wb-exec-receipt-status">
-                            {msg.prototypeSynced === false
+                            {msg.feishuSynced === false
                               ? locale === 'en'
-                                ? 'Written to Feishu draft'
-                                : '直接写入飞书草稿'
-                              : locale === 'en'
-                                ? 'Written to Feishu draft & prototype synced'
-                                : '直接写入飞书草稿并同步原型'}
+                                ? 'Saved to local draft (Feishu not synced)'
+                                : '仅更新本地草稿（未同步飞书）'
+                              : msg.prototypeSynced === false
+                                ? locale === 'en'
+                                  ? 'Written to Feishu draft'
+                                  : '直接写入飞书草稿'
+                                : locale === 'en'
+                                  ? 'Written to Feishu draft & prototype synced'
+                                  : '直接写入飞书草稿并同步原型'}
                           </span>
                           {effectiveChangeSummary && (
                             <span className="wb-exec-receipt-diff">

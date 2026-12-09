@@ -1359,22 +1359,29 @@ function WorkbenchSurface({
     return () => controller.abort();
   }, [liveWorkbenchProjectId, projectWorkspaceContext, updateProjectSummary]);
 
-  const syncLiveDraftToFeishu = useCallback(async (projectId: string, reqId: string) => {
-    if (feishuDraftWritePending.current) return;
+  const syncLiveDraftToFeishu = useCallback(async (
+    projectId: string,
+    reqId: string,
+  ): Promise<'synced' | 'conflict' | 'partial' | 'failed' | 'busy'> => {
+    if (feishuDraftWritePending.current) return 'busy';
     feishuDraftWritePending.current = true;
     setFeishuDraftWriting(true);
     try {
       const result = await writeRequirementFeishuDoc(projectId, reqId, { fromDraft: true }, projectWorkspaceContext);
       if (result.conflicts.length > 0) {
         pushNotice('warning', isZh ? '飞书文档有冲突，冲突内容已保留' : 'Conflicting Feishu content was preserved');
+        return 'conflict';
       } else if (result.partial || result.error || result.warnings.length > 0) {
         pushNotice('warning', isZh ? '飞书同步未全部完成，可以从需求文档重试' : 'Feishu sync was incomplete. Retry from the requirement document.');
+        return 'partial';
       } else {
         pushNotice('success', isZh ? '草稿已同步到飞书' : 'Draft synced to Feishu');
+        return 'synced';
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       pushNotice('warning', isZh ? '飞书同步失败：' + message : 'Feishu sync failed: ' + message);
+      return 'failed';
     } finally {
       feishuDraftWritePending.current = false;
       setFeishuDraftWriting(false);
@@ -1849,6 +1856,11 @@ function WorkbenchSurface({
               // Best-effort turn diff; rollback checkpoint remains intact.
             }
           }
+          let feishuSynced = false;
+          if (draftChanged && completed.feishu?.docToken) {
+            const syncOutcome = await syncLiveDraftToFeishu(targetProjectId, targetReq.id);
+            feishuSynced = syncOutcome === 'synced';
+          }
           if (controller.signal.aborted) return;
           if (mode === 'design') refreshLivePrototypes(targetProjectId);
           setRequirementRefresh((value) => value + 1);
@@ -1858,6 +1870,8 @@ function WorkbenchSurface({
               ...msg,
               text: finalText || (isZh ? '后台代理已完成执行。' : 'Daemon agent completed.'),
               checkpointId: checkpoint.id,
+              feishuSynced,
+              prototypeSynced: mode === 'design',
               ...(computedTurnDiff
                 ? {
                     changeSummary: {
@@ -1886,11 +1900,13 @@ function WorkbenchSurface({
               pushNotice('warning', isZh ? '部分批注状态同步失败' : 'Some annotation statuses could not be synced');
             }
           }
-          pushNotice('success', draftChanged
-            ? (isZh ? '草稿已更新，修改前的检查点已保存' : 'Draft updated and previous checkpoint saved')
-            : mode === 'design'
-              ? (isZh ? '原型生成任务已完成' : 'Prototype generation completed')
-              : (isZh ? '代理已完成，草稿内容未变更' : 'Agent completed with no draft changes'));
+          if (!feishuSynced) {
+            pushNotice('success', draftChanged
+              ? (isZh ? '草稿已更新，修改前的检查点已保存' : 'Draft updated and previous checkpoint saved')
+              : mode === 'design'
+                ? (isZh ? '原型生成任务已完成' : 'Prototype generation completed')
+                : (isZh ? '代理已完成，草稿内容未变更' : 'Agent completed with no draft changes'));
+          }
         } catch (err) {
           if (controller.signal.aborted) return;
           const message = err instanceof Error ? err.message : String(err);
@@ -1914,7 +1930,7 @@ function WorkbenchSurface({
         }
       })();
     },
-    [activeReq, activeAgent, activeChatKey, chatByReq, isZh, route, locale, currentDetail, projectWorkspaceContext, pushNotice, refreshFeishuComments, refreshLivePrototypes],
+    [activeReq, activeAgent, activeChatKey, chatByReq, isZh, route, locale, currentDetail, projectWorkspaceContext, pushNotice, refreshFeishuComments, refreshLivePrototypes, syncLiveDraftToFeishu],
   );
 
   useEffect(() => {

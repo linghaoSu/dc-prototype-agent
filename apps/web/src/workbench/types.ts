@@ -307,6 +307,7 @@ export interface AiChatMessage {
   checkpointId?: string;
   changeSummary?: { added: number; updated: number; removed: number; targetVersion: 'draft' | number };
   turnDiff?: TurnDiffSummary;
+  feishuSynced?: boolean;
   prototypeSynced?: boolean;
   implicitMemoryNote?: string;
 }
