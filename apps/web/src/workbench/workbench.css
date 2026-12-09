@@ -3410,6 +3410,10 @@
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-panel);
 }
 
 .wb-smart-refs-head {
@@ -3417,18 +3421,24 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.wb-smart-refs-head::-webkit-details-marker {
+  display: none;
 }
 
 .wb-smart-refs-title {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-strong);
 }
 
 .wb-smart-refs-hint {
-  margin: 0;
+  margin: 6px 0 0;
   font-size: 11px;
-  line-height: 1.4;
+  line-height: 1.45;
   color: var(--text-muted);
 }
 
@@ -3436,11 +3446,14 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  margin-top: 8px;
   min-width: 0;
 }
 
 .wb-smart-ref-card {
   width: 100%;
+  height: auto;
+  min-height: 0;
   min-width: 0;
   padding: 8px 10px;
   border-radius: var(--radius-md);
@@ -3450,6 +3463,7 @@
   text-align: left;
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 4px;
   cursor: pointer;
 }
@@ -3510,6 +3524,86 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* -------- DocumentStage structured Markdown & Feishu table styles -------- */
+.wb-doc-subheading {
+  margin: 12px 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-strong);
+  line-height: 1.4;
+}
+
+.wb-doc-subheading--lg {
+  font-size: 14px;
+}
+
+.wb-doc-list {
+  margin: 4px 0 8px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.wb-doc-quote {
+  margin: 6px 0;
+  padding: 6px 12px;
+  border-left: 3px solid var(--border-strong, var(--border));
+  background: var(--bg-panel);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  color: var(--text-muted);
+}
+
+.wb-doc-inline-code {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-soft);
+  color: var(--text-strong);
+}
+
+.wb-doc-code-block {
+  margin: 6px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-soft);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+}
+
+.wb-doc-link {
+  color: var(--brand-ink, var(--brand));
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.wb-doc-table-wrap {
+  margin: 8px 0;
+  overflow-x: auto;
+}
+
+.wb-doc-table {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.wb-doc-table th,
+.wb-doc-table td {
+  vertical-align: top;
+  white-space: normal;
+  word-break: break-word;
+  border: 1px solid var(--border-soft);
+  padding: 6px 8px;
 }
 
 .wb-triage-bar {

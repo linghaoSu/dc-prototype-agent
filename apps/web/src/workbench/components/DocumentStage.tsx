@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
+import { DocumentMarkdownBody } from './DocumentMarkdownBody';
 import type {
   FeishuCommentItem,
   FeishuGateSummary,
@@ -295,10 +296,7 @@ export function DocumentStage({
               .filter(Boolean)
               .join(' ');
 
-            const paragraphs = pickText(section.body, locale)
-              .split('\n')
-              .map((line) => line.trim())
-              .filter((line) => line.length > 0);
+            const sectionContent = pickText(section.body, locale);
 
             return (
               <section
@@ -329,11 +327,7 @@ export function DocumentStage({
                 </div>
 
                 <div className="wb-doc-section-body">
-                  {paragraphs.map((paragraph, idx) => (
-                    <p key={`${section.id}-p-${idx}`} className="wb-doc-paragraph">
-                      {paragraph}
-                    </p>
-                  ))}
+                  <DocumentMarkdownBody content={sectionContent} sectionId={section.id} />
                 </div>
 
                 {section.keywords && section.keywords.length > 0 && (

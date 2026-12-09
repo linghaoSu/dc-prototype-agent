@@ -331,15 +331,17 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
       {activeTab === 'ai' ? (
         <div className="wb-context-body wb-context-body--ai">
           {references.length > 0 && (
-            <section className="wb-smart-refs" aria-label={locale === 'en' ? 'Smart Prototype References' : '智能原型参考'}>
-              <div className="wb-smart-refs-head">
+            <details className="wb-smart-refs" aria-label={locale === 'en' ? 'Smart Prototype References' : '智能原型参考'}>
+              <summary className="wb-smart-refs-head">
                 <span className="wb-smart-refs-title">
-                  {locale === 'en' ? 'Smart Prototype References' : '环境智能参考模板 / 相似页'}
+                  {locale === 'en' ? 'Reference Templates' : 'AI 参考样板'}
                 </span>
                 <span className="wb-chip wb-chip--subtle">
-                  {references.filter((r) => r.selected).length}/{references.length}
+                  {locale === 'en'
+                    ? `${references.filter((r) => r.selected).length}/${references.length} selected`
+                    : `已选 ${references.filter((r) => r.selected).length}/${references.length}`}
                 </span>
-              </div>
+              </summary>
               <p className="wb-smart-refs-hint">
                 {locale === 'en'
                   ? 'Selected templates are attached as visual context when AI generates or edits prototypes below.'
@@ -370,11 +372,10 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                       </span>
                     </div>
                     <p className="wb-smart-ref-reason">{tr(item.matchReason, locale)}</p>
-                    <code className="wb-smart-ref-snippet">{item.layoutHint}</code>
                   </button>
                 ))}
               </div>
-            </section>
+            </details>
           )}
 
           {unresolvedTotal > 0 && onTriageAnnotations && (
