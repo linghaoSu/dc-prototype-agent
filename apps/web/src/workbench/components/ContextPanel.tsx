@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { DocumentMarkdownBody } from './DocumentMarkdownBody';
+import { computeRequirementSectionDiff } from './turn-diff';
 import type {
   AgentProviderId,
   AiChatMessage,
@@ -11,7 +13,9 @@ import type {
   LayerPinAnnotation,
   LocalizedText,
   PrototypeUiState,
+  RequirementSection,
   SmartReferenceItem,
+  TurnDiffSummary,
   WorkbenchLocale,
 } from '../types';
 
@@ -32,8 +36,11 @@ export interface PendingPinDraft {
  * workbench chat column.
  */
 export function formatWorkbenchChatText(text: string): string {
-  if (!text.includes('<question-form')) return text;
-  return text
+  const cleaned = text
+    .replace(/<od-done\b[^>]*\/?>/gi, '')
+    .replace(/<\/od-done>/gi, '');
+  if (!cleaned.includes('<question-form')) return cleaned.replace(/\n{3,}/g, '\n\n').trim();
+  return cleaned
     .replace(/<question-form\b[^>]*>([\s\S]*?)<\/question-form>/gi, (_match, inner: string) => {
       const lines: string[] = [];
       const qRe = /<(?:question|q)\b([^>]*)>([\s\S]*?)<\/(?:question|q)>/gi;
@@ -83,6 +90,7 @@ export interface ContextPanelProps {
   onToggleReference: (refId: string) => void;
   messages: AiChatMessage[];
   checkpoints?: DraftCheckpoint[];
+  currentDraftSections?: readonly RequirementSection[];
   agentProvider: AgentProviderId;
   onAgentProviderChange: (provider: AgentProviderId) => void;
   onSendMessage: (text: string) => void;
@@ -158,6 +166,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
   onToggleReference,
   messages,
   checkpoints = [],
+  currentDraftSections,
   agentProvider,
   onAgentProviderChange,
   onSendMessage,
@@ -210,6 +219,16 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
     }
     return map;
   }, [checkpoints]);
+
+  const latestCheckpointMessageId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (m && m.role === 'assistant' && m.checkpointId) {
+        return m.id;
+      }
+    }
+    return null;
+  }, [messages]);
 
   const openCommentsCount = useMemo(
     () => comments.filter((c) => !c.resolved).length,
@@ -331,15 +350,17 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
       {activeTab === 'ai' ? (
         <div className="wb-context-body wb-context-body--ai">
           {references.length > 0 && (
-            <section className="wb-smart-refs" aria-label={locale === 'en' ? 'Smart Prototype References' : '智能原型参考'}>
-              <div className="wb-smart-refs-head">
+            <details className="wb-smart-refs" aria-label={locale === 'en' ? 'Smart Prototype References' : '智能原型参考'}>
+              <summary className="wb-smart-refs-head">
                 <span className="wb-smart-refs-title">
-                  {locale === 'en' ? 'Smart Prototype References' : '环境智能参考模板 / 相似页'}
+                  {locale === 'en' ? 'Reference Templates' : 'AI 参考样板'}
                 </span>
                 <span className="wb-chip wb-chip--subtle">
-                  {references.filter((r) => r.selected).length}/{references.length}
+                  {locale === 'en'
+                    ? `${references.filter((r) => r.selected).length}/${references.length} selected`
+                    : `已选 ${references.filter((r) => r.selected).length}/${references.length}`}
                 </span>
-              </div>
+              </summary>
               <p className="wb-smart-refs-hint">
                 {locale === 'en'
                   ? 'Selected templates are attached as visual context when AI generates or edits prototypes below.'
@@ -370,11 +391,10 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                       </span>
                     </div>
                     <p className="wb-smart-ref-reason">{tr(item.matchReason, locale)}</p>
-                    <code className="wb-smart-ref-snippet">{item.layoutHint}</code>
                   </button>
                 ))}
               </div>
-            </section>
+            </details>
           )}
 
           {unresolvedTotal > 0 && onTriageAnnotations && (
@@ -415,9 +435,28 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
               messages.map((msg) => {
                 const cp = msg.checkpointId ? checkpointById.get(msg.checkpointId) : undefined;
                 const isRolledBack = Boolean(cp?.rolledBack);
+                const effectiveTurnDiff: TurnDiffSummary | null =
+                  msg.turnDiff ??
+                  (msg.id === latestCheckpointMessageId &&
+                  cp &&
+                  !isRolledBack &&
+                  cp.sections.length > 0 &&
+                  currentDraftSections
+                    ? computeRequirementSectionDiff(cp.sections, currentDraftSections, locale)
+                    : null);
+                const effectiveChangeSummary =
+                  msg.changeSummary ??
+                  (effectiveTurnDiff && effectiveTurnDiff.sections.length > 0
+                    ? {
+                        added: effectiveTurnDiff.added,
+                        updated: effectiveTurnDiff.updated,
+                        removed: effectiveTurnDiff.removed,
+                        targetVersion: 'draft' as const,
+                      }
+                    : undefined);
                 const hasReceipt =
                   msg.role === 'assistant' &&
-                  Boolean(msg.checkpointId || msg.changeSummary || msg.prototypeSynced);
+                  Boolean(msg.checkpointId || effectiveChangeSummary || msg.prototypeSynced);
 
                 return (
                   <article
@@ -429,26 +468,39 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                       <time className="wb-chat-msg-time">{msg.createdAt}</time>
                     </header>
 
-                    <p className="wb-chat-msg-text">
-                      {msg.role === 'assistant' ? formatWorkbenchChatText(msg.text) : msg.text}
-                    </p>
+                    {msg.role === 'assistant' ? (
+                      <div className="wb-chat-msg-text">
+                        <DocumentMarkdownBody
+                          content={formatWorkbenchChatText(msg.text)}
+                          sectionId={`chat-${msg.id}`}
+                        />
+                      </div>
+                    ) : (
+                      <p className="wb-chat-msg-text">{msg.text}</p>
+                    )}
 
                     {hasReceipt && (
                       <div className="wb-exec-receipt" data-checkpoint-id={msg.checkpointId}>
                         <div className="wb-exec-receipt-info">
                           <span className="wb-exec-receipt-status">
-                            {msg.prototypeSynced === false
+                            {msg.feishuSynced === false
                               ? locale === 'en'
-                                ? 'Written to Feishu draft'
-                                : '直接写入飞书草稿'
-                              : locale === 'en'
-                                ? 'Written to Feishu draft & prototype synced'
-                                : '直接写入飞书草稿并同步原型'}
+                                ? 'Saved to local draft (Feishu not synced)'
+                                : '仅更新本地草稿（未同步飞书）'
+                              : msg.prototypeSynced === false
+                                ? locale === 'en'
+                                  ? 'Written to Feishu draft'
+                                  : '直接写入飞书草稿'
+                                : locale === 'en'
+                                  ? 'Written to Feishu draft & prototype synced'
+                                  : '直接写入飞书草稿并同步原型'}
                           </span>
-                          {msg.changeSummary && (
+                          {effectiveChangeSummary && (
                             <span className="wb-exec-receipt-diff">
-                              +{msg.changeSummary.added} / ~{msg.changeSummary.updated}
-                              {msg.changeSummary.removed > 0 ? ` / -${msg.changeSummary.removed}` : ''}
+                              +{effectiveChangeSummary.added} / ~{effectiveChangeSummary.updated}
+                              {effectiveChangeSummary.removed > 0
+                                ? ` / -${effectiveChangeSummary.removed}`
+                                : ''}
                             </span>
                           )}
                           <span className="wb-exec-receipt-cp">
@@ -470,6 +522,59 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                                 ? 'Rollback turn'
                                 : '回滚此轮'}
                           </button>
+                        )}
+                        {effectiveTurnDiff && effectiveTurnDiff.sections.length > 0 && (
+                          <details className="wb-turn-diff">
+                            <summary className="wb-turn-diff-summary">
+                              {locale === 'en'
+                                ? `View turn diff (${effectiveTurnDiff.sections.length} section${effectiveTurnDiff.sections.length === 1 ? '' : 's'})`
+                                : `查看本轮 Diff（${effectiveTurnDiff.sections.length} 个章节变动）`}
+                            </summary>
+                            <div className="wb-turn-diff-body">
+                              {effectiveTurnDiff.sections.map((sec) => (
+                                <div key={`${msg.id}-diff-${sec.sectionId}`} className="wb-turn-diff-section">
+                                  <div className="wb-turn-diff-section-head">
+                                    <span className={`wb-diff-pill wb-diff-pill--${sec.status}`}>
+                                      {sec.status === 'added'
+                                        ? locale === 'en'
+                                          ? 'Added'
+                                          : '新增'
+                                        : sec.status === 'removed'
+                                          ? locale === 'en'
+                                            ? 'Removed'
+                                            : '删除'
+                                          : locale === 'en'
+                                            ? 'Updated'
+                                            : '修改'}
+                                    </span>
+                                    <span className="wb-turn-diff-section-title">{sec.title}</span>
+                                  </div>
+                                  {sec.lines.length > 0 && (
+                                    <div className="wb-turn-diff-lines">
+                                      {sec.lines.map((line, idx) => (
+                                        <div
+                                          key={`${sec.sectionId}-dl-${idx}`}
+                                          className={`wb-turn-diff-line wb-turn-diff-line--${line.kind}`}
+                                        >
+                                          <span className="wb-turn-diff-sign" aria-hidden="true">
+                                            {line.kind === 'add' ? '+' : '-'}
+                                          </span>
+                                          <span className="wb-turn-diff-text">{line.text}</span>
+                                        </div>
+                                      ))}
+                                      {sec.truncatedLines ? (
+                                        <div className="wb-turn-diff-more">
+                                          {locale === 'en'
+                                            ? `... and ${sec.truncatedLines} more lines`
+                                            : `… 另有 ${sec.truncatedLines} 行变更`}
+                                        </div>
+                                      ) : null}
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </details>
                         )}
                       </div>
                     )}
