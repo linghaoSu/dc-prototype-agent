@@ -2776,6 +2776,7 @@ function WorkbenchSurface({
           key={activeProject.id}
           locale={locale}
           project={activeProject}
+          {...(liveWorkbenchProjectId ? { liveProjectId: liveWorkbenchProjectId } : {})}
           department={departments.find((d) => d.id === activeProject.deptId)}
           featureGroups={projectGroups}
           requirements={projectRequirements}

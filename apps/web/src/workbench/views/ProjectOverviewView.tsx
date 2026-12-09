@@ -1,4 +1,5 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { fetchProjectPreviewBaseHref } from '../../providers/registry';
 import type {
   DepartmentInfo,
   FeatureGroup,
@@ -15,6 +16,7 @@ import type {
 export interface ProjectOverviewViewProps {
   locale: WorkbenchLocale;
   project: ProjectSummary;
+  liveProjectId?: string;
   department?: DepartmentInfo;
   featureGroups: FeatureGroup[];
   requirements: RequirementItem[];
@@ -125,9 +127,91 @@ function statusBadgeMeta(
   }
 }
 
+const THUMB_VIEWPORT_WIDTH = 1280;
+
+function PrototypeCardThumbnail({
+  previewUrl,
+  label,
+  isZh,
+  onOpen,
+}: {
+  previewUrl: string | null;
+  label: string;
+  isZh: boolean;
+  onOpen: () => void;
+}) {
+  const containerRef = useRef<HTMLButtonElement>(null);
+  const [width, setWidth] = useState(240);
+  const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined');
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const measure = () => {
+      if (el.clientWidth > 0) setWidth(el.clientWidth);
+    };
+    measure();
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(([entry]) => {
+        if (entry && entry.contentRect.width > 0) setWidth(entry.contentRect.width);
+      });
+      resizeObserver.observe(el);
+    }
+    let intersectionObserver: IntersectionObserver | null = null;
+    if (!visible && typeof IntersectionObserver !== 'undefined') {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            setVisible(true);
+            intersectionObserver?.disconnect();
+          }
+        },
+        { rootMargin: '160px' },
+      );
+      intersectionObserver.observe(el);
+    }
+    return () => {
+      resizeObserver?.disconnect();
+      intersectionObserver?.disconnect();
+    };
+  }, [visible]);
+
+  const scale = width / THUMB_VIEWPORT_WIDTH;
+
+  return (
+    <button
+      ref={containerRef}
+      type="button"
+      className="wb-userflow-thumb"
+      aria-label={isZh ? `预览 ${label}` : `Preview ${label}`}
+      onClick={onOpen}
+    >
+      {previewUrl && visible ? (
+        <iframe
+          className="wb-userflow-thumb-frame"
+          title={label}
+          src={previewUrl}
+          sandbox="allow-scripts"
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          tabIndex={-1}
+          aria-hidden="true"
+          style={{ transform: `scale(${scale})` }}
+        />
+      ) : (
+        <span className="wb-userflow-thumb-placeholder" aria-hidden="true">
+          {previewUrl ? (isZh ? '加载预览…' : 'Loading preview…') : label}
+        </span>
+      )}
+    </button>
+  );
+}
+
 export function ProjectOverviewView({
   locale,
   project,
+  liveProjectId,
   department,
   featureGroups,
   requirements,
@@ -196,6 +280,58 @@ export function ProjectOverviewView({
   const reviewingCount = requirements.filter((item) => item.status === 'in_review').length;
   const outdatedCount = screens.filter((screen) => screen.status === 'outdated').length;
   const flowNodes = new Map(userFlow?.nodes.map((node) => [node.screenId, node]) ?? []);
+  const screensById = useMemo(
+    () => new Map(screens.map((screen) => [screen.id, screen])),
+    [screens],
+  );
+  const [previewState, setPreviewState] = useState<{ projectId: string; bases: Record<string, string> } | null>(null);
+
+  const dirSampleFiles = useMemo(() => {
+    const dirs = new Map<string, string>();
+    for (const node of userFlow?.nodes ?? []) {
+      const slash = node.screenId.lastIndexOf('/');
+      const dir = slash >= 0 ? node.screenId.slice(0, slash) : '';
+      if (!dirs.has(dir)) dirs.set(dir, node.screenId);
+    }
+    return [...dirs.entries()];
+  }, [userFlow]);
+
+  useEffect(() => {
+    if (!liveProjectId || dirSampleFiles.length === 0) return;
+    let active = true;
+    void Promise.all(
+      dirSampleFiles.map(async ([dir, sampleFile]) => {
+        const scope = await fetchProjectPreviewBaseHref(liveProjectId, sampleFile);
+        return [dir, scope?.href ?? null] as const;
+      }),
+    ).then((entries) => {
+      if (!active) return;
+      const bases: Record<string, string> = {};
+      for (const [dir, href] of entries) {
+        if (href) bases[dir] = href;
+      }
+      setPreviewState({ projectId: liveProjectId, bases });
+    });
+    return () => { active = false; };
+  }, [liveProjectId, dirSampleFiles]);
+
+  const previewBaseByDir = liveProjectId && previewState?.projectId === liveProjectId ? previewState.bases : {};
+
+  const previewUrlFor = (screenId: string): string | null => {
+    const slash = screenId.lastIndexOf('/');
+    const dir = slash >= 0 ? screenId.slice(0, slash) : '';
+    const baseHref = previewBaseByDir[dir];
+    if (!baseHref) return null;
+    const filename = slash >= 0 ? screenId.slice(slash + 1) : screenId;
+    try {
+      const url = new URL(encodeURIComponent(filename), baseHref);
+      const mtime = screensById.get(screenId)?.previewMtime;
+      if (mtime !== undefined) url.searchParams.set('v', String(mtime));
+      return url.href;
+    } catch {
+      return null;
+    }
+  };
 
   const handleSaveFeishuTarget = () => {
     const trimmedSpace = spaceNameInput.trim();
@@ -400,15 +536,37 @@ export function ProjectOverviewView({
             <div className="wb-userflow-nodes">
               {userFlow.nodes.map((node) => {
                 const outgoing = userFlow.edges.filter((edge) => edge.fromScreenId === node.screenId);
-                const title = node.title[locale] === node.screenId
-                  ? node.screenId.split('/').at(-1) ?? node.screenId : node.title[locale];
+                const screen = screensById.get(node.screenId);
+                const screenName = screen?.name[locale];
+                const rawTitle = node.title[locale] !== node.screenId
+                  ? node.title[locale]
+                  : (screenName && screenName !== node.screenId
+                    ? screenName
+                    : (node.screenId.split('/').at(-1) ?? node.screenId));
+                const showFileSubtitle = rawTitle !== node.screenId && rawTitle !== (node.screenId.split('/').at(-1) ?? node.screenId);
+                const previewUrl = liveProjectId ? previewUrlFor(node.screenId) : null;
                 return (
                   <article key={node.id} className="wb-userflow-node">
-                    <button type="button" className="wb-btn-ghost wb-userflow-open" title={node.screenId}
-                      onClick={() => onOpenPrototypeWorkspace(node.reqId, node.screenId)}>
-                      {title}
-                    </button>
-                    {node.status === 'outdated' && <span className="wb-badge is-danger">{isZh ? '待更新' : 'Outdated'}</span>}
+                    {liveProjectId ? (
+                      <PrototypeCardThumbnail
+                        previewUrl={previewUrl}
+                        label={rawTitle}
+                        isZh={isZh}
+                        onOpen={() => onOpenPrototypeWorkspace(node.reqId, node.screenId)}
+                      />
+                    ) : null}
+                    <div className="wb-userflow-node-meta">
+                      <button type="button" className="wb-btn-ghost wb-userflow-open" title={node.screenId}
+                        onClick={() => onOpenPrototypeWorkspace(node.reqId, node.screenId)}>
+                        {rawTitle}
+                      </button>
+                      {showFileSubtitle ? (
+                        <span className="wb-muted wb-mono wb-userflow-filename" title={node.screenId}>
+                          {node.screenId.split('/').at(-1) ?? node.screenId}
+                        </span>
+                      ) : null}
+                      {node.status === 'outdated' && <span className="wb-badge is-danger">{isZh ? '待更新' : 'Outdated'}</span>}
+                    </div>
                     {outgoing.length > 0 && <ul className="wb-userflow-edges" aria-label={isZh ? '可前往的页面' : 'Available destinations'}>
                       {outgoing.map((edge) => {
                         const target = flowNodes.get(edge.toScreenId);
