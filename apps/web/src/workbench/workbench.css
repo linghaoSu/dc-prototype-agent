@@ -1621,8 +1621,8 @@
 
 .wb-userflow-nodes {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
 }
 
 .wb-userflow-node {
@@ -1636,9 +1636,69 @@
   color: var(--text);
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
+  align-items: stretch;
+  gap: 8px;
   text-align: left;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.wb-userflow-node:hover {
+  border-color: var(--border-strong, var(--border));
+  box-shadow: var(--shadow-sm);
+}
+
+.wb-userflow-thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--border-soft);
+  border-radius: calc(var(--radius-md) - 2px);
+  background: var(--bg-panel);
+  cursor: pointer;
+}
+
+.wb-userflow-thumb-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1280px;
+  height: 800px;
+  border: 0;
+  transform-origin: top left;
+  pointer-events: none;
+  background: var(--bg);
+}
+
+.wb-userflow-thumb-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  text-align: center;
+}
+
+.wb-userflow-node-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wb-userflow-filename {
+  font-size: 0.75rem;
+  line-height: 1.3;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wb-userflow-open {
@@ -1647,6 +1707,7 @@
   overflow-wrap: anywhere;
   text-align: start;
   font-weight: 600;
+  padding: 0;
 }
 
 .wb-userflow-edges {

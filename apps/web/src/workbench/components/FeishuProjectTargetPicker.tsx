@@ -7,6 +7,24 @@ import { WorkbenchDropdown } from './WorkbenchDropdown';
 type FeishuTarget = NonNullable<ProjectSummary['feishuTarget']>;
 type Page<T> = { items: T[]; pageToken: string | null };
 
+function formatFeishuTargetSaveError(error: unknown, isZh: boolean): string {
+  const code = typeof error === 'object' && error !== null && 'code' in error
+    ? String((error as { code?: unknown }).code ?? '')
+    : '';
+  const message = error instanceof Error ? error.message : String(error);
+  if (code === 'FEISHU_WRITE_NOT_ALLOWED' || /feishu_write_not_allowed/i.test(message)) {
+    return isZh
+      ? '当前飞书知识空间或目录尚未加入写入白名单，请联系管理员在设置中放行该目录后再保存。'
+      : 'This Feishu space or folder is not in the write allow-list yet. Ask an administrator to allow it in Settings before saving.';
+  }
+  if (/personal_library/i.test(message)) {
+    return isZh
+      ? '不支持将个人文档库设为项目同步目录，请选择团队知识空间。'
+      : 'Personal library cannot be used as a project target. Please choose a team wiki space.';
+  }
+  return message;
+}
+
 function usePages<T>(read: (pageToken: string | null, signal: AbortSignal) => Promise<Page<T>>) {
   const [items, setItems] = useState<T[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -118,7 +136,7 @@ export function FeishuProjectTargetPicker({ locale, onSave, onClose }: {
       });
       onClose();
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : String(error));
+      setSaveError(formatFeishuTargetSaveError(error, isZh));
     } finally {
       setSaving(false);
     }
