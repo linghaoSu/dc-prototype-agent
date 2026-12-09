@@ -85,6 +85,7 @@ import {
   type PrototypeRightActionPayload,
 } from './components/PrototypeStage';
 import { ContextPanel, type PendingPinDraft } from './components/ContextPanel';
+import { computeRequirementSectionDiff } from './components/turn-diff';
 import { WorkbenchDropdown } from './components/WorkbenchDropdown';
 import { HandoffExportModal, ShareLinkModal, SketchEditorModal, type SketchSavePayload } from './components/WorkbenchTools';
 import { LiveShareLinkModal } from './components/LiveShareLinkModal';
@@ -1825,6 +1826,30 @@ function WorkbenchSurface({
           const completed = await fetchWorkbenchRequirementStatus(targetProjectId, targetReq.id, controller.signal, projectWorkspaceContext);
           if (controller.signal.aborted) return;
           const draftChanged = completed.contentSha256 !== originalStatus.contentSha256;
+          let computedTurnDiff: ReturnType<typeof computeRequirementSectionDiff> | undefined;
+          if (draftChanged) {
+            try {
+              const endingDraft = await readWorkbenchRequirementDraft(
+                targetProjectId,
+                completed,
+                controller.signal,
+                projectWorkspaceContext,
+              );
+              if (!controller.signal.aborted) {
+                const diff = computeRequirementSectionDiff(
+                  startingDraft.sections,
+                  endingDraft.sections,
+                  locale,
+                );
+                if (diff.sections.length > 0) {
+                  computedTurnDiff = diff;
+                }
+              }
+            } catch {
+              // Best-effort turn diff; rollback checkpoint remains intact.
+            }
+          }
+          if (controller.signal.aborted) return;
           if (mode === 'design') refreshLivePrototypes(targetProjectId);
           setRequirementRefresh((value) => value + 1);
           setChatByReq((prev) => ({
@@ -1833,6 +1858,17 @@ function WorkbenchSurface({
               ...msg,
               text: finalText || (isZh ? '后台代理已完成执行。' : 'Daemon agent completed.'),
               checkpointId: checkpoint.id,
+              ...(computedTurnDiff
+                ? {
+                    changeSummary: {
+                      added: computedTurnDiff.added,
+                      updated: computedTurnDiff.updated,
+                      removed: computedTurnDiff.removed,
+                      targetVersion: 'draft' as const,
+                    },
+                    turnDiff: computedTurnDiff,
+                  }
+                : {}),
             } : msg),
           }));
 
@@ -3370,6 +3406,23 @@ function WorkbenchSurface({
                   linkedScreens={activeLinkedScreens}
                   smartReferences={smartReferences}
                   selectedReferenceIds={selectedRefIdsByReq[activeReq.id] ?? []}
+                  turnDiff={(() => {
+                    if (activeVersion !== 'draft') return null;
+                    const msgs = chatByReq[activeChatKey] ?? [];
+                    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+                      if (msgs[i]?.turnDiff) return msgs[i]!.turnDiff!;
+                    }
+                    const cps = skipRemoteHydration
+                      ? checkpointStore[activeReq.id] ?? []
+                      : remoteCheckpoints?.projectId === activeReq.projectId &&
+                          remoteCheckpoints.reqId === activeReq.id
+                        ? remoteCheckpoints.items
+                        : [];
+                    const latestCp = cps.find((c) => !c.rolledBack && c.sections.length > 0);
+                    if (!latestCp) return null;
+                    const diff = computeRequirementSectionDiff(latestCp.sections, activeReq.draftSections, locale);
+                    return diff.sections.length > 0 ? diff : null;
+                  })()}
                   onToggleReference={(refId) => {
                     setSelectedRefIdsByReq((prev) => {
                       const current = prev[activeReq.id] ?? smartReferences.filter((r) => r.selected).map((r) => r.id);
@@ -3627,6 +3680,7 @@ function WorkbenchSurface({
                 checkpoints={skipRemoteHydration ? checkpointStore[activeReq.id] ?? []
                   : remoteCheckpoints?.projectId === activeReq.projectId && remoteCheckpoints.reqId === activeReq.id
                     ? remoteCheckpoints.items : []}
+                currentDraftSections={activeReq.draftSections}
                 agentProvider={activeAgent}
                 onAgentProviderChange={setActiveAgent}
                 onSendMessage={handleSendAiMessage}

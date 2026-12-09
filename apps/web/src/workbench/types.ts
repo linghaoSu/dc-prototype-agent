@@ -277,6 +277,27 @@ export interface ShareLinkConfig {
   url: string;
 }
 
+export interface TurnDiffLine {
+  kind: 'add' | 'del';
+  text: string;
+}
+
+export interface TurnSectionDiff {
+  sectionId: string;
+  sectionKey: string;
+  title: string;
+  status: 'added' | 'updated' | 'removed';
+  lines: TurnDiffLine[];
+  truncatedLines?: number;
+}
+
+export interface TurnDiffSummary {
+  added: number;
+  updated: number;
+  removed: number;
+  sections: TurnSectionDiff[];
+}
+
 export interface AiChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -285,6 +306,7 @@ export interface AiChatMessage {
   createdAt: string;
   checkpointId?: string;
   changeSummary?: { added: number; updated: number; removed: number; targetVersion: 'draft' | number };
+  turnDiff?: TurnDiffSummary;
   prototypeSynced?: boolean;
   implicitMemoryNote?: string;
 }

@@ -3712,6 +3712,138 @@
   flex-shrink: 0;
 }
 
+.wb-turn-diff {
+  flex: 1 0 100%;
+  width: 100%;
+  border-top: 1px solid var(--border-soft);
+  padding-top: 6px;
+  margin-top: 2px;
+}
+
+.wb-turn-diff--doc {
+  border-top: none;
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-panel);
+}
+
+.wb-turn-diff-summary {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-soft);
+  cursor: pointer;
+  user-select: none;
+}
+
+.wb-turn-diff-summary:hover {
+  color: var(--text);
+}
+
+.wb-turn-diff-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.wb-turn-diff-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wb-turn-diff-section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.wb-diff-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wb-diff-pill--added {
+  background: var(--green-bg);
+  border: 1px solid var(--green-border);
+  color: var(--brand-ink);
+}
+
+.wb-diff-pill--updated {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.wb-diff-pill--removed {
+  background: var(--red-bg);
+  border: 1px solid var(--red-border);
+  color: var(--red);
+}
+
+.wb-turn-diff-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  margin-top: 4px;
+}
+
+.wb-turn-diff-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  word-break: break-word;
+}
+
+.wb-turn-diff-line--add {
+  background: var(--green-bg);
+  color: var(--brand-ink);
+}
+
+.wb-turn-diff-line--del {
+  background: var(--red-bg);
+  color: var(--red);
+  text-decoration: line-through;
+}
+
+.wb-turn-diff-sign {
+  flex-shrink: 0;
+  font-weight: 700;
+}
+
+.wb-turn-diff-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.wb-turn-diff-more {
+  font-size: 10px;
+  color: var(--text-muted);
+  padding: 2px 6px;
+}
+
+.wb-doc-section--diff-added,
+.wb-doc-section--diff-updated {
+  border-color: var(--green-border);
+}
+
 .wb-memory-pill {
   display: flex;
   align-items: center;

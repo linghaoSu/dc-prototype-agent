@@ -11,6 +11,8 @@ import type {
   RequirementSection,
   SmartReferenceItem,
   SmartReferenceScope,
+  TurnDiffSummary,
+  TurnSectionDiff,
   VersionSelector,
   WorkbenchLocale,
 } from '../types';
@@ -29,6 +31,7 @@ export interface DocumentStageProps {
   feishuGate?: FeishuGateSummary | null;
   highlightedSectionId?: string | null;
   activeCommentId?: string | null;
+  turnDiff?: TurnDiffSummary | null;
   onAiCompletePrd?: (missingKeys: PrdCheckKey[]) => void;
   onGeneratePrototype?: () => void;
   onToggleReference?: (refId: string) => void;
@@ -76,6 +79,7 @@ export function DocumentStage({
   feishuGate = null,
   highlightedSectionId = null,
   activeCommentId = null,
+  turnDiff = null,
   onAiCompletePrd,
   onGeneratePrototype,
   onToggleReference,
@@ -94,6 +98,16 @@ export function DocumentStage({
     if (refScopeFilter === 'all') return smartReferences;
     return smartReferences.filter((item) => item.sourceScope === refScopeFilter);
   }, [smartReferences, refScopeFilter]);
+
+  const diffBySection = useMemo(() => {
+    const map = new Map<string, TurnSectionDiff>();
+    if (!turnDiff) return map;
+    for (const sec of turnDiff.sections) {
+      map.set(sec.sectionId, sec);
+      if (sec.sectionKey) map.set(`key:${sec.sectionKey}`, sec);
+    }
+    return map;
+  }, [turnDiff]);
 
   const { sections, snapshotFound } = useMemo(
     () => resolveSectionsForVersion(requirement, version),
@@ -287,11 +301,17 @@ export function DocumentStage({
             const activeComments = sectionComments.filter((c) => !c.resolved);
             const hasActiveComments = activeComments.length > 0;
             const isHighlighted = highlightedSectionId === section.id;
+            const sectionDiff =
+              version === 'draft'
+                ? (diffBySection.get(section.id) ??
+                  (section.key ? diffBySection.get(`key:${section.key}`) : undefined))
+                : undefined;
 
             const sectionClasses = [
               'wb-doc-section',
               hasActiveComments ? 'has-comments' : '',
               isHighlighted ? 'is-highlighted' : '',
+              sectionDiff ? `wb-doc-section--diff-${sectionDiff.status}` : '',
             ]
               .filter(Boolean)
               .join(' ');
@@ -317,6 +337,17 @@ export function DocumentStage({
                     <span className="wb-doc-section-key">{section.key}</span>
                     <span className="wb-doc-section-title">{pickText(section.title, locale)}</span>
                   </button>
+                  {sectionDiff && (
+                    <span className={`wb-diff-pill wb-diff-pill--${sectionDiff.status}`}>
+                      {sectionDiff.status === 'added'
+                        ? locale === 'en'
+                          ? 'New this turn'
+                          : '本轮新增'
+                        : locale === 'en'
+                          ? 'Updated this turn'
+                          : '本轮修改'}
+                    </span>
+                  )}
                   {hasActiveComments && (
                     <span className="wb-badge-count">
                       {locale === 'en'
@@ -325,6 +356,39 @@ export function DocumentStage({
                     </span>
                   )}
                 </div>
+
+                {sectionDiff && sectionDiff.lines.length > 0 && (
+                  <details
+                    className="wb-turn-diff wb-turn-diff--doc"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <summary className="wb-turn-diff-summary">
+                      {locale === 'en'
+                        ? `View section diff (${sectionDiff.lines.length}${sectionDiff.truncatedLines ? `+` : ''} lines)`
+                        : `查看本轮变更（${sectionDiff.lines.length}${sectionDiff.truncatedLines ? `+` : ''} 行）`}
+                    </summary>
+                    <div className="wb-turn-diff-lines">
+                      {sectionDiff.lines.map((line, idx) => (
+                        <div
+                          key={`${section.id}-docdiff-${idx}`}
+                          className={`wb-turn-diff-line wb-turn-diff-line--${line.kind}`}
+                        >
+                          <span className="wb-turn-diff-sign" aria-hidden="true">
+                            {line.kind === 'add' ? '+' : '-'}
+                          </span>
+                          <span className="wb-turn-diff-text">{line.text}</span>
+                        </div>
+                      ))}
+                      {sectionDiff.truncatedLines ? (
+                        <div className="wb-turn-diff-more">
+                          {locale === 'en'
+                            ? `... and ${sectionDiff.truncatedLines} more lines`
+                            : `… 另有 ${sectionDiff.truncatedLines} 行变更`}
+                        </div>
+                      ) : null}
+                    </div>
+                  </details>
+                )}
 
                 <div className="wb-doc-section-body">
                   <DocumentMarkdownBody content={sectionContent} sectionId={section.id} />
