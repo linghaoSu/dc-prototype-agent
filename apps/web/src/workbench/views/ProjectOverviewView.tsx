@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { fetchProjectPreviewBaseHref } from '../../providers/registry';
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import type {
   DepartmentInfo,
   FeatureGroup,
@@ -127,83 +126,42 @@ function statusBadgeMeta(
   }
 }
 
-const THUMB_VIEWPORT_WIDTH = 1280;
-
 function PrototypeCardThumbnail({
-  previewUrl,
+  thumbnailUrl,
   label,
   isZh,
   onOpen,
 }: {
-  previewUrl: string | null;
+  thumbnailUrl: string;
   label: string;
   isZh: boolean;
   onOpen: () => void;
 }) {
-  const containerRef = useRef<HTMLButtonElement>(null);
-  const [width, setWidth] = useState(240);
-  const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined');
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const measure = () => {
-      if (el.clientWidth > 0) setWidth(el.clientWidth);
-    };
-    measure();
-    let resizeObserver: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(([entry]) => {
-        if (entry && entry.contentRect.width > 0) setWidth(entry.contentRect.width);
-      });
-      resizeObserver.observe(el);
-    }
-    let intersectionObserver: IntersectionObserver | null = null;
-    if (!visible && typeof IntersectionObserver !== 'undefined') {
-      intersectionObserver = new IntersectionObserver(
-        (entries) => {
-          if (entries.some((entry) => entry.isIntersecting)) {
-            setVisible(true);
-            intersectionObserver?.disconnect();
-          }
-        },
-        { rootMargin: '160px' },
-      );
-      intersectionObserver.observe(el);
-    }
-    return () => {
-      resizeObserver?.disconnect();
-      intersectionObserver?.disconnect();
-    };
-  }, [visible]);
-
-  const scale = width / THUMB_VIEWPORT_WIDTH;
+  const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
 
   return (
     <button
-      ref={containerRef}
       type="button"
       className="wb-userflow-thumb"
       aria-label={isZh ? `预览 ${label}` : `Preview ${label}`}
       onClick={onOpen}
     >
-      {previewUrl && visible ? (
-        <iframe
-          className="wb-userflow-thumb-frame"
-          title={label}
-          src={previewUrl}
-          sandbox="allow-scripts"
-          referrerPolicy="no-referrer"
+      {status !== 'error' ? (
+        <img
+          className={`wb-userflow-thumb-img${status === 'loaded' ? ' is-loaded' : ''}`}
+          src={thumbnailUrl}
+          alt={label}
           loading="lazy"
-          tabIndex={-1}
-          aria-hidden="true"
-          style={{ transform: `scale(${scale})` }}
+          decoding="async"
+          onLoad={() => setStatus('loaded')}
+          onError={() => setStatus('error')}
         />
-      ) : (
+      ) : null}
+      {status !== 'loaded' ? (
         <span className="wb-userflow-thumb-placeholder" aria-hidden="true">
-          {previewUrl ? (isZh ? '加载预览…' : 'Loading preview…') : label}
+          {status === 'loading' ? (isZh ? '生成预览图…' : 'Rendering preview…') : label}
         </span>
-      )}
+      ) : null}
     </button>
   );
 }
@@ -284,53 +242,13 @@ export function ProjectOverviewView({
     () => new Map(screens.map((screen) => [screen.id, screen])),
     [screens],
   );
-  const [previewState, setPreviewState] = useState<{ projectId: string; bases: Record<string, string> } | null>(null);
 
-  const dirSampleFiles = useMemo(() => {
-    const dirs = new Map<string, string>();
-    for (const node of userFlow?.nodes ?? []) {
-      const slash = node.screenId.lastIndexOf('/');
-      const dir = slash >= 0 ? node.screenId.slice(0, slash) : '';
-      if (!dirs.has(dir)) dirs.set(dir, node.screenId);
-    }
-    return [...dirs.entries()];
-  }, [userFlow]);
-
-  useEffect(() => {
-    if (!liveProjectId || dirSampleFiles.length === 0) return;
-    let active = true;
-    void Promise.all(
-      dirSampleFiles.map(async ([dir, sampleFile]) => {
-        const scope = await fetchProjectPreviewBaseHref(liveProjectId, sampleFile);
-        return [dir, scope?.href ?? null] as const;
-      }),
-    ).then((entries) => {
-      if (!active) return;
-      const bases: Record<string, string> = {};
-      for (const [dir, href] of entries) {
-        if (href) bases[dir] = href;
-      }
-      setPreviewState({ projectId: liveProjectId, bases });
-    });
-    return () => { active = false; };
-  }, [liveProjectId, dirSampleFiles]);
-
-  const previewBaseByDir = liveProjectId && previewState?.projectId === liveProjectId ? previewState.bases : {};
-
-  const previewUrlFor = (screenId: string): string | null => {
-    const slash = screenId.lastIndexOf('/');
-    const dir = slash >= 0 ? screenId.slice(0, slash) : '';
-    const baseHref = previewBaseByDir[dir];
-    if (!baseHref) return null;
-    const filename = slash >= 0 ? screenId.slice(slash + 1) : screenId;
-    try {
-      const url = new URL(encodeURIComponent(filename), baseHref);
-      const mtime = screensById.get(screenId)?.previewMtime;
-      if (mtime !== undefined) url.searchParams.set('v', String(mtime));
-      return url.href;
-    } catch {
-      return null;
-    }
+  const thumbnailUrlFor = (screenId: string): string | null => {
+    if (!liveProjectId) return null;
+    const params = new URLSearchParams({ file: screenId });
+    const mtime = screensById.get(screenId)?.previewMtime;
+    if (mtime !== undefined) params.set('v', String(mtime));
+    return `/api/projects/${encodeURIComponent(liveProjectId)}/prototype-thumbnail?${params.toString()}`;
   };
 
   const handleSaveFeishuTarget = () => {
@@ -544,12 +462,13 @@ export function ProjectOverviewView({
                     ? screenName
                     : (node.screenId.split('/').at(-1) ?? node.screenId));
                 const showFileSubtitle = rawTitle !== node.screenId && rawTitle !== (node.screenId.split('/').at(-1) ?? node.screenId);
-                const previewUrl = liveProjectId ? previewUrlFor(node.screenId) : null;
+                const thumbnailUrl = thumbnailUrlFor(node.screenId);
                 return (
                   <article key={node.id} className="wb-userflow-node">
-                    {liveProjectId ? (
+                    {thumbnailUrl ? (
                       <PrototypeCardThumbnail
-                        previewUrl={previewUrl}
+                        key={thumbnailUrl}
+                        thumbnailUrl={thumbnailUrl}
                         label={rawTitle}
                         isZh={isZh}
                         onOpen={() => onOpenPrototypeWorkspace(node.reqId, node.screenId)}

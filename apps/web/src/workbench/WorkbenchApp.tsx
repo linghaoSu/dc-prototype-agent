@@ -3358,6 +3358,18 @@ function WorkbenchSurface({
                   highlightedSectionId={highlightedDocSectionId}
                   activeCommentId={activeCommentId}
                   onAiCompletePrd={handleAiCompleteMissingPrd}
+                  onGeneratePrototype={() => {
+                    if (!skipRemoteHydration) {
+                      dispatchLiveAiRun(
+                        isZh
+                          ? `请基于当前需求文档「${activeReq.title.zh || activeReq.title.en}」及已选参考样板，生成或更新对应的可交互原型页面。`
+                          : `Generate or update the interactive prototype pages from requirement "${activeReq.title.en || activeReq.title.zh}" and the selected reference templates.`,
+                        isZh ? '基于文档生成原型' : 'Generate prototype from document',
+                      );
+                      return;
+                    }
+                    navigate({ ...route, mode: 'prototype' });
+                  }}
                   onOpenCompare={() => navigate({ ...route, mode: 'compare' })}
                   onSelectPrototypeScreen={(screenId) =>
                     navigate({ ...route, mode: 'prototype', screenId })

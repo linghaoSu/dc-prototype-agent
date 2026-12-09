@@ -13,6 +13,8 @@
 // daemon — and the scope is revoked the moment the job finishes.
 
 import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import {
   applySpecSnapshotImages,
   classifySpecSnapshots,
@@ -109,6 +111,23 @@ export function createSpecSnapshotService(deps: SpecSnapshotServiceDeps) {
   const { projectsRoot } = deps;
   const generations = new Map<string, number>();
   let nextGeneration = 0;
+  const thumbnailInFlight = new Map<string, Promise<Buffer>>();
+  const thumbnailWaiters: Array<() => void> = [];
+  let activeThumbnailCaptures = 0;
+  const MAX_CONCURRENT_THUMBNAILS = 2;
+
+  async function withThumbnailSlot<T>(fn: () => Promise<T>): Promise<T> {
+    if (activeThumbnailCaptures >= MAX_CONCURRENT_THUMBNAILS) {
+      await new Promise<void>((resolve) => thumbnailWaiters.push(resolve));
+    }
+    activeThumbnailCaptures += 1;
+    try {
+      return await fn();
+    } finally {
+      activeThumbnailCaptures -= 1;
+      thumbnailWaiters.shift()?.();
+    }
+  }
 
   const actorHash = (ctx: SpecSnapshotContext) => sha256(JSON.stringify([ctx.projectId, ctx.actor?.hubUserId ?? null, ctx.workspace?.workspaceId ?? null]));
 
@@ -381,7 +400,54 @@ export function createSpecSnapshotService(deps: SpecSnapshotServiceDeps) {
     return { doc, rows: after.rows, captureAvailable: captureAvailable(), captured, failed, docUpdated };
   }
 
-  return { status, sync, withCapturer, withProber, captureAvailable };
+  async function captureThumbnail(ctx: SpecSnapshotContext, file: string): Promise<{ png: Buffer; digest: string }> {
+    await assertAuthorized(ctx);
+    const fp = await fingerprint(ctx, file);
+    if (!fp) throw new SpecSnapshotError('DOC_NOT_FOUND', `Prototype file not found: ${file}`);
+    const cacheDir = path.join(path.dirname(projectsRoot), 'prototype-thumbnails', actorHash(ctx).slice(0, 16));
+    const cacheFile = path.join(cacheDir, `${fp.digest}.png`);
+    try {
+      const cached = await fs.readFile(cacheFile);
+      if (cached.length > 0) return { png: cached, digest: fp.digest };
+    } catch {
+      // Cache miss — render and persist below.
+    }
+    const flightKey = `${cacheDir}/${fp.digest}`;
+    let pending = thumbnailInFlight.get(flightKey);
+    if (!pending) {
+      pending = withThumbnailSlot(async () => {
+        try {
+          const cachedAgain = await fs.readFile(cacheFile);
+          if (cachedAgain.length > 0) return cachedAgain;
+        } catch {
+          // Proceed with Chromium capture.
+        }
+        const captured = await withCapturer(ctx, (capture) => capture({
+          id: 'thumbnail',
+          src: file,
+          state: null,
+          selector: null,
+          viewport: { width: 1280, height: 800 },
+        }));
+        try {
+          await fs.mkdir(cacheDir, { recursive: true });
+          const tmpFile = `${cacheFile}.${process.pid}.${Date.now()}.tmp`;
+          await fs.writeFile(tmpFile, captured.png);
+          await fs.rename(tmpFile, cacheFile);
+        } catch {
+          // Best-effort disk cache; still return rendered PNG.
+        }
+        return captured.png;
+      }).finally(() => {
+        if (thumbnailInFlight.get(flightKey) === pending) thumbnailInFlight.delete(flightKey);
+      });
+      thumbnailInFlight.set(flightKey, pending);
+    }
+    const png = await pending;
+    return { png, digest: fp.digest };
+  }
+
+  return { status, sync, withCapturer, withProber, captureAvailable, captureThumbnail };
 }
 
 export type SpecSnapshotService = ReturnType<typeof createSpecSnapshotService>;

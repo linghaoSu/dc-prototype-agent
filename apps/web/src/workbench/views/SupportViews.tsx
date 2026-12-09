@@ -1,5 +1,6 @@
 import type { FeishuBotConfigDto, FeishuLinkStatus, UpdateFeishuBotConfigRequest } from '@open-design/contracts';
 import { FeishuLinkBlock } from '../../components/settings/account/FeishuLinkBlock';
+import { FeishuWriteAllowlistAdmin } from '../components/FeishuWriteAllowlistAdmin';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AgentIcon } from '../../components/AgentIcon';
 import { SettingsSelectPresentation } from '../../components/settings/SettingsSelect';
@@ -1001,6 +1002,8 @@ export function SettingsView({
               </div>
             </div>
           </div>}
+
+          {liveBot ? <FeishuWriteAllowlistAdmin locale={locale} /> : null}
 
           <div className="wb-card">
             <div className="wb-section-head">

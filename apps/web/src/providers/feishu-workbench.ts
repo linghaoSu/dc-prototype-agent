@@ -1,4 +1,5 @@
 import {
+  ADMIN_FEISHU_WRITE_ALLOWLIST_PATH,
   USER_FEISHU_GATE_PATH,
   USER_FEISHU_SPACES_PATH,
   projectFeishuTargetPath,
@@ -29,6 +30,7 @@ import {
   type FeishuRequirementWriteResponse,
   type FeishuSpaceNodesResponse,
   type FeishuSpacesResponse,
+  type FeishuWriteAllowlist,
   type WorkspaceCollabContext,
 } from '@open-design/contracts';
 
@@ -84,7 +86,7 @@ async function parseErrorResponse(resp: Response): Promise<FeishuWorkbenchError>
 }
 
 async function requestJson<T>(
-  method: 'GET' | 'POST' | 'PUT',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   path: string,
   options: {
     body?: unknown;
@@ -110,6 +112,34 @@ async function requestJson<T>(
 export function listFeishuWikiSpaces(pageToken: string | null, signal: AbortSignal): Promise<FeishuSpacesResponse> {
   const query = pageToken ? `?${new URLSearchParams({ pageToken })}` : '';
   return requestJson('GET', `${USER_FEISHU_SPACES_PATH}${query}`, { signal });
+}
+
+export function listFeishuWriteAllowlist(signal?: AbortSignal): Promise<FeishuWriteAllowlist> {
+  return requestJson('GET', ADMIN_FEISHU_WRITE_ALLOWLIST_PATH, { ...(signal ? { signal } : {}) });
+}
+
+export function addFeishuWriteAllowlistEntry(entry: {
+  spaceId: string;
+  parentNodeToken?: string | null;
+}): Promise<FeishuWriteAllowlist> {
+  return requestJson('POST', ADMIN_FEISHU_WRITE_ALLOWLIST_PATH, {
+    body: {
+      spaceId: entry.spaceId,
+      ...(entry.parentNodeToken ? { parentNodeToken: entry.parentNodeToken } : {}),
+    },
+  });
+}
+
+export function removeFeishuWriteAllowlistEntry(entry: {
+  spaceId: string;
+  parentNodeToken?: string | null;
+}): Promise<FeishuWriteAllowlist> {
+  return requestJson('DELETE', ADMIN_FEISHU_WRITE_ALLOWLIST_PATH, {
+    body: {
+      spaceId: entry.spaceId,
+      ...(entry.parentNodeToken ? { parentNodeToken: entry.parentNodeToken } : {}),
+    },
+  });
 }
 
 export function listFeishuWikiNodes(

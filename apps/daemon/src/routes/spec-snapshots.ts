@@ -95,6 +95,27 @@ export function registerSpecSnapshotRoutes(app: Express, ctx: RegisterSpecSnapsh
     }
   });
 
+  app.get('/api/projects/:id/prototype-thumbnail', async (req, res) => {
+    const project = getProject(db, req.params.id);
+    if (!project) return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
+    const workspace = await authorize(req, res, project.id, { mode: 'read' });
+    if (workspace === false) return;
+    const file = readDoc(req.query.file);
+    if (!file) return sendApiError(res, 400, 'BAD_REQUEST', 'file must be an .html project path');
+    try {
+      const { png, digest } = await specSnapshots.captureThumbnail(contextFor(req, project, workspace), file);
+      const etag = `"${digest}"`;
+      res.setHeader('ETag', etag);
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (req.get('if-none-match') === etag) return res.status(304).end();
+      res.setHeader('Content-Type', 'image/png');
+      return res.send(png);
+    } catch (error) {
+      return fail(res, error);
+    }
+  });
+
   app.post('/api/projects/:id/spec-snapshots/sync', async (req, res) => {
     const project = getProject(db, req.params.id);
     if (!project) return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');

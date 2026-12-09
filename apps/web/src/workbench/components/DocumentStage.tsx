@@ -29,6 +29,7 @@ export interface DocumentStageProps {
   highlightedSectionId?: string | null;
   activeCommentId?: string | null;
   onAiCompletePrd?: (missingKeys: PrdCheckKey[]) => void;
+  onGeneratePrototype?: () => void;
   onToggleReference?: (refId: string) => void;
   onOpenCompare?: () => void;
   onSelectPrototypeScreen?: (screenId: string) => void;
@@ -75,6 +76,7 @@ export function DocumentStage({
   highlightedSectionId = null,
   activeCommentId = null,
   onAiCompletePrd,
+  onGeneratePrototype,
   onToggleReference,
   onOpenCompare,
   onSelectPrototypeScreen,
@@ -225,6 +227,15 @@ export function DocumentStage({
             role="group"
             aria-label={locale === 'en' ? 'Linked prototypes' : '关联原型'}
           >
+            {onGeneratePrototype && (
+              <button
+                type="button"
+                className="wb-btn-ai-inline"
+                onClick={() => onGeneratePrototype()}
+              >
+                {locale === 'en' ? 'Generate Prototype' : '基于文档生成原型'}
+              </button>
+            )}
             <button
               type="button"
               className="wb-chip wb-chip-compare"
