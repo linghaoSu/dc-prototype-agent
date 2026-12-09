@@ -340,6 +340,11 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                   {references.filter((r) => r.selected).length}/{references.length}
                 </span>
               </div>
+              <p className="wb-smart-refs-hint">
+                {locale === 'en'
+                  ? 'Selected templates are attached as visual context when AI generates or edits prototypes below.'
+                  : '勾选后将作为下方 AI 对话生成或修改原型时的参考样板上下文。'}
+              </p>
               <div className="wb-smart-refs-list">
                 {references.map((item) => (
                   <button

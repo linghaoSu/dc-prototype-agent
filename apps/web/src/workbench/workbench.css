@@ -1621,8 +1621,8 @@
 
 .wb-userflow-nodes {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 14px;
 }
 
 .wb-userflow-node {
@@ -1651,25 +1651,31 @@
   position: relative;
   display: block;
   width: 100%;
-  aspect-ratio: 16 / 10;
+  height: 0;
+  padding: 62.5% 0 0;
+  flex-shrink: 0;
   overflow: hidden;
-  padding: 0;
   border: 1px solid var(--border-soft);
   border-radius: calc(var(--radius-md) - 2px);
   background: var(--bg-panel);
   cursor: pointer;
 }
 
-.wb-userflow-thumb-frame {
+.wb-userflow-thumb-img {
   position: absolute;
-  top: 0;
-  left: 0;
-  width: 1280px;
-  height: 800px;
-  border: 0;
-  transform-origin: top left;
-  pointer-events: none;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+  display: block;
+  opacity: 0;
+  transition: opacity 160ms ease;
   background: var(--bg);
+}
+
+.wb-userflow-thumb-img.is-loaded {
+  opacity: 1;
 }
 
 .wb-userflow-thumb-placeholder {
@@ -3419,6 +3425,13 @@
   color: var(--text-muted);
 }
 
+.wb-smart-refs-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
 .wb-smart-refs-list {
   display: flex;
   flex-direction: column;
@@ -3456,6 +3469,11 @@
   gap: 6px;
   min-width: 0;
   width: 100%;
+}
+
+.wb-smart-ref-top .wb-chip {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .wb-smart-ref-check {
