@@ -108,7 +108,7 @@ function parseHtmlTable(tableHtml: string): ParsedHtmlRow[] {
 
 /** Render inline Markdown (`code`, **bold**, [label](https://...), bare https:// URLs) safely. */
 export function renderInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
-  const tokenRe = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()]+))/g;
+  const tokenRe = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|\[([^\]\n]+)\]\((\/[^\s)]+)\)|(https?:\/\/[^\s<>()]+))/g;
   const result: ReactNode[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -144,17 +144,23 @@ export function renderInlineMarkdown(text: string, keyPrefix: string): ReactNode
           {match[2]}
         </a>,
       );
-    } else if (match[4]) {
+    } else if (match[4] && match[5]) {
+      result.push(
+        <code key={`${keyPrefix}-wspath-${idx++}`} className="wb-doc-inline-code" title={match[5]}>
+          {match[4]}
+        </code>,
+      );
+    } else if (match[6]) {
       result.push(
         <a
           key={`${keyPrefix}-url-${idx++}`}
           className="wb-doc-link"
-          href={match[4]}
+          href={match[6]}
           target="_blank"
           rel="noopener noreferrer"
           onClick={(event) => event.stopPropagation()}
         >
-          {match[4]}
+          {match[6]}
         </a>,
       );
     }

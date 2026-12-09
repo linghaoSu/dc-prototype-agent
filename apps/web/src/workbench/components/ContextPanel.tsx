@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { DocumentMarkdownBody } from './DocumentMarkdownBody';
 import { computeRequirementSectionDiff } from './turn-diff';
 import type {
   AgentProviderId,
@@ -467,9 +468,16 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                       <time className="wb-chat-msg-time">{msg.createdAt}</time>
                     </header>
 
-                    <p className="wb-chat-msg-text">
-                      {msg.role === 'assistant' ? formatWorkbenchChatText(msg.text) : msg.text}
-                    </p>
+                    {msg.role === 'assistant' ? (
+                      <div className="wb-chat-msg-text">
+                        <DocumentMarkdownBody
+                          content={formatWorkbenchChatText(msg.text)}
+                          sectionId={`chat-${msg.id}`}
+                        />
+                      </div>
+                    ) : (
+                      <p className="wb-chat-msg-text">{msg.text}</p>
+                    )}
 
                     {hasReceipt && (
                       <div className="wb-exec-receipt" data-checkpoint-id={msg.checkpointId}>
