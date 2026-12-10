@@ -27,6 +27,7 @@ interface PrototypeAnnotations {
   onClosePin: () => void;
   onReplyPin: (pinId: string, message: string) => Promise<boolean>;
   onToggleResolvePin: (pinId: string) => void | Promise<boolean>;
+  onDeletePin?: (pinId: string) => void | Promise<boolean>;
 }
 
 interface LivePrototypeStageProps {
@@ -131,9 +132,10 @@ interface LivePinThreadProps {
   onClose: PrototypeAnnotations['onClosePin'];
   onReply: PrototypeAnnotations['onReplyPin'];
   onToggleResolve: PrototypeAnnotations['onToggleResolvePin'];
+  onDelete?: PrototypeAnnotations['onDeletePin'];
 }
 
-function LivePinThread({ pin, locale, onClose, onReply, onToggleResolve }: LivePinThreadProps) {
+function LivePinThread({ pin, locale, onClose, onReply, onToggleResolve, onDelete }: LivePinThreadProps) {
   const isZh = locale === 'zh';
   const [reply, setReply] = useState('');
   const [pending, setPending] = useState(false);
@@ -190,6 +192,16 @@ function LivePinThread({ pin, locale, onClose, onReply, onToggleResolve }: LiveP
           onChange={(event) => setReply(event.target.value)}
         />
         <div className="wb-pin-popover-actions">
+          {onDelete && (
+            <button
+              type="button"
+              className="wb-btn wb-btn--ghost wb-btn--xs"
+              disabled={pending}
+              onClick={() => void onDelete(pin.id)}
+            >
+              {isZh ? '删除' : 'Delete'}
+            </button>
+          )}
           <button type="button" className="wb-btn wb-btn--ghost wb-btn--xs" disabled={pending}
             onClick={() => void onToggleResolve(pin.id)}>
             {pin.resolved ? (isZh ? '重新打开' : 'Reopen') : (isZh ? '标记已解决' : 'Resolve')}
@@ -394,7 +406,7 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
               })}
               {activePin && annotations ? (
                 <LivePinThread key={`${annotations.scopeKey}/${activePin.id}`} pin={activePin} locale={locale} onClose={annotations.onClosePin}
-                  onReply={annotations.onReplyPin} onToggleResolve={annotations.onToggleResolvePin} />
+                  onReply={annotations.onReplyPin} onToggleResolve={annotations.onToggleResolvePin} onDelete={annotations.onDeletePin} />
               ) : null}
               {annotations?.pendingPin &&
               annotations.pendingPin.screenId === screen.id &&

@@ -38,3 +38,13 @@ export function patchWorkbenchPin(projectId: string, id: string, body: Workbench
 export function replyWorkbenchPin(projectId: string, id: string, body: string) {
   return mutation<PinReplyResponse>(`${pinsPath(projectId)}/${encodeURIComponent(id)}/replies`, 'POST', { body });
 }
+
+export async function deleteWorkbenchPin(projectId: string, id: string): Promise<void> {
+  const response = await fetch(`${pinsPath(projectId)}/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(data?.error?.message ?? `HTTP ${response.status}`);
+  }
+}

@@ -27,6 +27,8 @@ export interface MemoryViewProps {
   accountMemory?: ReactNode;
   onSelectProject?: (id: string) => void;
   busy?: boolean;
+  disabledMemoryIds?: readonly string[];
+  onToggleApplyMemory?: (projectId: string, memoryId: string) => void;
   onAddMemory: (entry: {
     projectId: string;
     title: LocalizedText;
@@ -43,6 +45,8 @@ export function MemoryView({
   accountMemory,
   onSelectProject,
   busy = false,
+  disabledMemoryIds = [],
+  onToggleApplyMemory,
   onAddMemory,
   onDeleteMemory,
 }: MemoryViewProps) {
@@ -253,20 +257,42 @@ export function MemoryView({
                   </div>
                 </div>
 
-                {onDeleteMemory ? (
-                  <button
-                    type="button"
-                    className="wb-btn-ghost wb-btn-sm"
-                    disabled={busy}
-                    onClick={() => {
-                      if (window.confirm(isZh ? `移除记忆「${item.title[locale]}」？` : `Remove memory “${item.title[locale]}”?`)) {
-                        onDeleteMemory(item.id);
-                      }
-                    }}
-                  >
-                    {isZh ? '移除' : 'Remove'}
-                  </button>
-                ) : null}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                  {onToggleApplyMemory ? (() => {
+                    const isApplied = !disabledMemoryIds.includes(item.id);
+                    return (
+                      <button
+                        type="button"
+                        className={`wb-btn wb-btn-sm ${isApplied ? 'wb-btn-primary' : ''}`}
+                        aria-pressed={isApplied}
+                        disabled={busy}
+                        onClick={() => onToggleApplyMemory(item.projectId, item.id)}
+                      >
+                        {isApplied
+                          ? isZh
+                            ? '已应用'
+                            : 'Applied'
+                          : isZh
+                            ? '未应用（点击启用）'
+                            : 'Paused'}
+                      </button>
+                    );
+                  })() : null}
+                  {onDeleteMemory ? (
+                    <button
+                      type="button"
+                      className="wb-btn-ghost wb-btn-sm"
+                      disabled={busy}
+                      onClick={() => {
+                        if (window.confirm(isZh ? `移除记忆「${item.title[locale]}」？` : `Remove memory “${item.title[locale]}”?`)) {
+                          onDeleteMemory(item.id);
+                        }
+                      }}
+                    >
+                      {isZh ? '移除' : 'Remove'}
+                    </button>
+                  ) : null}
+                </div>
               </div>
             );
           })
