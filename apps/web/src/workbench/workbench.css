@@ -542,7 +542,7 @@
 
 .wb-split-compare {
   display: grid;
-  grid-template-columns: minmax(260px, var(--wb-compare-left, 44%)) 7px minmax(300px, 1fr);
+  grid-template-columns: minmax(260px, 44%) 7px minmax(300px, 1fr);
   gap: 0;
   min-height: 0;
   width: 100%;

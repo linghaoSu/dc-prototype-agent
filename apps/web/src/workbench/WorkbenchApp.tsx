@@ -3847,7 +3847,7 @@ function WorkbenchSurface({
                     navigate({ ...route, mode: 'prototype', contextTab: 'annotations' });
                   }
                 }}
-                pendingPin={visiblePendingPin}
+                pendingPin={livePrototypeStage ? null : visiblePendingPin}
                 annotationScopeKey={annotationScopeKey}
                 onSavePendingPin={handleSavePendingPin}
                 onCancelPendingPin={() => setPendingPin(null)}

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { GitBranch } from 'lucide-react';
+import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
 import {
   loadProjectRepoMapping,
   resolveRepoForModule,
@@ -520,21 +521,26 @@ export function ProjectOverviewView({
             </div>
             <div className="wb-repo-mapping-col">
               <span className="wb-field-label">{isZh ? 'QA 测试仓库' : 'QA Repo'}</span>
-              <select
-                className="wb-input"
+              <WorkbenchDropdown
+                ariaLabel={isZh ? 'QA 仓库模式' : 'QA Repo Mode'}
+                size="sm"
                 value={qaModeInput}
-                onChange={(e) => setQaModeInput(e.target.value as QaRepoMode)}
-              >
-                <option value="reuse_frontend">
-                  {isZh ? '复用前端仓库（跟随 FRONTEND）' : 'Reuse Frontend Repo'}
-                </option>
-                <option value="reuse_backend">
-                  {isZh ? '复用后端仓库（跟随 BACKEND）' : 'Reuse Backend Repo'}
-                </option>
-                <option value="custom">
-                  {isZh ? '指定独立 QA 仓库' : 'Custom QA Repo'}
-                </option>
-              </select>
+                options={[
+                  {
+                    value: 'reuse_frontend',
+                    label: isZh ? '复用前端仓库（跟随 FRONTEND）' : 'Reuse Frontend Repo',
+                  },
+                  {
+                    value: 'reuse_backend',
+                    label: isZh ? '复用后端仓库（跟随 BACKEND）' : 'Reuse Backend Repo',
+                  },
+                  {
+                    value: 'custom',
+                    label: isZh ? '指定独立 QA 仓库' : 'Custom QA Repo',
+                  },
+                ]}
+                onChange={(val) => setQaModeInput(val as QaRepoMode)}
+              />
               {qaModeInput === 'custom' && (
                 <>
                   <input

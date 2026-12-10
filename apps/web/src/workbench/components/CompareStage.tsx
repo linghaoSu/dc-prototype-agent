@@ -170,7 +170,7 @@ export function CompareStage({
       ref={splitContainerRef}
       className={['wb-split-compare', isDraggingSplit ? 'is-resizing' : '', className].filter(Boolean).join(' ')}
       data-compare-version={versionAttr}
-      style={{ '--wb-compare-left': `${leftWidthPct}%` } as CSSProperties}
+      style={{ gridTemplateColumns: `minmax(260px, ${leftWidthPct}%) 7px minmax(300px, 1fr)` } as CSSProperties}
     >
       <section
         className="wb-compare-pane wb-compare-left"

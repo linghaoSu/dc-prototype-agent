@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Eye, MessageSquarePlus, Sparkles } from 'lucide-react';
 import { DocumentMarkdownBody } from './DocumentMarkdownBody';
+import { WorkbenchDropdown } from './WorkbenchDropdown';
 import { computeRequirementSectionDiff } from './turn-diff';
 import type {
   AgentProviderId,
@@ -377,18 +378,13 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
         <div className="wb-context-body wb-context-body--ai">
           {sessions.length > 0 && onSelectSession && onCreateSession && (
             <div className="wb-session-bar" aria-label={locale === 'en' ? 'Requirement chat sessions' : '需求会话切换'}>
-              <select
-                className="wb-input wb-session-select"
-                aria-label={locale === 'en' ? 'Select session' : '选择会话'}
+              <WorkbenchDropdown
+                ariaLabel={locale === 'en' ? 'Select session' : '选择会话'}
+                size="sm"
                 value={activeSessionId ?? sessions[0]?.id ?? ''}
-                onChange={(e) => onSelectSession(e.target.value)}
-              >
-                {sessions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.title}
-                  </option>
-                ))}
-              </select>
+                options={sessions.map((s) => ({ value: s.id, label: s.title }))}
+                onChange={(val) => onSelectSession(val)}
+              />
               <button
                 type="button"
                 className="wb-btn wb-btn-sm"
