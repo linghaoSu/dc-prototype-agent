@@ -2989,24 +2989,29 @@ function WorkbenchSurface({
             onObserveFlow: async () => {
               if (observingFlowProjectId === liveWorkbenchProjectId) return;
               setObservingFlowProjectId(liveWorkbenchProjectId);
+              const controller = new AbortController();
+              const timeoutId = window.setTimeout(() => controller.abort(), 50_000);
               try {
                 const observed = await observeProjectFlow(
                   liveWorkbenchProjectId,
-                  { force: false },
-                  { workspaceContext: projectWorkspaceContext },
+                  { force: true, maxElementsPerPage: 2, timeBudgetMs: 45_000 },
+                  { signal: controller.signal, workspaceContext: projectWorkspaceContext },
                 );
                 setProjectFlowResult({ projectId: liveWorkbenchProjectId, flow: observed });
                 const edgeCount = observed.edges.length;
                 pushNotice(
                   'success',
                   isZh
-                    ? `流转探测完成：共识别 ${edgeCount} 条页面跳转`
-                    : `Flow observation complete: ${edgeCount} transitions detected`,
+                    ? `流转探测完成：已扫描 ${observed.observed.length} 页，共识别 ${edgeCount} 条页面跳转`
+                    : `Flow observation complete: scanned ${observed.observed.length} pages, ${edgeCount} transitions detected`,
                 );
               } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
+                const message = controller.signal.aborted
+                  ? (isZh ? '探测超时，请稍后重试' : 'Observation timed out')
+                  : (error instanceof Error ? error.message : String(error));
                 pushNotice('warning', isZh ? '流转探测失败：' + message : 'Flow observation failed: ' + message);
               } finally {
+                window.clearTimeout(timeoutId);
                 setObservingFlowProjectId((curr) => (curr === liveWorkbenchProjectId ? null : curr));
               }
             },

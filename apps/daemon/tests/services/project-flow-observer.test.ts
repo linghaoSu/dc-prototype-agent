@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { normalizePrototypeStateReference } from '@open-design/contracts';
-import { clampFlowObserveBudget, observeProjectFlow, type FlowProbePage, type FlowProbeSession } from '../../src/services/project-flow-observer.js';
+import { clampFlowObserveBudget, FLOW_DOM_LINKS_SCRIPT, observeProjectFlow, type FlowProbePage, type FlowProbeSession } from '../../src/services/project-flow-observer.js';
 
 const viewport = { width: 1280, height: 960 };
 const page = (file: string) => normalizePrototypeStateReference({ file, state: null, viewport });
@@ -82,5 +82,35 @@ describe('Flow click observation', () => {
     expect(results[1]).toMatchObject({ file: 'b.html', status: 'observed', probed: 2 });
     expect(results[1]!.edges.map(edge => edge.label)).toEqual(['Next']);
     expect(log).toContain('close b.html');
+  });
+
+  it('harvests JS-rendered DOM links (<a href> and [data-od-nav]) without requiring clicks', async () => {
+    const probe: FlowProbeSession = {
+      open: async () => ({
+        evaluate: async (expression: string) => {
+          if (expression === FLOW_DOM_LINKS_SCRIPT) {
+            return [
+              { url: 'https://preview.test/test-create.html', label: '新建测试', selector: 'a.btn', inChrome: false },
+              { url: 'https://preview.test/tests.html', label: '返回', selector: 'a.back', inChrome: false },
+              { url: 'https://preview.test/templates.html', label: '部署模板库', selector: 'a.nav', inChrome: true },
+            ];
+          }
+          return [];
+        },
+        takeNavigations: () => [],
+        reload: async () => {},
+        close: async () => {},
+      }),
+      locate: (url: string) => {
+        const parsed = new URL(url);
+        return { file: parsed.pathname.slice(1), state: parsed.searchParams.get('od-state') };
+      },
+    };
+    const [result] = await observeProjectFlow(probe, [page('index.html')]);
+    expect(result!.edges.map(edge => [edge.to?.file, edge.label, edge.kind])).toEqual([
+      ['test-create.html', '新建测试', 'primary'],
+      ['tests.html', '返回', 'back'],
+      ['templates.html', '部署模板库', 'global'],
+    ]);
   });
 });
