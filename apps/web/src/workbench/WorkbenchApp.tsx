@@ -3740,9 +3740,6 @@ function WorkbenchSurface({
                     setContextPanelOpen(true);
                   }}
                   onOpenCompare={() => navigate({ ...route, mode: 'compare' })}
-                  diffViewEnabled={diffViewEnabled}
-                  onToggleDiffView={() => setDiffViewEnabled((prev) => !prev)}
-                  onOpenReview={() => navigate({ ...route, mode: 'review' })}
                   onConfirmLock={handleConfirmLock}
                   {...(!skipRemoteHydration && currentDetail ? { renderConfirmation: (payload: ConfirmLockPayload, onClose: () => void) => (
                     <LiveRequirementConfirm

@@ -1,4 +1,6 @@
-import type { DevTicketModuleTag } from '../types';
+import type { DevTicketDraft } from '../types';
+
+export type DevTicketModuleTag = DevTicketDraft['moduleTag'];
 
 export interface RepoTargetEntry {
   projectId: number;

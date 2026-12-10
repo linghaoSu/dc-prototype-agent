@@ -423,7 +423,7 @@ export function CompareStage({
                     <strong>{pickText(scr.name, locale)}</strong>
                     <span className="wb-compare-version-badge">{scr.status}</span>
                   </div>
-                  <span className="wb-muted">{scr.filePath ?? scr.id}</span>
+                  <span className="wb-muted">{scr.id}</span>
                 </button>
               ))}
             </div>
