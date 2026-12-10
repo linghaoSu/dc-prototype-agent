@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { GitBranch, LayoutGrid, Workflow } from 'lucide-react';
+import { OverviewDagreFlow } from '../components/OverviewDagreFlow';
 import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
 import {
   loadProjectRepoMapping,
@@ -37,6 +38,8 @@ export interface ProjectOverviewViewProps {
   onOpenRequirement: (reqId: string) => void;
   onOpenPrototypeWorkspace: (reqId?: string, screenId?: string) => void;
   onAlignPageToRequirement?: (reqId: string, screenId: string) => Promise<void> | void;
+  onObserveFlow?: () => Promise<void>;
+  observingFlow?: boolean;
   onUpdateFeishuTarget?: (target: NonNullable<ProjectSummary['feishuTarget']>) => void;
   renderFeishuTargetPicker?: (onClose: () => void) => ReactNode;
   onOpenFeishuSettings?: () => void;
@@ -147,7 +150,17 @@ function PrototypeCardThumbnail({
   isZh: boolean;
   onOpen: () => void;
 }) {
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setStatus('loaded');
+    } else {
+      setStatus('loading');
+    }
+  }, [thumbnailUrl]);
 
   return (
     <button
@@ -158,6 +171,7 @@ function PrototypeCardThumbnail({
     >
       {status !== 'error' ? (
         <img
+          ref={imgRef}
           className={`wb-userflow-thumb-img${status === 'loaded' ? ' is-loaded' : ''}`}
           src={thumbnailUrl}
           alt={label}
@@ -192,6 +206,8 @@ export function ProjectOverviewView({
   onOpenRequirement,
   onOpenPrototypeWorkspace,
   onAlignPageToRequirement,
+  onObserveFlow,
+  observingFlow = false,
   onUpdateFeishuTarget,
   renderFeishuTargetPicker,
   onOpenFeishuSettings,
@@ -203,6 +219,15 @@ export function ProjectOverviewView({
   const [flowReqFilter, setFlowReqFilter] = useState<string>('all');
   const [selectedFlowScreenId, setSelectedFlowScreenId] = useState<string | null>(null);
   const [aligningScreenKey, setAligningScreenKey] = useState<string | null>(null);
+  const autoObservedProjectRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (flowViewMode !== 'flow' || !onObserveFlow || observingFlow) return;
+    if (!userFlow || userFlow.nodes.length === 0 || userFlow.edges.length > 0) return;
+    if (autoObservedProjectRef.current === project.id) return;
+    autoObservedProjectRef.current = project.id;
+    void onObserveFlow();
+  }, [flowViewMode, onObserveFlow, observingFlow, project.id, userFlow]);
   const [editingRepos, setEditingRepos] = useState(false);
   const [repoMapping, setRepoMapping] = useState<ProjectRepoMapping>(() =>
     loadProjectRepoMapping(project.id),
@@ -747,160 +772,24 @@ export function ProjectOverviewView({
           )}
 
           {flowViewMode === 'flow' ? (
-            <div className="wb-flow-split">
-              <div className="wb-flow-node-list">
-                {visibleNodes.map((node) => {
-                  const incoming = userFlow.edges.filter((edge) => edge.toScreenId === node.screenId);
-                  const outgoing = userFlow.edges.filter((edge) => edge.fromScreenId === node.screenId);
-                  const screen = screensById.get(node.screenId);
-                  const screenName = screen?.name[locale];
-                  const rawTitle = node.title[locale] !== node.screenId
-                    ? node.title[locale]
-                    : (screenName && screenName !== node.screenId
-                      ? screenName
-                      : (node.screenId.split('/').at(-1) ?? node.screenId));
-                  const boundReqId = resolvedReqIdForNode(node);
-                  const boundReq = boundReqId ? reqById.get(boundReqId) : null;
-                  const isSelected = activeFlowNode?.screenId === node.screenId;
-                  return (
-                    <div
-                      key={node.id}
-                      role="button"
-                      tabIndex={0}
-                      className={`wb-flow-card${isSelected ? ' is-selected' : ''}`}
-                      onClick={() => setSelectedFlowScreenId(node.screenId)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          setSelectedFlowScreenId(node.screenId);
-                        }
-                      }}
-                    >
-                      <div className="wb-flow-card-head">
-                        <strong>{rawTitle}</strong>
-                        <span className={`wb-badge ${boundReq ? 'is-brand' : ''}`}>
-                          {boundReq ? boundReq.title[locale] : isZh ? '未关联需求' : 'Unlinked'}
-                        </span>
-                      </div>
-                      <div className="wb-flow-card-io">
-                        <span className="wb-muted">
-                          {incoming.length > 0
-                            ? `${isZh ? '来自' : 'From'}: ${incoming.map((e) => flowNodes.get(e.fromScreenId)?.title[locale] ?? e.fromScreenId).join(' / ')}`
-                            : isZh
-                              ? '入口页（无上游跳转）'
-                              : 'Entry page'}
-                        </span>
-                        {outgoing.length > 0 && (
-                          <span className="wb-muted">
-                            {`→ ${outgoing.map((e) => flowNodes.get(e.toScreenId)?.title[locale] ?? e.toScreenId).join(' / ')}`}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {activeFlowNode && (() => {
-                const incoming = userFlow.edges.filter((edge) => edge.toScreenId === activeFlowNode.screenId);
-                const outgoing = userFlow.edges.filter((edge) => edge.fromScreenId === activeFlowNode.screenId);
-                const thumb = thumbnailUrlFor(activeFlowNode.screenId);
-                const boundReqId = resolvedReqIdForNode(activeFlowNode);
-                return (
-                  <aside className="wb-flow-inspector">
-                    <div className="wb-flow-ins-head">
-                      <strong>{activeFlowNode.title[locale]}</strong>
-                      <button
-                        type="button"
-                        className="wb-btn wb-btn-sm wb-btn-primary"
-                        onClick={() => onOpenPrototypeWorkspace(boundReqId ?? activeFlowNode.reqId, activeFlowNode.screenId)}
-                      >
-                        {isZh ? '打开原型' : 'Open'}
-                      </button>
-                    </div>
-                    {thumb && (
-                      <PrototypeCardThumbnail
-                        key={thumb}
-                        thumbnailUrl={thumb}
-                        label={activeFlowNode.title[locale]}
-                        isZh={isZh}
-                        onOpen={() => onOpenPrototypeWorkspace(boundReqId ?? activeFlowNode.reqId, activeFlowNode.screenId)}
-                      />
-                    )}
-                    {onAlignPageToRequirement && requirements.length > 0 && (
-                      <div className="wb-flow-ins-section">
-                        <span className="wb-field-label">{isZh ? '关联到需求文档' : 'Link to Requirement'}</span>
-                        <WorkbenchDropdown
-                          ariaLabel={isZh ? '关联需求文档' : 'Link requirement'}
-                          size="sm"
-                          value={boundReqId ?? ''}
-                          disabled={aligningScreenKey === activeFlowNode.screenId}
-                          options={[
-                            { value: '', label: isZh ? '— 选择要关联的需求 —' : '— Select requirement —' },
-                            ...requirements.map((r) => ({ value: r.id, label: r.title[locale] })),
-                          ]}
-                          onChange={(val) => {
-                            if (val) void handleBindRequirement(activeFlowNode.screenId, val);
-                          }}
-                        />
-                      </div>
-                    )}
-                    <div className="wb-flow-ins-section">
-                      <span className="wb-field-label">{isZh ? '从哪一步过来的（上游入口）' : 'Incoming from'}</span>
-                      {incoming.length === 0 ? (
-                        <span className="wb-muted" style={{ fontSize: 12 }}>
-                          {isZh ? '暂无上游跳转记录（入口页或静态导入页）' : 'No upstream transitions'}
-                        </span>
-                      ) : (
-                        <ul className="wb-userflow-edges">
-                          {incoming.map((edge) => {
-                            const src = flowNodes.get(edge.fromScreenId);
-                            return (
-                              <li key={edge.id}>
-                                <button
-                                  type="button"
-                                  className="wb-btn-ghost wb-userflow-open"
-                                  onClick={() => setSelectedFlowScreenId(edge.fromScreenId)}
-                                >
-                                  ← {src?.title[locale] ?? edge.fromScreenId}
-                                </button>
-                                {edge.label[locale] ? <span className="wb-muted"> ({edge.label[locale]})</span> : null}
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )}
-                    </div>
-                    <div className="wb-flow-ins-section">
-                      <span className="wb-field-label">{isZh ? '可以跳去哪一步（下游去向）' : 'Outgoing to'}</span>
-                      {outgoing.length === 0 ? (
-                        <span className="wb-muted" style={{ fontSize: 12 }}>
-                          {isZh ? '暂无下游页面跳转' : 'No outgoing transitions'}
-                        </span>
-                      ) : (
-                        <ul className="wb-userflow-edges">
-                          {outgoing.map((edge) => {
-                            const dst = flowNodes.get(edge.toScreenId);
-                            return (
-                              <li key={edge.id}>
-                                <button
-                                  type="button"
-                                  className="wb-btn-ghost wb-userflow-open"
-                                  onClick={() => setSelectedFlowScreenId(edge.toScreenId)}
-                                >
-                                  → {dst?.title[locale] ?? edge.toScreenId}
-                                </button>
-                                {edge.label[locale] ? <span className="wb-muted"> ({edge.label[locale]})</span> : null}
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )}
-                    </div>
-                  </aside>
-                );
-              })()}
-            </div>
+            <OverviewDagreFlow
+              locale={locale}
+              visibleNodes={visibleNodes}
+              allEdges={userFlow.edges}
+              flowNodesMap={flowNodes}
+              screensById={screensById}
+              requirements={requirements}
+              reqById={reqById}
+              selectedScreenId={activeFlowNode?.screenId ?? null}
+              onSelectScreen={setSelectedFlowScreenId}
+              resolvedReqIdForNode={resolvedReqIdForNode}
+              thumbnailUrlFor={thumbnailUrlFor}
+              aligningScreenKey={aligningScreenKey}
+              {...(onAlignPageToRequirement ? { onBindRequirement: handleBindRequirement } : {})}
+              onOpenPrototype={(reqId, screenId) => onOpenPrototypeWorkspace(reqId ?? undefined, screenId)}
+              {...(onObserveFlow ? { onObserveFlow } : {})}
+              observingFlow={observingFlow}
+            />
           ) : (
           <div className="wb-userflow-canvas">
             <div className="wb-userflow-nodes">

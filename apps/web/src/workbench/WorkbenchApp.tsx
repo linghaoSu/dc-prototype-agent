@@ -136,7 +136,7 @@ import {
 } from '../providers/feishu-workbench';
 import { fetchFeishuLinkStatus } from '../providers/feishu';
 import { useProjectFileEvents } from '../providers/project-events';
-import { fetchProjectFlow } from '../providers/project-flow';
+import { fetchProjectFlow, observeProjectFlow } from '../providers/project-flow';
 import {
   alignPageWithRequirements,
   createWorkbenchCheckpoint,
@@ -488,6 +488,7 @@ function WorkbenchSurface({
   const [prototypeRefresh, setPrototypeRefresh] = useState(0);
   const [prototypeListResult, setPrototypeListResult] = useState<{ projectId: string; status: 'ready' | 'error' } | null>(null);
   const [projectFlowResult, setProjectFlowResult] = useState<{ projectId: string; flow: ProjectFlowResponse | null } | null>(null);
+  const [observingFlowProjectId, setObservingFlowProjectId] = useState<string | null>(null);
   const [projectPlanRefresh, setProjectPlanRefresh] = useState(0);
   const [checkpointRefresh, setCheckpointRefresh] = useState(0);
   const [pinRefresh, setPinRefresh] = useState(0);
@@ -2985,6 +2986,31 @@ function WorkbenchSurface({
                 pushNotice('warning', isZh ? '关联失败：' + message : 'Failed to link page: ' + message);
               }
             },
+            onObserveFlow: async () => {
+              if (observingFlowProjectId === liveWorkbenchProjectId) return;
+              setObservingFlowProjectId(liveWorkbenchProjectId);
+              try {
+                const observed = await observeProjectFlow(
+                  liveWorkbenchProjectId,
+                  { force: false },
+                  { workspaceContext: projectWorkspaceContext },
+                );
+                setProjectFlowResult({ projectId: liveWorkbenchProjectId, flow: observed });
+                const edgeCount = observed.edges.length;
+                pushNotice(
+                  'success',
+                  isZh
+                    ? `流转探测完成：共识别 ${edgeCount} 条页面跳转`
+                    : `Flow observation complete: ${edgeCount} transitions detected`,
+                );
+              } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                pushNotice('warning', isZh ? '流转探测失败：' + message : 'Flow observation failed: ' + message);
+              } finally {
+                setObservingFlowProjectId((curr) => (curr === liveWorkbenchProjectId ? null : curr));
+              }
+            },
+            observingFlow: observingFlowProjectId === liveWorkbenchProjectId,
           } : {})}
           onOpenPrototypeWorkspace={(reqId, screenId) => {
             const screenSelection = screenId ? { screenId } : {};
