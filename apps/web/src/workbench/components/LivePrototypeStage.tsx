@@ -110,7 +110,7 @@ function LivePendingPinPopover({ pendingPin, locale, onSave, onCancel }: LivePen
           autoFocus
           value={body}
           onChange={(e) => setBody(e.target.value)}
-          placeholder={isZh ? '输入针对该原型层级的修改批注...' : 'Write feedback for this prototype layer...'}
+          placeholder={isZh ? '输入针对该原型层级的修改批注…' : 'Write feedback for this prototype layer...'}
         />
         <div className="wb-pin-popover-actions">
           <button type="button" className="wb-btn wb-btn-sm" onClick={onCancel} disabled={saving}>
