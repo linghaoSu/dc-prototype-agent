@@ -49,6 +49,32 @@ export interface FlowPageObservation {
 interface ProbeSnapshot { href: string; states: string[]; dialogs: string[]; size: number }
 interface ProbeOutcome { before: ProbeSnapshot; after: ProbeSnapshot; navigations: string[] }
 interface ProbeCandidate { index: number; label: string; selector: string }
+interface ProbeDomLink { url: string; label: string; selector: string; inChrome: boolean }
+
+/** Collects rendered `<a href>` and `[data-od-nav]` links from the live DOM.
+ * Prototypes rendered by client-side scripts (e.g. shared `app.js` bundles)
+ * have empty static HTML shells, so static discovery finds 0 links while the
+ * live DOM contains all actual navigation anchors. */
+export const FLOW_DOM_LINKS_SCRIPT = String.raw`(() => {
+  const chrome = 'nav, header, footer, aside, [role="navigation"], [role="banner"], [role="contentinfo"]';
+  const text = el => (el.getAttribute('data-od-nav-label') || el.getAttribute('aria-label') || el.textContent || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  const selector = el => (el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + Array.from(el.classList).slice(0, 2).map(name => '.' + name).join('')).slice(0, 160);
+  const seen = new Set();
+  const out = [];
+  for (const el of document.querySelectorAll('a[href], [data-od-nav]')) {
+    const raw = (el.getAttribute('data-od-nav') || el.getAttribute('href') || '').trim();
+    if (!raw || raw.startsWith('#') || /^(?:javascript|mailto|tel|data):/i.test(raw)) continue;
+    let url = '';
+    try { url = String(new URL(raw, location.href)); } catch (_) { continue; }
+    const label = text(el);
+    const key = url + '\u0000' + label;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ url, label, selector: selector(el), inChrome: Boolean(el.closest(chrome)) });
+    if (out.length >= 120) break;
+  }
+  return out;
+})()`;
 
 /** Installed once per load. It records history and window.open targets,
  * silences blocking dialogs, and lists body controls that have no href:
@@ -102,6 +128,14 @@ function candidates(value: unknown): ProbeCandidate[] {
   return value.filter((item): item is ProbeCandidate => !!item && typeof item === 'object' && Number.isSafeInteger((item as ProbeCandidate).index)
     && typeof (item as ProbeCandidate).label === 'string' && typeof (item as ProbeCandidate).selector === 'string');
 }
+function domLinks(value: unknown): ProbeDomLink[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is ProbeDomLink => !!item && typeof item === 'object'
+    && typeof (item as ProbeDomLink).url === 'string'
+    && typeof (item as ProbeDomLink).label === 'string'
+    && typeof (item as ProbeDomLink).selector === 'string'
+    && typeof (item as ProbeDomLink).inChrome === 'boolean');
+}
 function outcome(value: unknown): ProbeOutcome | null {
   const snapshot = (item: unknown): item is ProbeSnapshot => !!item && typeof item === 'object' && typeof (item as ProbeSnapshot).href === 'string'
     && Array.isArray((item as ProbeSnapshot).states) && Array.isArray((item as ProbeSnapshot).dialogs) && typeof (item as ProbeSnapshot).size === 'number';
@@ -126,6 +160,26 @@ export async function observeProjectFlow(session: FlowProbeSession, pages: reado
       probe = await session.open(page);
       const list = candidates(await probe.evaluate(FLOW_PROBE_SCRIPT)).slice(0, budget.maxElementsPerPage);
       probe.takeNavigations();
+      // Harvest JS-rendered `<a href>` and `[data-od-nav]` links immediately (zero clicking needed).
+      const renderedLinks = domLinks(await probe.evaluate(FLOW_DOM_LINKS_SCRIPT).catch(() => []));
+      for (const link of renderedLinks) {
+        const target = session.locate(link.url);
+        if (!target || 'externalUrl' in target) continue;
+        let to: PrototypeStateReference;
+        try { to = normalizePrototypeStateReference({ file: target.file, state: target.state, viewport: page.viewport }); } catch { continue; }
+        if (to.id === page.id) continue;
+        const kind: ProjectFlowEdgeKind = to.file === page.file
+          ? 'state'
+          : BACK_TEXT.test(link.label)
+            ? 'back'
+            : link.inChrome
+              ? 'global'
+              : 'primary';
+        const edge: ProjectFlowEdgeRequest = {
+          from: page, to, externalUrl: null, label: link.label, provenance: 'observed', kind, trigger: link.selector,
+        };
+        edges.set(JSON.stringify([to.id, null, link.label]), edge);
+      }
       for (const candidate of list) {
         if (clock() >= deadline) { status = 'partial'; break; }
         let result: ProbeOutcome | null;
