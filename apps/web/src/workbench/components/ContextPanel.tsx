@@ -1,6 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { Eye, MessageSquarePlus, Sparkles } from 'lucide-react';
 import { DocumentMarkdownBody } from './DocumentMarkdownBody';
+import {
+  parseQuestionFormMessage,
+  type ParsedQuestionItem,
+} from './question-form';
 import { WorkbenchDropdown } from './WorkbenchDropdown';
 import { computeRequirementSectionDiff } from './turn-diff';
 import type {
@@ -90,6 +94,107 @@ export function splitThinkingBlocks(text: string): { thinking: string | null; bo
   };
 }
 
+function QuestionFormCard({
+  questions,
+  locale,
+  disabled,
+  onSubmit,
+}: {
+  questions: ParsedQuestionItem[];
+  locale: WorkbenchLocale;
+  disabled: boolean;
+  onSubmit: (answerText: string) => void;
+}) {
+  const [selected, setSelected] = useState<Record<string, string[]>>(() => {
+    const init: Record<string, string[]> = {};
+    for (const q of questions) {
+      if (Array.isArray(q.defaultValue)) {
+        init[q.id] = q.defaultValue.filter((v): v is string => typeof v === 'string');
+      } else if (typeof q.defaultValue === 'string') {
+        init[q.id] = [q.defaultValue];
+      } else if (q.type === 'radio' && q.options[0]) {
+        init[q.id] = [q.options[0].value];
+      } else {
+        init[q.id] = [];
+      }
+    }
+    return init;
+  });
+  const [submitted, setSubmitted] = useState(false);
+
+  const handleChoose = (q: ParsedQuestionItem, value: string) => {
+    if (submitted || disabled) return;
+    setSelected((prev) => {
+      if (q.type === 'radio') return { ...prev, [q.id]: [value] };
+      const curr = prev[q.id] ?? [];
+      return {
+        ...prev,
+        [q.id]: curr.includes(value) ? curr.filter((v) => v !== value) : [...curr, value],
+      };
+    });
+  };
+
+  const handleConfirm = () => {
+    if (submitted || disabled) return;
+    const parts = questions.map((q) => {
+      const vals = selected[q.id] ?? [];
+      const labels = vals.map((v) => q.options.find((o) => o.value === v)?.label ?? v);
+      return `${q.label}：${labels.join('、')}`;
+    });
+    setSubmitted(true);
+    onSubmit(parts.join('\n'));
+  };
+
+  return (
+    <div className="wb-question-form-card" data-testid="wb-question-form-card">
+      {questions.map((q) => {
+        const chosen = selected[q.id] ?? [];
+        return (
+          <div key={q.id} className="wb-question-group">
+            <div className="wb-question-label">{q.label}</div>
+            <div className="wb-question-options">
+              {q.options.map((opt) => {
+                const isChecked = chosen.includes(opt.value);
+                return (
+                  <label
+                    key={`${q.id}-${opt.value}`}
+                    className={`wb-question-option${isChecked ? ' is-selected' : ''}`}
+                  >
+                    <input
+                      type={q.type === 'checkbox' ? 'checkbox' : 'radio'}
+                      name={`wb-qf-${q.id}`}
+                      checked={isChecked}
+                      disabled={submitted || disabled}
+                      onChange={() => handleChoose(q, opt.value)}
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+      <div className="wb-question-actions">
+        <button
+          type="button"
+          className="wb-btn wb-btn-sm wb-btn-primary"
+          disabled={submitted || disabled}
+          onClick={handleConfirm}
+        >
+          {submitted
+            ? locale === 'en'
+              ? 'Submitted'
+              : '已提交选择'
+            : locale === 'en'
+              ? 'Confirm & Continue'
+              : '确认并继续'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 interface AnnotationReplyDraft {
   scopeKey: string;
   targetId: string;
@@ -144,6 +249,7 @@ export interface ContextPanelProps {
   onToggleResolveComment: (commentId: string) => void;
   onReplyComment: (commentId: string, body: string) => void | Promise<boolean>;
   onToggleResolvePin: (pinId: string) => void;
+  onDeletePin?: (pinId: string) => void | Promise<boolean>;
   onReplyPin?: (pinId: string, body: string) => void | Promise<boolean>;
   onBatchSendToAi?: (payload: { pinIds: string[]; commentIds: string[] }) => void;
 }
@@ -223,6 +329,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
   onToggleResolveComment,
   onReplyComment,
   onToggleResolvePin,
+  onDeletePin,
   onReplyPin,
   onBatchSendToAi,
 }) => {
@@ -582,8 +689,12 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                     </header>
 
                     {msg.role === 'assistant' ? (() => {
+                      const rawWithoutOdDone = msg.text
+                        .replace(/<od-done\b[^>]*\/?>/gi, '')
+                        .replace(/<\/od-done>/gi, '');
+                      const parsedForm = parseQuestionFormMessage(rawWithoutOdDone);
                       const cleaned = formatWorkbenchChatText(msg.text);
-                      const split = splitThinkingBlocks(cleaned);
+                      const split = splitThinkingBlocks(parsedForm ? parsedForm.beforeText : cleaned);
                       const thinkingText = msg.thinking || split.thinking;
                       const steps = msg.agentSteps ?? [];
                       return (
@@ -618,12 +729,30 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                               </div>
                             </details>
                           )}
-                          <div className="wb-chat-msg-text">
-                            <DocumentMarkdownBody
-                              content={split.body || cleaned}
-                              sectionId={`chat-${msg.id}`}
+                          {(split.body || (!parsedForm && cleaned)) && (
+                            <div className="wb-chat-msg-text">
+                              <DocumentMarkdownBody
+                                content={split.body || cleaned}
+                                sectionId={`chat-${msg.id}`}
+                              />
+                            </div>
+                          )}
+                          {parsedForm && (
+                            <QuestionFormCard
+                              questions={parsedForm.questions}
+                              locale={locale}
+                              disabled={Boolean(isSending || onSwitchToDraft)}
+                              onSubmit={(answerText) => onSendMessage(answerText)}
                             />
-                          </div>
+                          )}
+                          {parsedForm?.afterText && (
+                            <div className="wb-chat-msg-text">
+                              <DocumentMarkdownBody
+                                content={parsedForm.afterText}
+                                sectionId={`chat-after-${msg.id}`}
+                              />
+                            </div>
+                          )}
                         </>
                       );
                     })() : (
@@ -1105,6 +1234,15 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                             onClick={() => toggleReply(replyKey)}
                           >
                             {locale === 'en' ? 'Reply' : '回复'}
+                          </button>
+                        )}
+                        {onDeletePin && (
+                          <button
+                            type="button"
+                            className="wb-btn wb-btn--ghost wb-btn--xs"
+                            onClick={() => void onDeletePin(pin.id)}
+                          >
+                            {locale === 'en' ? 'Delete' : '删除'}
                           </button>
                         )}
                       </div>

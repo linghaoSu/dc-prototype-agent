@@ -5457,13 +5457,75 @@ dialog.wb-modal--share::backdrop {
   position: absolute;
   transform: translate(-50%, -50%);
   border: 1px solid var(--border-soft);
-  border-radius: 50%;
+  border-radius: 999px;
+  width: 24px;
+  height: 24px;
   min-width: 24px;
   min-height: 24px;
-  padding: 0 3px;
+  padding: 0;
+  line-height: 1;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
   background: var(--accent);
   color: var(--accent-contrast);
   cursor: pointer;
+}
+
+.wb-question-form-card {
+  border: 1px solid var(--green-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wb-question-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wb-question-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.wb-question-options {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wb-question-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft);
+  background: var(--bg);
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.wb-question-option.is-selected {
+  border-color: var(--green-border);
+  background: var(--brand-surface);
+  color: var(--brand-ink);
+  font-weight: 600;
+}
+
+.wb-question-actions {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .wb-live-prototype-pin.wb-pin--resolved {

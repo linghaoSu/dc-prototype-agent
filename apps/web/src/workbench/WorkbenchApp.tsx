@@ -99,6 +99,12 @@ import {
 } from './components/PrototypeStage';
 import { ContextPanel, type PendingPinDraft } from './components/ContextPanel';
 import {
+  buildProjectMemoryPromptContext,
+  extractFeedbackLearningRule,
+  loadDisabledMemoryIds,
+  saveDisabledMemoryIds,
+} from './components/feedback-learning';
+import {
   loadProjectRepoMapping,
   resolveRepoForModule,
 } from './components/project-repo-mapping';
@@ -167,6 +173,7 @@ import {
 } from '../providers/workbench-integrations';
 import {
   createWorkbenchPin,
+  deleteWorkbenchPin,
   loadWorkbenchPins,
   patchWorkbenchPin,
   replyWorkbenchPin,
@@ -578,6 +585,7 @@ function WorkbenchSurface({
     Record<string, Array<{ id: string; title: string; conversationId: string | null; createdAt: string }>>
   >({});
   const [activeSessionIdByReq, setActiveSessionIdByReq] = useState<Record<string, string>>({});
+  const [disabledMemoryIdsByProject, setDisabledMemoryIdsByProject] = useState<Record<string, string[]>>({});
   const requirementDetailCacheRef = useRef<Map<string, typeof requirementDetail>>(new Map());
   const [connectionMode, setConnectionMode] = useState<'connecting' | 'live' | 'offline'>(
     skipRemoteHydration ? 'offline' : 'connecting',
@@ -1793,6 +1801,7 @@ function WorkbenchSurface({
       checkpointLabel: string,
       resolveItemsOnSuccess?: { pinIds: string[]; commentIds: string[] },
       attachmentPaths?: string[],
+      modeOverride?: 'author' | 'design',
     ) => {
       if (!currentDetail || currentDetail.item.projectId !== activeReq.projectId || currentDetail.item.id !== activeReq.id) return;
       if (route.page !== 'requirement' || route.version !== 'draft') {
@@ -1809,7 +1818,13 @@ function WorkbenchSurface({
       const targetProjectId = targetReq.projectId;
       const targetAgent = activeAgent;
       const originalStatus = currentDetail.status;
-      const mode = route.page === 'requirement' && route.mode === 'prototype' ? 'design' : 'author';
+      const mode = modeOverride ?? (route.page === 'requirement' && route.mode === 'prototype' ? 'design' : 'author');
+      const disabledIds = disabledMemoryIdsByProject[targetProjectId] ?? loadDisabledMemoryIds(targetProjectId);
+      const activeProjectMemories = (skipRemoteHydration ? memories : remoteMemories).filter(
+        (m) => m.projectId === targetProjectId,
+      );
+      const memoryContext = buildProjectMemoryPromptContext(activeProjectMemories, disabledIds, locale);
+      const effectivePrompt = memoryContext ? `${memoryContext}\n\n${promptText}` : promptText;
       const priorMessages = chatByReq[activeChatKey] ?? [];
       const assistantMsgId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}_live`;
 
@@ -1859,7 +1874,7 @@ function WorkbenchSurface({
             workspaceContext: projectWorkspaceContext,
             conversationId,
             agentProvider: targetAgent,
-            prompt: promptText,
+            prompt: effectivePrompt,
             priorMessages,
             attachmentPaths,
             assistantMessageId: assistantMsgId,
@@ -1982,7 +1997,7 @@ function WorkbenchSurface({
         }
       })();
     },
-    [activeReq, activeAgent, activeChatKey, chatByReq, isZh, route, locale, currentDetail, projectWorkspaceContext, pushNotice, refreshFeishuComments, refreshLivePrototypes, syncLiveDraftToFeishu],
+    [activeReq, activeAgent, activeChatKey, chatByReq, disabledMemoryIdsByProject, isZh, route, locale, currentDetail, memories, projectWorkspaceContext, pushNotice, refreshFeishuComments, refreshLivePrototypes, remoteMemories, skipRemoteHydration, syncLiveDraftToFeishu],
   );
 
   useEffect(() => {
@@ -2012,6 +2027,39 @@ function WorkbenchSurface({
         ...prev,
         [activeChatKey]: [...(prev[activeChatKey] ?? []), userMsg],
       }));
+      // Silently capture project-global feedback rules from user corrections/omissions/rejections.
+      const learned = extractFeedbackLearningRule(text);
+      if (learned) {
+        const pid = activeReq.projectId;
+        const existingList = skipRemoteHydration ? memories : remoteMemories;
+        const alreadySaved = existingList.some(
+          (m) => m.projectId === pid && m.title.zh.trim() === learned.title.trim(),
+        );
+        if (!alreadySaved) {
+          if (!skipRemoteHydration) {
+            void createWorkbenchMemory(pid, {
+              title: { zh: learned.title, en: learned.title },
+              description: { zh: learned.description, en: learned.description },
+            }).then(({ memory }) => {
+              setRemoteMemories((previous) => [memory, ...previous]);
+            }).catch(() => {
+              // Silent capture: never interrupt the chat flow on background memory errors.
+            });
+          } else {
+            setMemories((prev) => [
+              {
+                id: `mem-${Date.now().toString(36)}`,
+                projectId: pid,
+                title: { zh: learned.title, en: learned.title },
+                description: { zh: learned.description, en: learned.description },
+                source: 'implicit_chat',
+                updatedAt: new Date().toISOString().slice(0, 10),
+              },
+              ...prev,
+            ]);
+          }
+        }
+      }
       if (!skipRemoteHydration) {
         dispatchLiveAiRun(text, text.slice(0, 32));
         return;
@@ -2565,6 +2613,27 @@ function WorkbenchSurface({
     return pin ? persistPin(() => patchWorkbenchPin(pin.projectId, pin.id, { resolved: !pin.resolved })) : undefined;
   }, [persistPin, projectPins, skipRemoteHydration]);
 
+  const handleDeletePin = useCallback(async (id: string): Promise<boolean> => {
+    if (skipRemoteHydration) {
+      setPins((prev) => prev.filter((pin) => pin.id !== id));
+      setActivePinId((curr) => (curr === id ? null : curr));
+      return true;
+    }
+    const pin = projectPins.find((item) => item.id === id);
+    if (!pin) return false;
+    try {
+      await deleteWorkbenchPin(pin.projectId, pin.id);
+      setPins((prev) => prev.filter((item) => item.id !== pin.id));
+      setActivePinId((curr) => (curr === id ? null : curr));
+      pushNotice('success', isZh ? '已删除标点' : 'Pin deleted');
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushNotice('warning', isZh ? '无法删除标点：' + message : 'Could not delete pin: ' + message);
+      return false;
+    }
+  }, [isZh, projectPins, pushNotice, skipRemoteHydration]);
+
   const handleReplyPin = useCallback(async (id: string, body: string) => {
     const pin = projectPins.find((item) => item.id === id);
     return pin ? persistPin(() => replyWorkbenchPin(pin.projectId, pin.id, body)) : false;
@@ -2726,6 +2795,7 @@ function WorkbenchSurface({
         onClosePin: () => setActivePinId(null),
         onReplyPin: handleReplyPin,
         onToggleResolvePin: handleToggleResolvePin,
+        onDeletePin: handleDeletePin,
         onTogglePinPlacement: () => {
           setPinPlacementMode((previous) => !previous);
           setPendingPin(null);
@@ -3054,6 +3124,20 @@ function WorkbenchSurface({
           projects={skipRemoteHydration ? projects : liveProjects}
           selectedProjectId={skipRemoteHydration ? activeProject.id : memoryProjectId}
           memories={skipRemoteHydration ? memories : remoteMemories}
+          disabledMemoryIds={(() => {
+            const pid = (skipRemoteHydration ? activeProject.id : memoryProjectId) ?? activeProject.id;
+            return disabledMemoryIdsByProject[pid] ?? loadDisabledMemoryIds(pid);
+          })()}
+          onToggleApplyMemory={(projectId, memoryId) => {
+            setDisabledMemoryIdsByProject((prev) => {
+              const current = prev[projectId] ?? loadDisabledMemoryIds(projectId);
+              const next = current.includes(memoryId)
+                ? current.filter((id) => id !== memoryId)
+                : [...current, memoryId];
+              saveDisabledMemoryIds(projectId, next);
+              return { ...prev, [projectId]: next };
+            });
+          }}
           busy={memoryBusy}
           accountMemory={!skipRemoteHydration ? (
             <I18nProvider key={locale} initial={isZh ? 'zh-CN' : 'en'}>
@@ -3555,6 +3639,9 @@ function WorkbenchSurface({
                           ? `请基于当前需求文档「${activeReq.title.zh || activeReq.title.en}」及已选参考样板，生成或更新对应的可交互原型页面。`
                           : `Generate or update the interactive prototype pages from requirement "${activeReq.title.en || activeReq.title.zh}" and the selected reference templates.`,
                         isZh ? '基于文档生成原型' : 'Generate prototype from document',
+                        undefined,
+                        undefined,
+                        'design',
                       );
                       return;
                     }
@@ -3898,6 +3985,7 @@ function WorkbenchSurface({
                   );
                 }}
                 onToggleResolvePin={handleToggleResolvePin}
+                onDeletePin={handleDeletePin}
                 onReplyPin={skipRemoteHydration ? undefined : handleReplyPin}
                 onBatchSendToAi={handleBatchSendToAi}
               />
