@@ -684,9 +684,16 @@ export function ProjectOverviewView({
               </h2>
               <span className="wb-badge">
                 {isZh
-                  ? `${userFlow.nodes.length} 页面 · ${userFlow.edges.length} 流转 · ${boundCount}/${userFlow.nodes.length} 已关联需求`
-                  : `${userFlow.nodes.length} pages · ${userFlow.edges.length} edges · ${boundCount}/${userFlow.nodes.length} linked`}
+                  ? `${userFlow.nodes.length} 页面 · ${userFlow.edges.length} 流转`
+                  : `${userFlow.nodes.length} nodes · ${userFlow.edges.length} edges`}
               </span>
+              {requirements.length > 0 && (
+                <span className="wb-badge is-brand">
+                  {isZh
+                    ? `${boundCount}/${userFlow.nodes.length} 已关联需求`
+                    : `${boundCount}/${userFlow.nodes.length} linked`}
+                </span>
+              )}
             </div>
             <div className="wb-header-actions">
               <button
