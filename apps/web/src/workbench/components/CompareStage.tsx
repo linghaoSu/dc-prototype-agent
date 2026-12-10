@@ -1,10 +1,14 @@
-import type { ReactElement, ReactNode } from 'react';
+import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Columns2, GitCompareArrows, LayoutGrid } from 'lucide-react';
 import { DocumentMarkdownBody } from './DocumentMarkdownBody';
 import type {
   LocalizedText,
+  PrototypeScreen,
   RequirementItem,
   RequirementSection,
+  TurnDiffSummary,
+  TurnSectionDiff,
   VersionSelector,
   WorkbenchLocale,
 } from '../types';
@@ -22,6 +26,12 @@ export interface CompareStageProps {
   highlightedSectionId?: string | null;
   activeDocSectionId?: string | null;
   linkedSourceLabel?: string | null;
+  screens?: readonly PrototypeScreen[];
+  activeScreenId?: string | null;
+  onSelectScreen?: (screenId: string) => void;
+  turnDiff?: TurnDiffSummary | null;
+  diffViewEnabled?: boolean;
+  onToggleDiffView?: () => void;
   onHighlightFromDoc: (sectionId: string) => void;
   onClearHighlight?: () => void;
   renderPrototypePane: ReactNode | ((context: ComparePrototypePaneContext) => ReactNode);
@@ -69,13 +79,65 @@ export function CompareStage({
   highlightedSectionId = null,
   activeDocSectionId,
   linkedSourceLabel = null,
+  screens = [],
+  activeScreenId = null,
+  onSelectScreen,
+  turnDiff = null,
+  diffViewEnabled = false,
+  onToggleDiffView,
   onHighlightFromDoc,
   onClearHighlight,
   renderPrototypePane,
   className,
 }: CompareStageProps): ReactElement {
   const [internalDocSectionId, setInternalDocSectionId] = useState<string | null>(null);
+  const [hoveredSectionId, setHoveredSectionId] = useState<string | null>(null);
+  const [allStatesExpanded, setAllStatesExpanded] = useState(false);
+  const [leftWidthPct, setLeftWidthPct] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('wb:compare-split-pct'));
+      return Number.isFinite(saved) && saved >= 25 && saved <= 75 ? saved : 44;
+    } catch {
+      return 44;
+    }
+  });
+  const [isDraggingSplit, setIsDraggingSplit] = useState(false);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const sectionRefs = useRef<Map<string, HTMLElement>>(new Map());
+
+  const diffBySection = useMemo(() => {
+    const map = new Map<string, TurnSectionDiff>();
+    if (!turnDiff) return map;
+    for (const sec of turnDiff.sections) {
+      map.set(sec.sectionId, sec);
+      if (sec.sectionKey) map.set(`key:${sec.sectionKey}`, sec);
+    }
+    return map;
+  }, [turnDiff]);
+
+  useEffect(() => {
+    if (!isDraggingSplit) return;
+    const handleMove = (event: MouseEvent) => {
+      const box = splitContainerRef.current?.getBoundingClientRect();
+      if (!box || box.width <= 0) return;
+      const pct = Math.min(75, Math.max(25, ((event.clientX - box.left) / box.width) * 100));
+      setLeftWidthPct(Number(pct.toFixed(1)));
+    };
+    const handleUp = () => {
+      setIsDraggingSplit(false);
+      try {
+        window.localStorage.setItem('wb:compare-split-pct', String(leftWidthPct));
+      } catch {
+        // Ignore storage errors
+      }
+    };
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseup', handleUp);
+    };
+  }, [isDraggingSplit, leftWidthPct]);
 
   const resolvedSections = useMemo(
     () => resolveSections(sections, requirement, version),
@@ -105,8 +167,10 @@ export function CompareStage({
 
   return (
     <div
-      className={['wb-split-compare', className].filter(Boolean).join(' ')}
+      ref={splitContainerRef}
+      className={['wb-split-compare', isDraggingSplit ? 'is-resizing' : '', className].filter(Boolean).join(' ')}
       data-compare-version={versionAttr}
+      style={{ '--wb-compare-left': `${leftWidthPct}%` } as CSSProperties}
     >
       <section
         className="wb-compare-pane wb-compare-left"
@@ -120,30 +184,43 @@ export function CompareStage({
             </span>
             <span className="wb-compare-version-badge">{versionLabel}</span>
           </div>
-          {(highlightedSectionId || linkedSourceLabel) && (
-            <div className="wb-compare-link-status">
-              <span className="wb-link-dot" aria-hidden="true" />
-              <span className="wb-compare-link-label">
-                {linkedSourceLabel ??
-                  (locale === 'en' ? 'Linked from prototype' : '已关联原型定位')}
-              </span>
-              {onClearHighlight && (
-                <button
-                  type="button"
-                  className="wb-compare-link-clear"
-                  aria-label={locale === 'en' ? 'Clear highlight' : '清除定位'}
-                  onClick={() => {
-                    if (activeDocSectionId === undefined) {
-                      setInternalDocSectionId(null);
-                    }
-                    onClearHighlight();
-                  }}
-                >
-                  ×
-                </button>
-              )}
-            </div>
-          )}
+          <div className="wb-compare-pane-actions">
+            {onToggleDiffView && (
+              <button
+                type="button"
+                className={`wb-btn wb-btn-sm ${diffViewEnabled ? 'wb-btn-primary' : ''}`}
+                aria-pressed={diffViewEnabled}
+                onClick={onToggleDiffView}
+              >
+                <GitCompareArrows size={13} aria-hidden="true" />
+                <span>{locale === 'en' ? 'Diff' : 'Diff 视图'}</span>
+              </button>
+            )}
+            {(highlightedSectionId || linkedSourceLabel) && (
+              <div className="wb-compare-link-status">
+                <span className="wb-link-dot" aria-hidden="true" />
+                <span className="wb-compare-link-label">
+                  {linkedSourceLabel ??
+                    (locale === 'en' ? 'Linked from prototype' : '已关联原型定位')}
+                </span>
+                {onClearHighlight && (
+                  <button
+                    type="button"
+                    className="wb-compare-link-clear"
+                    aria-label={locale === 'en' ? 'Clear highlight' : '清除定位'}
+                    onClick={() => {
+                      if (activeDocSectionId === undefined) {
+                        setInternalDocSectionId(null);
+                      }
+                      onClearHighlight();
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </header>
 
         <div className="wb-compare-left-body">
@@ -157,12 +234,19 @@ export function CompareStage({
             resolvedSections.map((section) => {
               const isHighlightedFromProto = highlightedSectionId === section.id;
               const isSelectedFromDoc = selectedDocSectionId === section.id;
+              const isHovered = hoveredSectionId === section.id;
               const isActive = isHighlightedFromProto || isSelectedFromDoc;
+              const sectionDiff =
+                version === 'draft'
+                  ? (diffBySection.get(section.id) ??
+                    (section.key ? diffBySection.get(`key:${section.key}`) : undefined))
+                  : undefined;
 
               const sectionClasses = [
                 'wb-compare-section',
                 isHighlightedFromProto ? 'is-highlighted' : '',
                 isSelectedFromDoc ? 'is-selected' : '',
+                isHovered ? 'is-hovered' : '',
               ]
                 .filter(Boolean)
                 .join(' ');
@@ -188,6 +272,8 @@ export function CompareStage({
                   }}
                   className={sectionClasses}
                   data-section-id={section.id}
+                  onMouseEnter={() => setHoveredSectionId(section.id)}
+                  onMouseLeave={() => setHoveredSectionId((curr) => (curr === section.id ? null : curr))}
                 >
                   <div
                     role="button"
@@ -195,7 +281,7 @@ export function CompareStage({
                     className="wb-compare-section-trigger"
                     aria-pressed={isActive}
                     onClick={(event) => {
-                      if ((event.target as HTMLElement | null)?.closest('a')) {
+                      if ((event.target as HTMLElement | null)?.closest('a, details, summary')) {
                         return;
                       }
                       handleSelectSection();
@@ -215,10 +301,38 @@ export function CompareStage({
                       <span className="wb-compare-section-title">
                         {pickText(section.title, locale)}
                       </span>
+                      {sectionDiff && (
+                        <span className={`wb-diff-pill wb-diff-pill--${sectionDiff.status}`}>
+                          {sectionDiff.status === 'added'
+                            ? locale === 'en'
+                              ? 'New'
+                              : '本轮新增'
+                            : locale === 'en'
+                              ? 'Updated'
+                              : '本轮修改'}
+                        </span>
+                      )}
                       {isHighlightedFromProto && (
                         <span className="wb-link-dot" aria-hidden="true" />
                       )}
                     </div>
+                    {diffViewEnabled && sectionDiff && sectionDiff.lines.length > 0 && (
+                      <div className="wb-turn-diff wb-turn-diff--doc">
+                        <div className="wb-turn-diff-lines">
+                          {sectionDiff.lines.map((line, idx) => (
+                            <div
+                              key={`${section.id}-cmpdiff-${idx}`}
+                              className={`wb-turn-diff-line wb-turn-diff-line--${line.kind}`}
+                            >
+                              <span className="wb-turn-diff-sign" aria-hidden="true">
+                                {line.kind === 'add' ? '+' : '-'}
+                              </span>
+                              <span className="wb-turn-diff-text">{line.text}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     <div className="wb-compare-section-body">
                       <DocumentMarkdownBody content={bodyText} sectionId={`cmp-${section.id}`} />
                     </div>
@@ -229,6 +343,17 @@ export function CompareStage({
           )}
         </div>
       </section>
+
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={locale === 'en' ? 'Resize compare panes' : '拖拽调整左右对照宽度'}
+        className={`wb-compare-resizer${isDraggingSplit ? ' is-dragging' : ''}`}
+        onMouseDown={(event) => {
+          event.preventDefault();
+          setIsDraggingSplit(true);
+        }}
+      />
 
       <section
         className="wb-compare-pane wb-compare-right"
@@ -242,8 +367,70 @@ export function CompareStage({
             </span>
             <span className="wb-compare-version-badge">{versionLabel}</span>
           </div>
+          {screens.length > 1 && onSelectScreen && (
+            <button
+              type="button"
+              className={`wb-btn wb-btn-sm ${allStatesExpanded ? 'wb-btn-primary' : ''}`}
+              aria-pressed={allStatesExpanded}
+              onClick={() => setAllStatesExpanded((prev) => !prev)}
+            >
+              {allStatesExpanded ? <Columns2 size={13} aria-hidden="true" /> : <LayoutGrid size={13} aria-hidden="true" />}
+              <span>
+                {allStatesExpanded
+                  ? locale === 'en'
+                    ? 'Single Frame'
+                    : '返回单帧预览'
+                  : locale === 'en'
+                    ? `All States (${screens.length})`
+                    : `展开全部状态 (${screens.length})`}
+              </span>
+            </button>
+          )}
         </header>
-        <div className="wb-compare-right-body">{prototypeContent}</div>
+        {screens.length > 1 && onSelectScreen && (
+          <div className="wb-compare-kf-strip" role="tablist" aria-label={locale === 'en' ? 'Prototype keyframes' : '原型关键帧'}>
+            {screens.map((scr) => (
+              <button
+                key={scr.id}
+                type="button"
+                role="tab"
+                aria-selected={scr.id === activeScreenId}
+                className={`wb-compare-kf-chip${scr.id === activeScreenId ? ' is-active' : ''}`}
+                onClick={() => {
+                  setAllStatesExpanded(false);
+                  onSelectScreen(scr.id);
+                }}
+              >
+                {pickText(scr.name, locale)}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="wb-compare-right-body">
+          {allStatesExpanded && screens.length > 0 && onSelectScreen ? (
+            <div className="wb-compare-all-states">
+              {screens.map((scr) => (
+                <button
+                  key={scr.id}
+                  type="button"
+                  className={`wb-compare-state-card${scr.id === activeScreenId ? ' is-active' : ''}`}
+                  onClick={() => {
+                    setAllStatesExpanded(false);
+                    onSelectScreen(scr.id);
+                  }}
+                >
+                  <div className="wb-compare-state-card-head">
+                    <strong>{pickText(scr.name, locale)}</strong>
+                    <span className="wb-compare-version-badge">{scr.status}</span>
+                  </div>
+                  <span className="wb-muted">{scr.filePath ?? scr.id}</span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            prototypeContent
+          )}
+        </div>
       </section>
     </div>
   );

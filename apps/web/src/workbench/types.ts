@@ -298,12 +298,29 @@ export interface TurnDiffSummary {
   sections: TurnSectionDiff[];
 }
 
+export interface AgentStepItem {
+  id: string;
+  verb: string;
+  target: string;
+  status: 'running' | 'done' | 'error';
+  durationMs?: number;
+}
+
+export interface RequirementChatSession {
+  id: string;
+  title: string;
+  conversationId: string | null;
+  createdAt: string;
+}
+
 export interface AiChatMessage {
   id: string;
   role: 'user' | 'assistant';
   author: string;
   text: string;
   createdAt: string;
+  thinking?: string;
+  agentSteps?: AgentStepItem[];
   checkpointId?: string;
   changeSummary?: { added: number; updated: number; removed: number; targetVersion: 'draft' | number };
   turnDiff?: TurnDiffSummary;

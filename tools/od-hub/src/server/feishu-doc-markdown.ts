@@ -356,19 +356,37 @@ export function isLossy(index: BlockIndex, id: string): boolean {
 }
 
 /**
- * The system status callout: the FIRST top-level block, a callout whose first
- * line starts with the marker (review item 4: an id alone is never enough).
+ * The system status callout: a top-level callout whose first non-empty line
+ * starts with the marker (Feishu may prepend an empty paragraph inside callouts).
  */
 export function isStatusCallout(index: BlockIndex, block: FeishuBlock | undefined): boolean {
   if (!block || block.block_type !== BLOCK.callout) return false;
-  const first = index.get(block.children?.[0] ?? '');
-  return first ? plainText(first).startsWith(STATUS_MARKER) : false;
+  for (const childId of block.children ?? []) {
+    const child = index.get(childId);
+    if (!child) continue;
+    const text = plainText(child).trim();
+    if (!text) continue;
+    return text.startsWith(STATUS_MARKER);
+  }
+  return false;
 }
 
-/** Split top-level ids into sections; a status callout at index 0 is skipped and reported. */
-export function sectionize(index: BlockIndex, topIds: readonly string[]): { sections: Section[]; statusId: string | null } {
+/** Split top-level ids into sections; leading status callout(s) at index 0..k-1 are skipped and reported. */
+export function sectionize(
+  index: BlockIndex,
+  topIds: readonly string[],
+): { sections: Section[]; statusId: string | null; duplicateStatusIds: string[] } {
   const sections: Section[] = [];
-  const statusId = topIds.length > 0 && isStatusCallout(index, index.get(topIds[0]!)) ? topIds[0]! : null;
+  let leadingStatusCount = 0;
+  while (
+    leadingStatusCount < topIds.length &&
+    isStatusCallout(index, index.get(topIds[leadingStatusCount]!))
+  ) {
+    leadingStatusCount += 1;
+  }
+  const statusId = leadingStatusCount > 0 ? topIds[0]! : null;
+  const duplicateStatusIds =
+    leadingStatusCount > 1 ? topIds.slice(1, leadingStatusCount) : [];
   let current: Section | null = null;
   const finish = () => {
     if (!current) return;
@@ -378,7 +396,7 @@ export function sectionize(index: BlockIndex, topIds: readonly string[]): { sect
     current.lossy = current.blockIds.some((id) => isLossy(index, id));
     sections.push(current);
   };
-  for (const id of statusId ? topIds.slice(1) : topIds) {
+  for (const id of leadingStatusCount > 0 ? topIds.slice(leadingStatusCount) : topIds) {
     const block = index.get(id);
     if (!block) continue;
     const level = headingLevel(block);
@@ -391,7 +409,7 @@ export function sectionize(index: BlockIndex, topIds: readonly string[]): { sect
     }
   }
   finish();
-  return { sections, statusId };
+  return { sections, statusId, duplicateStatusIds };
 }
 
 /** Fingerprint of a body slice (used to recognise a half-applied replace). */

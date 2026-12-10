@@ -6,11 +6,21 @@ import type { LayerPinAnnotation, PrototypeScreen, WorkbenchLocale } from '../ty
 import { useWorkbenchPinGeometry } from '../use-workbench-pin-geometry';
 import { WorkbenchDropdown } from './WorkbenchDropdown';
 
+interface PendingPinOverlay {
+  screenId: string;
+  layerLabel: { zh: string; en: string };
+  xPct: number;
+  yPct: number;
+}
+
 interface PrototypeAnnotations {
   scopeKey: string;
   pins: LayerPinAnnotation[];
   placing: boolean;
   activePinId: string | null;
+  pendingPin?: PendingPinOverlay | null;
+  onSavePendingPin?: (body: string) => void | Promise<boolean>;
+  onCancelPendingPin?: () => void;
   onTogglePinPlacement: () => void;
   onPlacePin: (xPct: number, yPct: number, anchor: WorkbenchPinAnchorDto) => void;
   onSelectPin: (pin: LayerPinAnnotation) => void;
@@ -35,9 +45,85 @@ const PIN_KEY_STEPS: Record<string, [number, number]> = {
 
 const PREVIEW_DIMENSIONS = {
   desktop: { width: 1280, height: 800 },
+  wide1440: { width: 1440, height: 900 },
+  wide1920: { width: 1920, height: 1080 },
   mobile: { width: 390, height: 844 },
 };
 type PreviewViewport = 'fit' | keyof typeof PREVIEW_DIMENSIONS;
+
+interface LivePendingPinPopoverProps {
+  pendingPin: PendingPinOverlay;
+  locale: WorkbenchLocale;
+  onSave: (body: string) => void | Promise<boolean>;
+  onCancel: () => void;
+}
+
+function LivePendingPinPopover({ pendingPin, locale, onSave, onCancel }: LivePendingPinPopoverProps) {
+  const isZh = locale === 'zh';
+  const [body, setBody] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = body.trim();
+    if (!trimmed || saving) return;
+    setSaving(true);
+    try {
+      const ok = await onSave(trimmed);
+      if (ok !== false) setBody('');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div
+      data-testid="wb-pending-pin-popover"
+      role="dialog"
+      aria-label={isZh ? '添加画布批注' : 'Add canvas pin note'}
+      className={[
+        'wb-pin-popover',
+        'wb-pin-popover--pending',
+        pendingPin.xPct > 58 ? 'wb-pin-popover--flip-x' : '',
+        pendingPin.yPct > 64 ? 'wb-pin-popover--flip-y' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      style={{ left: `${pendingPin.xPct}%`, top: `${pendingPin.yPct}%` }}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') onCancel();
+      }}
+    >
+      <div className="wb-pin-popover-head">
+        <strong className="wb-pin-popover-layer">
+          {pendingPin.layerLabel[locale]} ({Math.round(pendingPin.xPct)}%, {Math.round(pendingPin.yPct)}%)
+        </strong>
+        <button type="button" className="wb-btn wb-btn-sm" onClick={onCancel} aria-label={isZh ? '关闭' : 'Close'}>
+          ×
+        </button>
+      </div>
+      <form className="wb-pin-popover-form" onSubmit={(e) => void submit(e)}>
+        <textarea
+          className="wb-input wb-pin-popover-textarea"
+          rows={3}
+          autoFocus
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          placeholder={isZh ? '输入针对该原型位置的修改批注…' : 'Write feedback for this spot...'}
+        />
+        <div className="wb-pin-popover-actions">
+          <button type="button" className="wb-btn wb-btn-sm" onClick={onCancel} disabled={saving}>
+            {isZh ? '取消' : 'Cancel'}
+          </button>
+          <button type="submit" className="wb-btn wb-btn-sm wb-btn-primary" disabled={saving || !body.trim()}>
+            {saving ? (isZh ? '保存中…' : 'Saving…') : isZh ? '保存标点' : 'Save Pin'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
 
 interface LivePinThreadProps {
   pin: LayerPinAnnotation;
@@ -214,10 +300,20 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
             options={[
               { value: 'fit', label: isZh ? '自适应' : 'Fit' },
               { value: 'desktop', label: isZh ? '桌面 1280 × 800' : 'Desktop 1280 × 800' },
+              { value: 'wide1440', label: isZh ? '宽屏 1440 × 900' : 'Wide 1440 × 900' },
+              { value: 'wide1920', label: isZh ? '超宽 1920 × 1080' : 'Full HD 1920 × 1080' },
               { value: 'mobile', label: isZh ? '手机 390 × 844' : 'Mobile 390 × 844' },
             ]}
             onChange={(value) => {
-              if (value === 'fit' || value === 'desktop' || value === 'mobile') setViewport(value);
+              if (
+                value === 'fit' ||
+                value === 'desktop' ||
+                value === 'wide1440' ||
+                value === 'wide1920' ||
+                value === 'mobile'
+              ) {
+                setViewport(value);
+              }
             }}
             size="sm"
             disabled={placing}
@@ -299,6 +395,27 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
               {activePin && annotations ? (
                 <LivePinThread key={`${annotations.scopeKey}/${activePin.id}`} pin={activePin} locale={locale} onClose={annotations.onClosePin}
                   onReply={annotations.onReplyPin} onToggleResolve={annotations.onToggleResolvePin} />
+              ) : null}
+              {annotations?.pendingPin &&
+              annotations.pendingPin.screenId === screen.id &&
+              annotations.onSavePendingPin &&
+              annotations.onCancelPendingPin ? (
+                <>
+                  <span
+                    className="wb-live-prototype-pin wb-live-prototype-pin--draft"
+                    aria-hidden="true"
+                    style={{ left: `${annotations.pendingPin.xPct}%`, top: `${annotations.pendingPin.yPct}%` }}
+                  >
+                    +
+                  </span>
+                  <LivePendingPinPopover
+                    key={`${annotations.scopeKey}/pending/${annotations.pendingPin.xPct}/${annotations.pendingPin.yPct}`}
+                    pendingPin={annotations.pendingPin}
+                    locale={locale}
+                    onSave={annotations.onSavePendingPin}
+                    onCancel={annotations.onCancelPendingPin}
+                  />
+                </>
               ) : null}
             </div>
           </div>

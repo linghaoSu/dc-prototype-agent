@@ -1,4 +1,12 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { GitBranch } from 'lucide-react';
+import {
+  loadProjectRepoMapping,
+  resolveRepoForModule,
+  saveProjectRepoMapping,
+  type ProjectRepoMapping,
+  type QaRepoMode,
+} from '../components/project-repo-mapping';
 import type {
   DepartmentInfo,
   FeatureGroup,
@@ -188,6 +196,34 @@ export function ProjectOverviewView({
   const isZh = locale === 'zh';
   const [editingGroup, setEditingGroup] = useState<{ id: string | null } | null>(null);
   const [editingTarget, setEditingTarget] = useState(false);
+  const [editingRepos, setEditingRepos] = useState(false);
+  const [repoMapping, setRepoMapping] = useState<ProjectRepoMapping>(() =>
+    loadProjectRepoMapping(project.id),
+  );
+  const [feIdInput, setFeIdInput] = useState(() =>
+    repoMapping.frontend ? String(repoMapping.frontend.projectId) : '',
+  );
+  const [feLabelInput, setFeLabelInput] = useState(() => repoMapping.frontend?.label ?? '');
+  const [beIdInput, setBeIdInput] = useState(() =>
+    repoMapping.backend ? String(repoMapping.backend.projectId) : '',
+  );
+  const [beLabelInput, setBeLabelInput] = useState(() => repoMapping.backend?.label ?? '');
+  const [qaModeInput, setQaModeInput] = useState<QaRepoMode>(() => repoMapping.qaMode);
+  const [qaIdInput, setQaIdInput] = useState(() =>
+    repoMapping.qa ? String(repoMapping.qa.projectId) : '',
+  );
+  const [qaLabelInput, setQaLabelInput] = useState(() => repoMapping.qa?.label ?? '');
+  useEffect(() => {
+    const loaded = loadProjectRepoMapping(project.id);
+    setRepoMapping(loaded);
+    setFeIdInput(loaded.frontend ? String(loaded.frontend.projectId) : '');
+    setFeLabelInput(loaded.frontend?.label ?? '');
+    setBeIdInput(loaded.backend ? String(loaded.backend.projectId) : '');
+    setBeLabelInput(loaded.backend?.label ?? '');
+    setQaModeInput(loaded.qaMode);
+    setQaIdInput(loaded.qa ? String(loaded.qa.projectId) : '');
+    setQaLabelInput(loaded.qa?.label ?? '');
+  }, [project.id]);
   const [spaceNameInput, setSpaceNameInput] = useState(
     project.feishuTarget?.spaceName ?? (isZh ? '产研知识库' : 'Product Space'),
   );
@@ -388,6 +424,166 @@ export function ProjectOverviewView({
               : 'Edit Target'}
         </button>
       </div>
+
+      <div className="wb-feishu-bar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span className="wb-badge">
+            <GitBranch size={12} aria-hidden="true" />
+            <span>{isZh ? '关联研发仓库' : 'R&D GitLab Repos'}</span>
+          </span>
+          {repoMapping.frontend || repoMapping.backend || resolveRepoForModule(repoMapping, 'qa') ? (
+            <span style={{ color: 'var(--text-strong)', fontSize: 12 }}>
+              {isZh ? '前端' : 'FE'}:{' '}
+              <code>{repoMapping.frontend ? `${repoMapping.frontend.label} (#${repoMapping.frontend.projectId})` : '-'}</code>
+              {' · '}
+              {isZh ? '后端' : 'BE'}:{' '}
+              <code>{repoMapping.backend ? `${repoMapping.backend.label} (#${repoMapping.backend.projectId})` : '-'}</code>
+              {' · '}
+              QA:{' '}
+              <code>
+                {(() => {
+                  const qa = resolveRepoForModule(repoMapping, 'qa');
+                  if (!qa) return '-';
+                  const suffix =
+                    repoMapping.qaMode === 'reuse_frontend'
+                      ? isZh
+                        ? '（复用前端）'
+                        : ' (FE)'
+                      : repoMapping.qaMode === 'reuse_backend'
+                        ? isZh
+                          ? '（复用后端）'
+                          : ' (BE)'
+                        : '';
+                  return `${qa.label} (#${qa.projectId})${suffix}`;
+                })()}
+              </code>
+            </span>
+          ) : (
+            <span className="wb-muted">
+              {isZh
+                ? '尚未配置前后端/QA GitLab 仓库（评审页生成研发任务单前可在此绑定）'
+                : 'No FE/BE/QA GitLab repos bound yet'}
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          className="wb-btn wb-btn-sm"
+          onClick={() => setEditingRepos((prev) => !prev)}
+        >
+          {editingRepos
+            ? isZh
+              ? '取消编辑'
+              : 'Cancel'
+            : isZh
+              ? '配置研发仓库'
+              : 'Configure Repos'}
+        </button>
+      </div>
+
+      {editingRepos && (
+        <div className="wb-panel-card">
+          <div className="wb-repo-mapping-grid">
+            <div className="wb-repo-mapping-col">
+              <span className="wb-field-label">{isZh ? 'FRONTEND 前端仓库' : 'Frontend Repo'}</span>
+              <input
+                className="wb-input"
+                type="number"
+                min={1}
+                placeholder={isZh ? 'GitLab Project ID（如 4120）' : 'GitLab Project ID'}
+                value={feIdInput}
+                onChange={(e) => setFeIdInput(e.target.value)}
+              />
+              <input
+                className="wb-input"
+                placeholder={isZh ? '仓库路径备注（如 ndx/frontend-ui）' : 'Repo path label'}
+                value={feLabelInput}
+                onChange={(e) => setFeLabelInput(e.target.value)}
+              />
+            </div>
+            <div className="wb-repo-mapping-col">
+              <span className="wb-field-label">{isZh ? 'BACKEND 后端仓库' : 'Backend Repo'}</span>
+              <input
+                className="wb-input"
+                type="number"
+                min={1}
+                placeholder={isZh ? 'GitLab Project ID（如 4121）' : 'GitLab Project ID'}
+                value={beIdInput}
+                onChange={(e) => setBeIdInput(e.target.value)}
+              />
+              <input
+                className="wb-input"
+                placeholder={isZh ? '仓库路径备注（如 ndx/infery-server）' : 'Repo path label'}
+                value={beLabelInput}
+                onChange={(e) => setBeLabelInput(e.target.value)}
+              />
+            </div>
+            <div className="wb-repo-mapping-col">
+              <span className="wb-field-label">{isZh ? 'QA 测试仓库' : 'QA Repo'}</span>
+              <select
+                className="wb-input"
+                value={qaModeInput}
+                onChange={(e) => setQaModeInput(e.target.value as QaRepoMode)}
+              >
+                <option value="reuse_frontend">
+                  {isZh ? '复用前端仓库（跟随 FRONTEND）' : 'Reuse Frontend Repo'}
+                </option>
+                <option value="reuse_backend">
+                  {isZh ? '复用后端仓库（跟随 BACKEND）' : 'Reuse Backend Repo'}
+                </option>
+                <option value="custom">
+                  {isZh ? '指定独立 QA 仓库' : 'Custom QA Repo'}
+                </option>
+              </select>
+              {qaModeInput === 'custom' && (
+                <>
+                  <input
+                    className="wb-input"
+                    type="number"
+                    min={1}
+                    placeholder={isZh ? 'QA GitLab Project ID' : 'QA Project ID'}
+                    value={qaIdInput}
+                    onChange={(e) => setQaIdInput(e.target.value)}
+                  />
+                  <input
+                    className="wb-input"
+                    placeholder={isZh ? 'QA 仓库路径备注' : 'QA Repo path label'}
+                    value={qaLabelInput}
+                    onChange={(e) => setQaLabelInput(e.target.value)}
+                  />
+                </>
+              )}
+            </div>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>
+            <button type="button" className="wb-btn wb-btn-sm" onClick={() => setEditingRepos(false)}>
+              {isZh ? '取消' : 'Cancel'}
+            </button>
+            <button
+              type="button"
+              className="wb-btn wb-btn-sm wb-btn-primary"
+              onClick={() => {
+                const parseEntry = (idStr: string, labelStr: string) => {
+                  const id = Number.parseInt(idStr.trim(), 10);
+                  if (!Number.isFinite(id) || id <= 0) return null;
+                  return { projectId: id, label: labelStr.trim() || `GitLab #${id}` };
+                };
+                const next: ProjectRepoMapping = {
+                  frontend: parseEntry(feIdInput, feLabelInput),
+                  backend: parseEntry(beIdInput, beLabelInput),
+                  qaMode: qaModeInput,
+                  qa: qaModeInput === 'custom' ? parseEntry(qaIdInput, qaLabelInput) : null,
+                };
+                saveProjectRepoMapping(project.id, next);
+                setRepoMapping(next);
+                setEditingRepos(false);
+              }}
+            >
+              {isZh ? '保存仓库映射' : 'Save Repo Mapping'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {editingTarget && (renderFeishuTargetPicker ? renderFeishuTargetPicker(() => setEditingTarget(false)) : (
         <div className="wb-panel-card">

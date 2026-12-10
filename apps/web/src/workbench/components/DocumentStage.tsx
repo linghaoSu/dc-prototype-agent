@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
+import { GitCompareArrows, Lock } from 'lucide-react';
 import { DocumentMarkdownBody } from './DocumentMarkdownBody';
 import type {
   FeishuCommentItem,
@@ -32,6 +33,9 @@ export interface DocumentStageProps {
   highlightedSectionId?: string | null;
   activeCommentId?: string | null;
   turnDiff?: TurnDiffSummary | null;
+  diffViewEnabled?: boolean;
+  onToggleDiffView?: () => void;
+  onOpenReview?: () => void;
   onAiCompletePrd?: (missingKeys: PrdCheckKey[]) => void;
   onGeneratePrototype?: () => void;
   onToggleReference?: (refId: string) => void;
@@ -80,6 +84,9 @@ export function DocumentStage({
   highlightedSectionId = null,
   activeCommentId = null,
   turnDiff = null,
+  diffViewEnabled = false,
+  onToggleDiffView,
+  onOpenReview,
   onAiCompletePrd,
   onGeneratePrototype,
   onToggleReference,
@@ -242,6 +249,35 @@ export function DocumentStage({
             role="group"
             aria-label={locale === 'en' ? 'Linked prototypes' : '关联原型'}
           >
+            {onToggleDiffView && version === 'draft' && (
+              <button
+                type="button"
+                className={`wb-btn wb-btn-sm ${diffViewEnabled ? 'wb-btn-primary' : ''}`}
+                aria-pressed={diffViewEnabled}
+                onClick={onToggleDiffView}
+              >
+                <GitCompareArrows size={13} aria-hidden="true" />
+                <span>
+                  {turnDiff && turnDiff.sections.length > 0
+                    ? locale === 'en'
+                      ? `Diff (+${turnDiff.added}/~${turnDiff.updated})`
+                      : `Diff 视图 (+${turnDiff.added}/~${turnDiff.updated})`
+                    : locale === 'en'
+                      ? 'Diff View'
+                      : 'Diff 视图'}
+                </span>
+              </button>
+            )}
+            {onOpenReview && version === 'draft' && (
+              <button
+                type="button"
+                className="wb-btn wb-btn-sm"
+                onClick={onOpenReview}
+              >
+                <Lock size={13} aria-hidden="true" />
+                <span>{locale === 'en' ? 'Review & Lock' : '去评审并锁定'}</span>
+              </button>
+            )}
             {onGeneratePrototype && (
               <button
                 type="button"
@@ -360,6 +396,7 @@ export function DocumentStage({
                 {sectionDiff && sectionDiff.lines.length > 0 && (
                   <details
                     className="wb-turn-diff wb-turn-diff--doc"
+                    open={diffViewEnabled}
                     onClick={(event) => event.stopPropagation()}
                   >
                     <summary className="wb-turn-diff-summary">
