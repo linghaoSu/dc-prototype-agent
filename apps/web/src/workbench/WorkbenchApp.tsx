@@ -2904,6 +2904,18 @@ function WorkbenchSurface({
               contextTab: 'ai',
             })
           }
+          {...(!skipRemoteHydration && liveWorkbenchProjectId ? {
+            onAlignPageToRequirement: async (reqId: string, screenId: string) => {
+              try {
+                await alignPageWithRequirements(liveWorkbenchProjectId, screenId, projectWorkspaceContext, reqId);
+                refreshLivePrototypes(liveWorkbenchProjectId);
+                pushNotice('success', isZh ? `已将 ${screenId} 关联到需求文档` : `Linked ${screenId} to requirement`);
+              } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                pushNotice('warning', isZh ? '关联失败：' + message : 'Failed to link page: ' + message);
+              }
+            },
+          } : {})}
           onOpenPrototypeWorkspace={(reqId, screenId) => {
             const screenSelection = screenId ? { screenId } : {};
             const hasRequirement = reqId && (projectRequirements.some((requirement) => requirement.id === reqId)
@@ -3532,8 +3544,12 @@ function WorkbenchSurface({
                   highlightedSectionId={highlightedDocSectionId}
                   activeCommentId={activeCommentId}
                   onAiCompletePrd={handleAiCompleteMissingPrd}
+                  generatePrototypeBusy={isSending}
                   onGeneratePrototype={() => {
+                    if (isSending) return;
                     if (!skipRemoteHydration) {
+                      setContextPanelOpen(true);
+                      navigate({ ...route, contextTab: 'ai' });
                       dispatchLiveAiRun(
                         isZh
                           ? `请基于当前需求文档「${activeReq.title.zh || activeReq.title.en}」及已选参考样板，生成或更新对应的可交互原型页面。`
