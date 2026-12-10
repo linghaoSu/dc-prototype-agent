@@ -1,5 +1,10 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useMemo, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import {
+  resolveRepoForModule,
+  type ProjectRepoMapping,
+} from './project-repo-mapping';
 import { WorkbenchDropdown } from './WorkbenchDropdown';
 import type {
   DevTicketDraft,
@@ -79,9 +84,11 @@ export interface ReviewStageProps {
   renderConfirmation?: (payload: ConfirmLockPayload, onClose: () => void) => ReactNode;
   ticketDrafts?: readonly DevTicketDraft[];
   devTickets?: readonly DevTicketItem[];
+  repoMapping?: ProjectRepoMapping | null;
   onCreateDevTicket?: (draft: DevTicketDraft, provider: DevTicketProvider) => void;
   onPushDevTicketStatus?: (ticketId: string, status: DevTicketStatus) => void;
   onPullDevTicketStatus?: (ticketId: string) => void;
+  onPullAllDevTickets?: () => void;
   verificationReport?: VerificationReport | null;
   onJumpToVerificationItem?: (item: VerificationCheckItem) => void;
   className?: string;
@@ -284,9 +291,11 @@ export function ReviewStage({
   renderConfirmation,
   ticketDrafts = [],
   devTickets = [],
+  repoMapping = null,
   onCreateDevTicket,
   onPushDevTicketStatus,
   onPullDevTicketStatus,
+  onPullAllDevTickets,
   verificationReport = null,
   onJumpToVerificationItem,
   className,
@@ -723,25 +732,46 @@ export function ReviewStage({
             aria-label={locale === 'en' ? 'R&D Tickets (Manual & Bi-directional Sync)' : '研发任务单（手动创建 · 双向同步）'}
           >
             <div className="wb-review-card-head">
-              <h3>
-                {locale === 'en'
-                  ? 'R&D Task Delivery (Manual Create · Bi-directional Sync)'
-                  : '研发任务单（手动创建 · 双向状态同步）'}
-              </h3>
-              <WorkbenchDropdown
-                ariaLabel={locale === 'en' ? 'Ticket Provider' : '目标任务平台'}
-                size="sm"
-                align="right"
-                value={selectedProvider}
-                options={[
-                  { value: 'gitlab_issue', label: 'GitLab Issue' },
-                  {
-                    value: 'feishu_project',
-                    label: locale === 'en' ? 'Feishu Project' : '飞书项目',
-                  },
-                ]}
-                onChange={(val) => setSelectedProvider(val as DevTicketProvider)}
-              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <h3>
+                  {locale === 'en'
+                    ? 'R&D Task Delivery (Manual Create · Bi-directional Sync)'
+                    : '研发任务单（手动创建 · 双向状态同步）'}
+                </h3>
+                {devTickets.length > 0 && (
+                  <span className="wb-badge is-brand">
+                    {locale === 'en'
+                      ? `Progress ${devTickets.filter((t) => t.status === 'done').length}/${devTickets.length}`
+                      : `研发进度 ${devTickets.filter((t) => t.status === 'done').length}/${devTickets.length} 已完成`}
+                  </span>
+                )}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {devTickets.length > 0 && onPullAllDevTickets && (
+                  <button
+                    type="button"
+                    className="wb-btn wb-btn-sm"
+                    onClick={onPullAllDevTickets}
+                  >
+                    <RefreshCw size={12} aria-hidden="true" />
+                    <span>{locale === 'en' ? 'Pull All' : '全部拉取最新状态'}</span>
+                  </button>
+                )}
+                <WorkbenchDropdown
+                  ariaLabel={locale === 'en' ? 'Ticket Provider' : '目标任务平台'}
+                  size="sm"
+                  align="right"
+                  value={selectedProvider}
+                  options={[
+                    { value: 'gitlab_issue', label: 'GitLab Issue' },
+                    {
+                      value: 'feishu_project',
+                      label: locale === 'en' ? 'Feishu Project' : '飞书项目',
+                    },
+                  ]}
+                  onChange={(val) => setSelectedProvider(val as DevTicketProvider)}
+                />
+              </div>
             </div>
 
             {ticketDrafts.length > 0 && (
@@ -750,6 +780,10 @@ export function ReviewStage({
                   const alreadyCreated = devTickets.some(
                     (item) => item.moduleTag === draft.moduleTag && item.provider === selectedProvider,
                   );
+                  const targetRepo =
+                    selectedProvider === 'gitlab_issue' && repoMapping
+                      ? resolveRepoForModule(repoMapping, draft.moduleTag)
+                      : null;
                   return (
                     <div key={draft.id} className="wb-ticket-row">
                       <div className="wb-ticket-main">
@@ -760,6 +794,12 @@ export function ReviewStage({
                         <span className="wb-muted" style={{ fontSize: 12 }}>
                           {pickText(draft.description, locale)}
                         </span>
+                        {selectedProvider === 'gitlab_issue' && targetRepo && (
+                          <span className="wb-muted" style={{ fontSize: 11 }}>
+                            {locale === 'en' ? 'Target repo: ' : '目标仓库：'}
+                            <code>{targetRepo.label} (#{targetRepo.projectId})</code>
+                          </span>
+                        )}
                       </div>
                       <button
                         type="button"

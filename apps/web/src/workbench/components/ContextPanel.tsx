@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
+import { Eye, MessageSquarePlus, Sparkles } from 'lucide-react';
 import { DocumentMarkdownBody } from './DocumentMarkdownBody';
+import { WorkbenchDropdown } from './WorkbenchDropdown';
 import { computeRequirementSectionDiff } from './turn-diff';
 import type {
   AgentProviderId,
@@ -13,6 +15,7 @@ import type {
   LayerPinAnnotation,
   LocalizedText,
   PrototypeUiState,
+  RequirementChatSession,
   RequirementSection,
   SmartReferenceItem,
   TurnDiffSummary,
@@ -74,6 +77,19 @@ export function formatWorkbenchChatText(text: string): string {
     .trim();
 }
 
+export function splitThinkingBlocks(text: string): { thinking: string | null; body: string } {
+  const thinkMatches: string[] = [];
+  const withoutTags = text.replace(/<thinking\b[^>]*>([\s\S]*?)<\/thinking>/gi, (_m, inner: string) => {
+    const trimmed = inner.trim();
+    if (trimmed) thinkMatches.push(trimmed);
+    return '';
+  });
+  return {
+    thinking: thinkMatches.length > 0 ? thinkMatches.join('\n\n') : null,
+    body: withoutTags.trim(),
+  };
+}
+
 interface AnnotationReplyDraft {
   scopeKey: string;
   targetId: string;
@@ -86,8 +102,13 @@ export interface ContextPanelProps {
   onTabChange: (tab: ContextPanelTab) => void;
 
   /* AI Collaboration */
+  projectId?: string;
   references: SmartReferenceItem[];
   onToggleReference: (refId: string) => void;
+  sessions?: RequirementChatSession[];
+  activeSessionId?: string;
+  onSelectSession?: (sessionId: string) => void;
+  onCreateSession?: () => void;
   messages: AiChatMessage[];
   checkpoints?: DraftCheckpoint[];
   currentDraftSections?: readonly RequirementSection[];
@@ -162,8 +183,13 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
   locale = 'zh',
   activeTab,
   onTabChange,
+  projectId,
   references,
   onToggleReference,
+  sessions = [],
+  activeSessionId,
+  onSelectSession,
+  onCreateSession,
   messages,
   checkpoints = [],
   currentDraftSections,
@@ -207,6 +233,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
   const [replyInFlight, setReplyInFlight] = useState<AnnotationReplyDraft | null>(null);
   const [selectedPinIds, setSelectedPinIds] = useState<string[]>([]);
   const [selectedCommentIds, setSelectedCommentIds] = useState<string[]>([]);
+  const [previewRefItem, setPreviewRefItem] = useState<SmartReferenceItem | null>(null);
   const pendingPinBody = pinInput && pinInput.pin === pendingPin ? pinInput.body : '';
   const pinPending = pinInFlight !== null && pinInFlight === pendingPin;
   const replyDraft = storedReply?.scopeKey === annotationScopeKey ? storedReply : null;
@@ -349,11 +376,33 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
 
       {activeTab === 'ai' ? (
         <div className="wb-context-body wb-context-body--ai">
+          {sessions.length > 0 && onSelectSession && onCreateSession && (
+            <div className="wb-session-bar" aria-label={locale === 'en' ? 'Requirement chat sessions' : '需求会话切换'}>
+              <WorkbenchDropdown
+                ariaLabel={locale === 'en' ? 'Select session' : '选择会话'}
+                size="sm"
+                value={activeSessionId ?? sessions[0]?.id ?? ''}
+                options={sessions.map((s) => ({ value: s.id, label: s.title }))}
+                onChange={(val) => onSelectSession(val)}
+              />
+              <button
+                type="button"
+                className="wb-btn wb-btn-sm"
+                onClick={onCreateSession}
+                title={locale === 'en' ? 'Start a new conversation for this requirement' : '为当前需求开启新会话'}
+              >
+                <MessageSquarePlus size={13} aria-hidden="true" />
+                <span>{locale === 'en' ? 'New' : '新会话'}</span>
+              </button>
+            </div>
+          )}
+
           {references.length > 0 && (
             <details className="wb-smart-refs" aria-label={locale === 'en' ? 'Smart Prototype References' : '智能原型参考'}>
               <summary className="wb-smart-refs-head">
                 <span className="wb-smart-refs-title">
-                  {locale === 'en' ? 'Reference Templates' : 'AI 参考样板'}
+                  <Sparkles size={12} aria-hidden="true" />
+                  <span>{locale === 'en' ? 'Reference Templates' : 'AI 参考样板'}</span>
                 </span>
                 <span className="wb-chip wb-chip--subtle">
                   {locale === 'en'
@@ -368,33 +417,97 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
               </p>
               <div className="wb-smart-refs-list">
                 {references.map((item) => (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
-                    aria-pressed={item.selected}
                     className={`wb-smart-ref-card ${item.selected ? 'wb-smart-ref-card--selected' : ''}`}
-                    onClick={() => onToggleReference(item.id)}
                   >
-                    <div className="wb-smart-ref-top">
-                      <span className="wb-smart-ref-check" aria-hidden="true">
-                        {item.selected ? '✓' : '+'}
-                      </span>
-                      <span className="wb-smart-ref-name">{tr(item.title, locale)}</span>
-                      <span className="wb-chip wb-chip--subtle">
-                        {item.kind === 'template'
-                          ? locale === 'en'
-                            ? 'Template'
-                            : '标准模板'
-                          : locale === 'en'
-                            ? 'Similar'
-                            : '相似页面'}
-                      </span>
-                    </div>
-                    <p className="wb-smart-ref-reason">{tr(item.matchReason, locale)}</p>
-                  </button>
+                    <button
+                      type="button"
+                      aria-pressed={item.selected}
+                      className="wb-smart-ref-select-btn"
+                      onClick={() => onToggleReference(item.id)}
+                    >
+                      <div className="wb-smart-ref-top">
+                        <span className="wb-smart-ref-check" aria-hidden="true">
+                          {item.selected ? '✓' : '+'}
+                        </span>
+                        <span className="wb-smart-ref-name">{tr(item.title, locale)}</span>
+                        <span className="wb-chip wb-chip--subtle">
+                          {item.kind === 'template'
+                            ? locale === 'en'
+                              ? 'Template'
+                              : '标准模板'
+                            : locale === 'en'
+                              ? 'Similar'
+                              : '相似页面'}
+                        </span>
+                      </div>
+                      <p className="wb-smart-ref-reason">{tr(item.matchReason, locale)}</p>
+                    </button>
+                    <button
+                      type="button"
+                      className="wb-btn wb-btn-sm wb-smart-ref-preview-btn"
+                      onClick={() => setPreviewRefItem(item)}
+                      aria-label={locale === 'en' ? `Preview ${tr(item.title, locale)}` : `预览 ${tr(item.title, locale)}`}
+                    >
+                      <Eye size={12} aria-hidden="true" />
+                      <span>{locale === 'en' ? 'Preview' : '预览'}</span>
+                    </button>
+                  </div>
                 ))}
               </div>
             </details>
+          )}
+
+          {previewRefItem && (
+            <div className="wb-ref-preview-card" role="dialog" aria-label={tr(previewRefItem.title, locale)}>
+              <div className="wb-ref-preview-head">
+                <strong>{tr(previewRefItem.title, locale)}</strong>
+                <button
+                  type="button"
+                  className="wb-btn wb-btn-sm"
+                  onClick={() => setPreviewRefItem(null)}
+                >
+                  ×
+                </button>
+              </div>
+              {previewRefItem.kind !== 'template' && projectId && previewRefItem.title.en.endsWith('.html') ? (
+                <div className="wb-ref-preview-img-wrap">
+                  <img
+                    src={`/api/projects/${encodeURIComponent(projectId)}/prototype-thumbnail?file=${encodeURIComponent(previewRefItem.title.en)}`}
+                    alt={tr(previewRefItem.title, locale)}
+                    className="wb-ref-preview-img"
+                  />
+                </div>
+              ) : (
+                <div className="wb-ref-preview-wireframe">
+                  <div className="wb-ref-wf-bar" />
+                  <div className="wb-ref-wf-grid">
+                    <div className="wb-ref-wf-main" />
+                    <div className="wb-ref-wf-side" />
+                  </div>
+                </div>
+              )}
+              <p className="wb-smart-refs-hint">{tr(previewRefItem.matchReason, locale)}</p>
+              <div className="wb-ref-preview-foot">
+                <button
+                  type="button"
+                  className={`wb-btn wb-btn-sm ${previewRefItem.selected ? '' : 'wb-btn-primary'}`}
+                  onClick={() => {
+                    onToggleReference(previewRefItem.id);
+                    setPreviewRefItem((curr) => (curr ? { ...curr, selected: !curr.selected } : null));
+                  }}
+                >
+                  {previewRefItem.selected
+                    ? locale === 'en'
+                      ? 'Unselect Reference'
+                      : '取消勾选参考'
+                    : locale === 'en'
+                      ? 'Use as Reference'
+                      : '勾选为 AI 参考'}
+                </button>
+              </div>
+            </div>
           )}
 
           {unresolvedTotal > 0 && onTriageAnnotations && (
@@ -468,14 +581,52 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                       <time className="wb-chat-msg-time">{msg.createdAt}</time>
                     </header>
 
-                    {msg.role === 'assistant' ? (
-                      <div className="wb-chat-msg-text">
-                        <DocumentMarkdownBody
-                          content={formatWorkbenchChatText(msg.text)}
-                          sectionId={`chat-${msg.id}`}
-                        />
-                      </div>
-                    ) : (
+                    {msg.role === 'assistant' ? (() => {
+                      const cleaned = formatWorkbenchChatText(msg.text);
+                      const split = splitThinkingBlocks(cleaned);
+                      const thinkingText = msg.thinking || split.thinking;
+                      const steps = msg.agentSteps ?? [];
+                      return (
+                        <>
+                          {thinkingText && (
+                            <details className="wb-agent-fold">
+                              <summary className="wb-agent-fold-summary">
+                                {locale === 'en' ? 'Thinking process' : '思考过程'}
+                              </summary>
+                              <div className="wb-agent-fold-body">{thinkingText}</div>
+                            </details>
+                          )}
+                          {steps.length > 0 && (
+                            <details className="wb-agent-fold">
+                              <summary className="wb-agent-fold-summary">
+                                {locale === 'en'
+                                  ? `Execution steps · ${steps.length}`
+                                  : `执行记录 · ${steps.length} 步`}
+                              </summary>
+                              <div className="wb-agent-tool-list">
+                                {steps.map((step) => (
+                                  <div key={step.id} className={`wb-agent-tool-row is-${step.status}`}>
+                                    <span className="wb-agent-tool-verb">{step.verb}</span>
+                                    <code className="wb-agent-tool-target">{step.target}</code>
+                                    {typeof step.durationMs === 'number' && (
+                                      <span className="wb-agent-tool-dur">
+                                        {(step.durationMs / 1000).toFixed(1)}s
+                                      </span>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            </details>
+                          )}
+                          <div className="wb-chat-msg-text">
+                            <DocumentMarkdownBody
+                              content={split.body || cleaned}
+                              sectionId={`chat-${msg.id}`}
+                            />
+                          </div>
+                        </>
+                      );
+                    })() : (
                       <p className="wb-chat-msg-text">{msg.text}</p>
                     )}
 

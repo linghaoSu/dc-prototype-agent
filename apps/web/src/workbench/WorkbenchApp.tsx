@@ -18,6 +18,19 @@ import {
 } from '@open-design/contracts';
 import { Button } from '@open-design/components';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  CheckSquare,
+  Columns2,
+  FileText,
+  Monitor,
+  Package,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  PenTool,
+  Share2,
+} from 'lucide-react';
 import type { FeishuLinkStatus } from '@open-design/contracts';
 import { currentWorkspaceAccountGeneration, useWorkspaceContext } from '../collab/useWorkspaceContext';
 import { workspaceIdentityCacheKey } from '../collab/workspace-identity';
@@ -85,6 +98,10 @@ import {
   type PrototypeRightActionPayload,
 } from './components/PrototypeStage';
 import { ContextPanel, type PendingPinDraft } from './components/ContextPanel';
+import {
+  loadProjectRepoMapping,
+  resolveRepoForModule,
+} from './components/project-repo-mapping';
 import { computeRequirementSectionDiff } from './components/turn-diff';
 import { WorkbenchDropdown } from './components/WorkbenchDropdown';
 import { HandoffExportModal, ShareLinkModal, SketchEditorModal, type SketchSavePayload } from './components/WorkbenchTools';
@@ -556,6 +573,12 @@ function WorkbenchSurface({
   const [notices, setNotices] = useState<WorkbenchNotice[]>([]);
   const [featureTreeOpen, setFeatureTreeOpen] = useState(true);
   const [contextPanelOpen, setContextPanelOpen] = useState(true);
+  const [diffViewEnabled, setDiffViewEnabled] = useState(false);
+  const [sessionsByReq, setSessionsByReq] = useState<
+    Record<string, Array<{ id: string; title: string; conversationId: string | null; createdAt: string }>>
+  >({});
+  const [activeSessionIdByReq, setActiveSessionIdByReq] = useState<Record<string, string>>({});
+  const requirementDetailCacheRef = useRef<Map<string, typeof requirementDetail>>(new Map());
   const [connectionMode, setConnectionMode] = useState<'connecting' | 'live' | 'offline'>(
     skipRemoteHydration ? 'offline' : 'connecting',
   );
@@ -1159,9 +1182,14 @@ function WorkbenchSurface({
   const liveReqId = requirementRoute?.reqId;
   const liveVersion = requirementRoute?.version ?? 'draft';
   const isLiveReview = requirementRoute?.mode === 'review';
-  const currentDetail = requirementDetail?.item.projectId === liveProjectId
-    && requirementDetail.item.id === liveReqId && requirementDetail.version === liveVersion
-    ? requirementDetail : null;
+  const detailCacheKey =
+    liveProjectId && liveReqId ? `${liveProjectId}:${liveReqId}:${String(liveVersion)}` : null;
+  const currentDetail =
+    requirementDetail?.item.projectId === liveProjectId &&
+    requirementDetail.item.id === liveReqId &&
+    requirementDetail.version === liveVersion
+      ? requirementDetail
+      : (detailCacheKey ? (requirementDetailCacheRef.current.get(detailCacheKey) ?? null) : null);
 
   useEffect(() => {
     if (!liveProjectId || !liveReqId) return;
@@ -1178,11 +1206,16 @@ function WorkbenchSurface({
         ]);
         if (snapshot?.state === 'tampered') throw new Error('The stored version does not match its original checksum.');
         if (!signal.aborted) {
-          setRequirementDetail({
+          const nextDetail = {
             item: workbenchRequirementFromStatus(liveProjectId, status, draft.sections, snapshot),
             status,
             version: liveVersion,
-          });
+          };
+          requirementDetailCacheRef.current.set(
+            `${liveProjectId}:${liveReqId}:${String(liveVersion)}`,
+            nextDetail,
+          );
+          setRequirementDetail(nextDetail);
         }
       } catch (error) {
         if (!signal.aborted) {
@@ -1272,7 +1305,21 @@ function WorkbenchSurface({
     ?? projectRequirements.find((item) => item.id === liveReqId)
     ?? projectRequirements[0]
     ?? INITIAL_REQUIREMENTS[0]!;
-  const activeChatKey = skipRemoteHydration ? activeReq.id : `${activeReq.projectId}/${activeReq.id}`;
+  const baseChatKey = skipRemoteHydration ? activeReq.id : `${activeReq.projectId}/${activeReq.id}`;
+  const activeSessions = useMemo(() => {
+    const existing = sessionsByReq[baseChatKey];
+    if (existing && existing.length > 0) return existing;
+    return [
+      {
+        id: 'default',
+        title: isZh ? '默认会话' : 'Default session',
+        conversationId: null,
+        createdAt: '',
+      },
+    ];
+  }, [baseChatKey, isZh, sessionsByReq]);
+  const activeSessionId = activeSessionIdByReq[baseChatKey] ?? activeSessions[0]?.id ?? 'default';
+  const activeChatKey = activeSessionId === 'default' ? baseChatKey : `${baseChatKey}#${activeSessionId}`;
   useEffect(() => {
     if (!liveProjectId || !liveReqId || route.page !== 'requirement') return;
     const controller = new AbortController();
@@ -1619,6 +1666,10 @@ function WorkbenchSurface({
   function handleCreateTicket(draft: DevTicketDraft, provider: DevTicketProvider) {
     if (!skipRemoteHydration) {
       if (!liveProjectId || draft.reqId !== liveReqId) return;
+      const targetRepo =
+        provider === 'gitlab_issue'
+          ? resolveRepoForModule(loadProjectRepoMapping(liveProjectId), draft.moduleTag)
+          : null;
       void persistTicket(() => createWorkbenchTicket(liveProjectId, {
         reqId: draft.reqId,
         version: draft.version,
@@ -1627,6 +1678,7 @@ function WorkbenchSurface({
         title: draft.title[locale],
         titleI18n: draft.title,
         description: draft.description[locale],
+        ...(targetRepo ? { gitlabProjectId: targetRepo.projectId } : {}),
       }));
       return;
     }
@@ -2668,6 +2720,9 @@ function WorkbenchSurface({
         pins: projectPins,
         placing: pinPlacementMode,
         activePinId,
+        pendingPin: visiblePendingPin,
+        onSavePendingPin: handleSavePendingPin,
+        onCancelPendingPin: () => setPendingPin(null),
         onClosePin: () => setActivePinId(null),
         onReplyPin: handleReplyPin,
         onToggleResolvePin: handleToggleResolvePin,
@@ -2686,8 +2741,6 @@ function WorkbenchSurface({
             yPct: Math.min(100, Math.max(0, yPct)),
           });
           setPinPlacementMode(false);
-          setContextPanelOpen(true);
-          navigate({ ...route, contextTab: 'annotations' });
         },
         onSelectPin: (pin) => {
           setPendingPin(null);
@@ -3222,7 +3275,7 @@ function WorkbenchSurface({
         />
       ) : null}
 
-      {route.page === 'requirement' && !skipRemoteHydration && (!currentDetail || detailError) ? (
+      {route.page === 'requirement' && !skipRemoteHydration && (detailError || (!currentDetail && !requirementDetail)) ? (
         <section className="wb-stage-col" aria-live="polite">
           <p>{detailError ?? (!loadingProject && !liveProjectId
             ? (isZh ? '无法访问此项目的需求' : 'This project is unavailable')
@@ -3236,7 +3289,7 @@ function WorkbenchSurface({
         </section>
       ) : null}
 
-      {route.page === 'requirement' && (skipRemoteHydration || (currentDetail && !detailError)) ? (
+      {route.page === 'requirement' && (skipRemoteHydration || (!detailError && (currentDetail || requirementDetail))) ? (
         <div
           className={[
             'wb-3col',
@@ -3328,13 +3381,16 @@ function WorkbenchSurface({
                   aria-expanded={featureTreeOpen}
                   onClick={() => setFeatureTreeOpen((prev) => !prev)}
                 >
-                  {featureTreeOpen
-                    ? isZh
-                      ? '收起目录'
-                      : 'Hide Tree'
-                    : isZh
-                      ? '展开目录'
-                      : 'Show Tree'}
+                  {featureTreeOpen ? <PanelLeftClose size={13} aria-hidden="true" /> : <PanelLeftOpen size={13} aria-hidden="true" />}
+                  <span>
+                    {featureTreeOpen
+                      ? isZh
+                        ? '收起目录'
+                        : 'Hide Tree'
+                      : isZh
+                        ? '展开目录'
+                        : 'Show Tree'}
+                  </span>
                 </button>
                 <WorkbenchDropdown
                   ariaLabel={isZh ? '版本选择' : 'Version selector'}
@@ -3365,21 +3421,27 @@ function WorkbenchSurface({
                       className={`wb-btn wb-btn-sm ${activeMode === m ? 'wb-btn-primary' : ''}`}
                       onClick={() => navigate({ ...route, mode: m })}
                     >
-                      {m === 'document'
-                        ? isZh
-                          ? '文档'
-                          : 'Doc'
-                        : m === 'prototype'
-                          ? isZh
-                            ? '原型'
-                            : 'Prototype'
-                          : m === 'compare'
-                            ? isZh
-                              ? '对照'
-                              : 'Compare'
-                            : isZh
-                              ? '评审'
-                              : 'Review'}
+                      {m === 'document' ? (
+                        <>
+                          <FileText size={13} aria-hidden="true" />
+                          <span>{isZh ? '文档' : 'Doc'}</span>
+                        </>
+                      ) : m === 'prototype' ? (
+                        <>
+                          <Monitor size={13} aria-hidden="true" />
+                          <span>{isZh ? '原型' : 'Prototype'}</span>
+                        </>
+                      ) : m === 'compare' ? (
+                        <>
+                          <Columns2 size={13} aria-hidden="true" />
+                          <span>{isZh ? '对照' : 'Compare'}</span>
+                        </>
+                      ) : (
+                        <>
+                          <CheckSquare size={13} aria-hidden="true" />
+                          <span>{isZh ? '评审' : 'Review'}</span>
+                        </>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -3387,13 +3449,16 @@ function WorkbenchSurface({
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <button type="button" className="wb-btn wb-btn-sm" onClick={() => setSketchModalOpen(true)}>
-                  {isZh ? '草图' : 'Sketch'}
+                  <PenTool size={13} aria-hidden="true" />
+                  <span>{isZh ? '草图' : 'Sketch'}</span>
                 </button>
                 <button type="button" className="wb-btn wb-btn-sm" onClick={() => setHandoffModalOpen(true)}>
-                  {isZh ? '交付包' : 'Handoff'}
+                  <Package size={13} aria-hidden="true" />
+                  <span>{isZh ? '交付包' : 'Handoff'}</span>
                 </button>
                 <button type="button" className="wb-btn wb-btn-sm" onClick={() => setShareModalOpen(true)}>
-                  {isZh ? '分享链接' : 'Share'}
+                  <Share2 size={13} aria-hidden="true" />
+                  <span>{isZh ? '分享链接' : 'Share'}</span>
                 </button>
                 <button
                   type="button"
@@ -3401,16 +3466,25 @@ function WorkbenchSurface({
                   aria-expanded={contextPanelOpen}
                   onClick={() => setContextPanelOpen((prev) => !prev)}
                 >
-                  {contextPanelOpen
-                    ? isZh
-                      ? '收起面板'
-                      : 'Hide Panel'
-                    : isZh
-                      ? '展开 AI/批注'
-                      : 'AI & Notes'}
+                  {contextPanelOpen ? <PanelRightClose size={13} aria-hidden="true" /> : <PanelRightOpen size={13} aria-hidden="true" />}
+                  <span>
+                    {contextPanelOpen
+                      ? isZh
+                        ? '收起面板'
+                        : 'Hide Panel'
+                      : isZh
+                        ? '展开 AI/批注'
+                        : 'AI & Notes'}
+                  </span>
                 </button>
               </div>
             </div>
+
+            {!skipRemoteHydration && !currentDetail ? (
+              <div className="wb-stage-loading-bar" role="status" aria-live="polite">
+                {isZh ? '正在切换需求内容…' : 'Switching requirement…'}
+              </div>
+            ) : null}
 
             <div className="wb-scroll" style={{ flex: 1, minHeight: 0, padding: '2px 4px 12px' }}>
               {activeMode === 'document' ? (
@@ -3471,6 +3545,9 @@ function WorkbenchSurface({
                     navigate({ ...route, mode: 'prototype' });
                   }}
                   onOpenCompare={() => navigate({ ...route, mode: 'compare' })}
+                  diffViewEnabled={diffViewEnabled}
+                  onToggleDiffView={() => setDiffViewEnabled((prev) => !prev)}
+                  onOpenReview={() => navigate({ ...route, mode: 'review' })}
                   onSelectPrototypeScreen={(screenId) =>
                     navigate({ ...route, mode: 'prototype', screenId })
                   }
@@ -3562,6 +3639,28 @@ function WorkbenchSurface({
                   requirement={activeReq}
                   highlightedSectionId={highlightedDocSectionId}
                   linkedSourceLabel={linkedHighlight?.sourceLabel ?? null}
+                  screens={projectScreens}
+                  activeScreenId={activeScreen?.id ?? null}
+                  onSelectScreen={(screenId) => navigate({ ...route, screenId })}
+                  diffViewEnabled={diffViewEnabled}
+                  onToggleDiffView={() => setDiffViewEnabled((prev) => !prev)}
+                  turnDiff={(() => {
+                    if (activeVersion !== 'draft') return null;
+                    const msgs = chatByReq[activeChatKey] ?? [];
+                    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+                      if (msgs[i]?.turnDiff) return msgs[i]!.turnDiff!;
+                    }
+                    const cps = skipRemoteHydration
+                      ? checkpointStore[activeReq.id] ?? []
+                      : remoteCheckpoints?.projectId === activeReq.projectId &&
+                          remoteCheckpoints.reqId === activeReq.id
+                        ? remoteCheckpoints.items
+                        : [];
+                    const latestCp = cps.find((c) => !c.rolledBack && c.sections.length > 0);
+                    if (!latestCp) return null;
+                    const diff = computeRequirementSectionDiff(latestCp.sections, activeReq.draftSections, locale);
+                    return diff.sections.length > 0 ? diff : null;
+                  })()}
                   onHighlightFromDoc={(secId) => {
                     setHighlightedDocSectionId(secId);
                     setLinkedHighlight({
@@ -3666,9 +3765,15 @@ function WorkbenchSurface({
                   }}
                   ticketDrafts={activeTicketDrafts}
                   devTickets={activeDevTickets}
+                  repoMapping={loadProjectRepoMapping(activeProject.id)}
                   onCreateDevTicket={handleCreateTicket}
                   onPushDevTicketStatus={handleSyncTicket}
                   onPullDevTicketStatus={handleSyncTicket}
+                  onPullAllDevTickets={() => {
+                    for (const t of activeDevTickets) {
+                      handleSyncTicket(t.id);
+                    }
+                  }}
                 />
               ) : null}
             </div>
@@ -3679,8 +3784,29 @@ function WorkbenchSurface({
               <ContextPanel
                 key={activeChatKey}
                 locale={locale}
+                projectId={activeProject.id}
                 activeTab={activeContextTab}
                 onTabChange={(tab) => navigate({ ...route, contextTab: tab })}
+                sessions={activeSessions}
+                activeSessionId={activeSessionId}
+                onSelectSession={(sid) =>
+                  setActiveSessionIdByReq((prev) => ({ ...prev, [baseChatKey]: sid }))
+                }
+                onCreateSession={() => {
+                  const nextIdx = activeSessions.length + 1;
+                  const newId = `sess_${Date.now().toString(36)}`;
+                  const nextList = [
+                    ...activeSessions,
+                    {
+                      id: newId,
+                      title: isZh ? `会话 ${nextIdx}` : `Session ${nextIdx}`,
+                      conversationId: null,
+                      createdAt: new Date().toISOString().slice(0, 10),
+                    },
+                  ];
+                  setSessionsByReq((prev) => ({ ...prev, [baseChatKey]: nextList }));
+                  setActiveSessionIdByReq((prev) => ({ ...prev, [baseChatKey]: newId }));
+                }}
                 references={smartReferences}
                 onToggleReference={(refId) => {
                   setSelectedRefIdsByReq((prev) => {
@@ -3721,7 +3847,7 @@ function WorkbenchSurface({
                     navigate({ ...route, mode: 'prototype', contextTab: 'annotations' });
                   }
                 }}
-                pendingPin={visiblePendingPin}
+                pendingPin={livePrototypeStage ? null : visiblePendingPin}
                 annotationScopeKey={annotationScopeKey}
                 onSavePendingPin={handleSavePendingPin}
                 onCancelPendingPin={() => setPendingPin(null)}

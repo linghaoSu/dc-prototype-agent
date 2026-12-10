@@ -648,21 +648,23 @@ export class FeishuDocService {
     }
   }
 
-  private readView(doc: DocRef, blocks: FeishuBlock[]): DocRead & { index: Map<string, FeishuBlock>; top: string[]; full: Section[] } {
+  private readView(doc: DocRef, blocks: FeishuBlock[]): DocRead & { index: Map<string, FeishuBlock>; top: string[]; full: Section[]; duplicateStatusIds: string[] } {
     const index = indexBlocks(blocks);
     const root = index.get(doc.docToken) ?? blocks.find((b) => b.block_type === BLOCK.page);
     const top = root?.children ?? [];
-    const { sections, statusId } = sectionize(index, top);
+    const { sections, statusId, duplicateStatusIds } = sectionize(index, top);
+    const ignoredStatusIds = new Set<string>([...(statusId ? [statusId] : []), ...duplicateStatusIds]);
     return {
       doc,
       revision: doc.revision,
-      markdown: renderBlocks(index, top.filter((id) => id !== statusId)),
+      markdown: renderBlocks(index, top.filter((id) => !ignoredStatusIds.has(id))),
       sections: sections.map(({ key, headingBlockId, heading, level, fp }) => ({ key, headingBlockId, heading, level, fp })),
       statusBlockId: statusId,
       blockCount: blocks.length,
       index,
       top,
       full: sections,
+      duplicateStatusIds,
     };
   }
 
@@ -1077,6 +1079,9 @@ export class FeishuDocService {
       const old = existing.children?.length ?? 0;
       await this.insert(s, doc.docToken, statusBlockId, old, lines.map((b) => b.block_id), all, token, pinned.revision);
       await this.deleteRange(s, doc.docToken, statusBlockId, 0, old, pinned.revision);
+      if (view.duplicateStatusIds.length > 0) {
+        await this.deleteRange(s, doc.docToken, doc.docToken, 1, 1 + view.duplicateStatusIds.length, pinned.revision);
+      }
     } else {
       const callout: FeishuBlock = { block_id: 'st_callout', block_type: BLOCK.callout, callout: { background_color: input.state === 'confirmed' ? 4 : 5, emoji_id: input.state === 'confirmed' ? 'white_check_mark' : 'memo' }, children: lines.map((b) => b.block_id) };
       all.set(callout.block_id, callout);
