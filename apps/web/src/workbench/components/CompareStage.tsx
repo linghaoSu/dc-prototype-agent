@@ -2,6 +2,7 @@ import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Columns2, GitCompareArrows, LayoutGrid } from 'lucide-react';
 import { DocumentMarkdownBody } from './DocumentMarkdownBody';
+import { splitSectionIntoSubblocks, type SectionGranularity } from './subblocks';
 import type {
   LocalizedText,
   PrototypeScreen,
@@ -91,7 +92,21 @@ export function CompareStage({
   className,
 }: CompareStageProps): ReactElement {
   const [internalDocSectionId, setInternalDocSectionId] = useState<string | null>(null);
+  const [selectedSubblockId, setSelectedSubblockId] = useState<string | null>(null);
+  const [granularityBySection, setGranularityBySection] = useState<
+    Record<string, 'auto' | SectionGranularity>
+  >({});
   const [hoveredSectionId, setHoveredSectionId] = useState<string | null>(null);
+
+  const cycleGranularity = (sectionId: string, current: 'auto' | SectionGranularity) => {
+    const next: SectionGranularity =
+      current === 'auto' || current === 'subheading'
+        ? 'block'
+        : current === 'block'
+          ? 'section'
+          : 'subheading';
+    setGranularityBySection((prev) => ({ ...prev, [sectionId]: next }));
+  };
   const [allStatesExpanded, setAllStatesExpanded] = useState(false);
   const [leftWidthPct, setLeftWidthPct] = useState<number>(() => {
     try {
@@ -315,6 +330,22 @@ export function CompareStage({
                       {isHighlightedFromProto && (
                         <span className="wb-link-dot" aria-hidden="true" />
                       )}
+                      <button
+                        type="button"
+                        className="wb-granularity-btn"
+                        title={locale === 'en' ? 'Switch split granularity' : '切换本章节拆分粒度（子节 / 块级 / 整章）'}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          cycleGranularity(section.id, granularityBySection[section.id] ?? 'auto');
+                        }}
+                      >
+                        {(() => {
+                          const g = granularityBySection[section.id] ?? 'auto';
+                          if (g === 'block') return locale === 'en' ? 'Block' : '按块';
+                          if (g === 'section') return locale === 'en' ? 'Whole' : '整章';
+                          return locale === 'en' ? 'Sub' : '按子节';
+                        })()}
+                      </button>
                     </div>
                     {diffViewEnabled && sectionDiff && sectionDiff.lines.length > 0 && (
                       <div className="wb-turn-diff wb-turn-diff--doc">
@@ -334,7 +365,43 @@ export function CompareStage({
                       </div>
                     )}
                     <div className="wb-compare-section-body">
-                      <DocumentMarkdownBody content={bodyText} sectionId={`cmp-${section.id}`} />
+                      {(() => {
+                        const subblocks = splitSectionIntoSubblocks(
+                          bodyText,
+                          `cmp-${section.id}`,
+                          granularityBySection[section.id] ?? 'auto',
+                        );
+                        if (subblocks.length === 0) {
+                          return <DocumentMarkdownBody content={bodyText} sectionId={`cmp-${section.id}`} />;
+                        }
+                        return (
+                          <div className="wb-subblock-list">
+                            {subblocks.map((sub) => (
+                              <div
+                                key={sub.id}
+                                className={`wb-subblock${selectedSubblockId === sub.id ? ' is-selected' : ''}`}
+                                data-subblock-id={sub.id}
+                                onClick={(event) => {
+                                  if ((event.target as HTMLElement | null)?.closest('a')) return;
+                                  event.stopPropagation();
+                                  setSelectedSubblockId(sub.id);
+                                  handleSelectSection();
+                                }}
+                              >
+                                {sub.title && (
+                                  <div className="wb-subblock-head">
+                                    <span className="wb-subblock-anchor">#{sub.anchorCode}</span>
+                                    <strong className="wb-subblock-title">{sub.title}</strong>
+                                  </div>
+                                )}
+                                {sub.body && (
+                                  <DocumentMarkdownBody content={sub.body} sectionId={sub.id} />
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 </article>

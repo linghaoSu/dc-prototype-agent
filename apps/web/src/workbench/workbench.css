@@ -5239,6 +5239,155 @@ dialog.wb-modal--share::backdrop {
   font-size: 12px;
 }
 
+.wb-granularity-btn {
+  margin-left: auto;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.wb-granularity-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.wb-subblock-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wb-subblock {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wb-subblock:hover,
+.wb-subblock.is-selected {
+  border-color: var(--green-border);
+  background: var(--brand-surface);
+}
+
+.wb-subblock-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.wb-subblock-anchor {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text-soft);
+}
+
+.wb-subblock:hover .wb-subblock-anchor,
+.wb-subblock.is-selected .wb-subblock-anchor {
+  background: var(--brand);
+  color: var(--bg);
+}
+
+.wb-subblock-title {
+  font-size: 12.5px;
+  color: var(--text-strong);
+}
+
+.wb-flow-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.wb-flow-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 310px;
+  gap: 12px;
+  align-items: start;
+}
+
+.wb-flow-node-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.wb-flow-card {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.wb-flow-card:hover,
+.wb-flow-card.is-selected {
+  border-color: var(--green-border);
+  background: var(--brand-surface);
+}
+
+.wb-flow-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.wb-flow-card-io {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+}
+
+.wb-flow-inspector {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wb-flow-ins-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wb-flow-ins-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wb-userflow-node-bind {
+  margin-top: 4px;
+}
+
 .wb-live-prototype-viewport,
 .wb-live-prototype-frame-size {
   display: flex;

@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
 import { GitCompareArrows, Lock } from 'lucide-react';
 import { DocumentMarkdownBody } from './DocumentMarkdownBody';
+import { splitSectionIntoSubblocks, type SectionGranularity } from './subblocks';
 import type {
   FeishuCommentItem,
   FeishuGateSummary,
@@ -38,6 +39,7 @@ export interface DocumentStageProps {
   onOpenReview?: () => void;
   onAiCompletePrd?: (missingKeys: PrdCheckKey[]) => void;
   onGeneratePrototype?: () => void;
+  generatePrototypeBusy?: boolean;
   onToggleReference?: (refId: string) => void;
   onOpenCompare?: () => void;
   onSelectPrototypeScreen?: (screenId: string) => void;
@@ -89,6 +91,7 @@ export function DocumentStage({
   onOpenReview,
   onAiCompletePrd,
   onGeneratePrototype,
+  generatePrototypeBusy = false,
   onToggleReference,
   onOpenCompare,
   onSelectPrototypeScreen,
@@ -100,6 +103,19 @@ export function DocumentStage({
   className,
 }: DocumentStageProps): ReactElement {
   const [refScopeFilter, setRefScopeFilter] = useState<'all' | SmartReferenceScope>('all');
+  const [granularityBySection, setGranularityBySection] = useState<
+    Record<string, 'auto' | SectionGranularity>
+  >({});
+
+  const cycleGranularity = (sectionId: string, current: 'auto' | SectionGranularity) => {
+    const next: SectionGranularity =
+      current === 'auto' || current === 'subheading'
+        ? 'block'
+        : current === 'block'
+          ? 'section'
+          : 'subheading';
+    setGranularityBySection((prev) => ({ ...prev, [sectionId]: next }));
+  };
 
   const visibleSmartRefs = useMemo(() => {
     if (refScopeFilter === 'all') return smartReferences;
@@ -282,9 +298,16 @@ export function DocumentStage({
               <button
                 type="button"
                 className="wb-btn-ai-inline"
+                disabled={generatePrototypeBusy}
                 onClick={() => onGeneratePrototype()}
               >
-                {locale === 'en' ? 'Generate Prototype' : '基于文档生成原型'}
+                {generatePrototypeBusy
+                  ? locale === 'en'
+                    ? 'Generating Prototype…'
+                    : '正在生成原型…'
+                  : locale === 'en'
+                    ? 'Generate Prototype'
+                    : '基于文档生成原型'}
               </button>
             )}
             <button
@@ -391,6 +414,22 @@ export function DocumentStage({
                         : `${activeComments.length} 条未解决评论`}
                     </span>
                   )}
+                  <button
+                    type="button"
+                    className="wb-granularity-btn"
+                    title={locale === 'en' ? 'Switch split granularity for this section' : '切换本章节拆分粒度（子节 / 块级 / 整章）'}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      cycleGranularity(section.id, granularityBySection[section.id] ?? 'auto');
+                    }}
+                  >
+                    {(() => {
+                      const g = granularityBySection[section.id] ?? 'auto';
+                      if (g === 'block') return locale === 'en' ? 'Block' : '按块';
+                      if (g === 'section') return locale === 'en' ? 'Whole' : '整章';
+                      return locale === 'en' ? 'Sub' : '按子节';
+                    })()}
+                  </button>
                 </div>
 
                 {sectionDiff && sectionDiff.lines.length > 0 && (
@@ -428,7 +467,33 @@ export function DocumentStage({
                 )}
 
                 <div className="wb-doc-section-body">
-                  <DocumentMarkdownBody content={sectionContent} sectionId={section.id} />
+                  {(() => {
+                    const subblocks = splitSectionIntoSubblocks(
+                      sectionContent,
+                      section.id,
+                      granularityBySection[section.id] ?? 'auto',
+                    );
+                    if (subblocks.length === 0) {
+                      return <DocumentMarkdownBody content={sectionContent} sectionId={section.id} />;
+                    }
+                    return (
+                      <div className="wb-subblock-list">
+                        {subblocks.map((sub) => (
+                          <div key={sub.id} className="wb-subblock" data-subblock-id={sub.id}>
+                            {sub.title && (
+                              <div className="wb-subblock-head">
+                                <span className="wb-subblock-anchor">#{sub.anchorCode}</span>
+                                <strong className="wb-subblock-title">{sub.title}</strong>
+                              </div>
+                            )}
+                            {sub.body && (
+                              <DocumentMarkdownBody content={sub.body} sectionId={sub.id} />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {section.keywords && section.keywords.length > 0 && (
