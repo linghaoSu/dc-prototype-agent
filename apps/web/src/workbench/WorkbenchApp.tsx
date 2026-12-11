@@ -553,6 +553,11 @@ function WorkbenchSurface({
   const [treeFilter, setTreeFilter] = useState<FeatureTreeFilter>('all');
   const [linkedHighlight, setLinkedHighlight] = useState<LinkedHighlightState | null>(null);
   const [highlightedDocSectionId, setHighlightedDocSectionId] = useState<string | null>(null);
+  const [highlightedSubblock, setHighlightedSubblock] = useState<{
+    sectionId: string;
+    title: string;
+    body: string;
+  } | null>(null);
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [activePinId, setActivePinId] = useState<string | null>(null);
 
@@ -2784,15 +2789,17 @@ function WorkbenchSurface({
     if (activeMode !== 'compare' || !highlightedDocSectionId) return null;
     const sec = activeVersionSections.find((s) => s.id === highlightedDocSectionId);
     if (!sec) return null;
-    const title = sec.title[locale] || sec.key || sec.id;
-    const bodyHeadings = (sec.body[locale] ?? '')
+    const subMatch = highlightedSubblock && highlightedSubblock.sectionId === sec.id ? highlightedSubblock : null;
+    const title = subMatch?.title || sec.title[locale] || sec.key || sec.id;
+    const sourceText = subMatch ? `${subMatch.title}\n${subMatch.body}` : (sec.body[locale] ?? '');
+    const bodyHeadings = sourceText
       .split('\n')
       .map((line) => line.replace(/^#+\s*/, '').replace(/^[-*]\s*/, '').split(/[：:]/)[0]?.trim() ?? '')
       .filter((t) => t.length >= 2 && t.length <= 24)
       .slice(0, 8);
-    const keywords = Array.from(new Set([...(sec.keywords ?? []), ...bodyHeadings]));
+    const keywords = Array.from(new Set([...(subMatch ? [] : (sec.keywords ?? [])), ...bodyHeadings]));
     return { sectionId: sec.id, title, keywords };
-  }, [activeMode, highlightedDocSectionId, activeVersionSections, locale]);
+  }, [activeMode, highlightedDocSectionId, highlightedSubblock, activeVersionSections, locale]);
 
   const handleSelectPrototypeRegion = useCallback((info: { sectionId: string; heading: string; text: string }) => {
     if (!activeVersionSections.length) return;
@@ -2867,6 +2874,15 @@ function WorkbenchSurface({
         onReplyPin: handleReplyPin,
         onToggleResolvePin: handleToggleResolvePin,
         onDeletePin: handleDeletePin,
+        onFixPinWithAi: (pin) => {
+          const repliesText = (pin.replies ?? []).map((r) => `- ${r.author}: ${r.body}`).join('\n');
+          const prompt = isZh
+            ? `请根据原型画布图钉 #${pin.pinNumber}（页面 ${pin.screenId}，位置 ${Math.round(pin.xPct)}%, ${Math.round(pin.yPct)}%）的批注修改原型：\n${pin.body}${repliesText ? `\n补充讨论：\n${repliesText}` : ''}`
+            : `Please update the prototype based on pin #${pin.pinNumber} on ${pin.screenId} (${Math.round(pin.xPct)}%, ${Math.round(pin.yPct)}%):\n${pin.body}${repliesText ? `\nReplies:\n${repliesText}` : ''}`;
+          setContextPanelOpen(true);
+          navigate({ ...route, contextTab: 'ai' });
+          void handleSendChatMessage(prompt, { modeOverride: 'design' });
+        },
         onTogglePinPlacement: () => {
           setPinPlacementMode((previous) => !previous);
           setPendingPin(null);
@@ -3872,17 +3888,19 @@ function WorkbenchSurface({
                     const diff = computeRequirementSectionDiff(latestCp.sections, activeReq.draftSections, locale);
                     return diff.sections.length > 0 ? diff : null;
                   })()}
-                  onHighlightFromDoc={(secId) => {
+                  onHighlightFromDoc={(secId, subblock) => {
                     setHighlightedDocSectionId(secId);
+                    setHighlightedSubblock(subblock ? { sectionId: secId, title: subblock.title, body: subblock.body } : null);
                     setLinkedHighlight({
                       reqId: activeReq.id,
                       sectionId: secId,
                       screenId: activeScreen?.id,
-                      sourceLabel: isZh ? '文档章节联动' : 'From PRD section',
+                      sourceLabel: subblock?.title || (isZh ? '文档章节联动' : 'From PRD section'),
                     });
                   }}
                   onClearHighlight={() => {
                     setHighlightedDocSectionId(null);
+                    setHighlightedSubblock(null);
                     setLinkedHighlight(null);
                   }}
                   renderPrototypePane={(ctx) => livePrototypeStage ?? (
@@ -4094,6 +4112,15 @@ function WorkbenchSurface({
                 }}
                 onToggleResolvePin={handleToggleResolvePin}
                 onDeletePin={handleDeletePin}
+                onFixPinWithAi={(pin) => {
+                  const repliesText = (pin.replies ?? []).map((r) => `- ${r.author}: ${r.body}`).join('\n');
+                  const prompt = isZh
+                    ? `请根据原型画布图钉 #${pin.pinNumber}（页面 ${pin.screenId}，位置 ${Math.round(pin.xPct)}%, ${Math.round(pin.yPct)}%）的批注修改原型：\n${pin.body}${repliesText ? `\n补充讨论：\n${repliesText}` : ''}`
+                    : `Please update the prototype based on pin #${pin.pinNumber} on ${pin.screenId} (${Math.round(pin.xPct)}%, ${Math.round(pin.yPct)}%):\n${pin.body}${repliesText ? `\nReplies:\n${repliesText}` : ''}`;
+                  setContextPanelOpen(true);
+                  navigate({ ...route, contextTab: 'ai' });
+                  void handleSendChatMessage(prompt, { modeOverride: 'design' });
+                }}
                 onReplyPin={skipRemoteHydration ? undefined : handleReplyPin}
                 onBatchSendToAi={handleBatchSendToAi}
               />
@@ -4117,9 +4144,11 @@ function WorkbenchSurface({
       <HandoffExportModal
         open={handoffModalOpen}
         locale={locale}
+        {...(liveWorkbenchProjectId ? { liveProjectId: liveWorkbenchProjectId } : {})}
         project={activeProject}
         requirement={activeReq}
         screens={projectScreens}
+        devTickets={activeDevTickets}
         version={activeVersion}
         boundPrototypeData={boundPrototypeDataForVersion}
         onClose={() => setHandoffModalOpen(false)}

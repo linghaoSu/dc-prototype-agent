@@ -32,6 +32,7 @@ interface PrototypeAnnotations {
   onReplyPin: (pinId: string, message: string) => Promise<boolean>;
   onToggleResolvePin: (pinId: string) => void | Promise<boolean>;
   onDeletePin?: (pinId: string) => void | Promise<boolean>;
+  onFixPinWithAi?: (pin: LayerPinAnnotation) => void;
 }
 
 interface LivePrototypeStageProps {
@@ -139,9 +140,10 @@ interface LivePinThreadProps {
   onReply: PrototypeAnnotations['onReplyPin'];
   onToggleResolve: PrototypeAnnotations['onToggleResolvePin'];
   onDelete?: PrototypeAnnotations['onDeletePin'];
+  onFixWithAi?: PrototypeAnnotations['onFixPinWithAi'];
 }
 
-function LivePinThread({ pin, locale, onClose, onReply, onToggleResolve, onDelete }: LivePinThreadProps) {
+function LivePinThread({ pin, locale, onClose, onReply, onToggleResolve, onDelete, onFixWithAi }: LivePinThreadProps) {
   const isZh = locale === 'zh';
   const [reply, setReply] = useState('');
   const [pending, setPending] = useState(false);
@@ -198,6 +200,19 @@ function LivePinThread({ pin, locale, onClose, onReply, onToggleResolve, onDelet
           onChange={(event) => setReply(event.target.value)}
         />
         <div className="wb-pin-popover-actions">
+          {onFixWithAi && (
+            <button
+              type="button"
+              className="wb-btn wb-btn--xs wb-btn-brand"
+              disabled={pending}
+              onClick={() => {
+                onFixWithAi(pin);
+                onClose();
+              }}
+            >
+              {isZh ? '✨ 让 AI 按此修改' : '✨ Fix with AI'}
+            </button>
+          )}
           {onDelete && (
             <button
               type="button"
@@ -425,7 +440,8 @@ export function LivePrototypeStage({
               })}
               {activePin && annotations ? (
                 <LivePinThread key={`${annotations.scopeKey}/${activePin.id}`} pin={activePin} locale={locale} onClose={annotations.onClosePin}
-                  onReply={annotations.onReplyPin} onToggleResolve={annotations.onToggleResolvePin} onDelete={annotations.onDeletePin} />
+                  onReply={annotations.onReplyPin} onToggleResolve={annotations.onToggleResolvePin} onDelete={annotations.onDeletePin}
+                  onFixWithAi={annotations.onFixPinWithAi} />
               ) : null}
               {annotations?.pendingPin &&
               annotations.pendingPin.screenId === screen.id &&

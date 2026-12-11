@@ -3,9 +3,12 @@ import { GitBranch, LayoutGrid, Workflow } from 'lucide-react';
 import { OverviewDagreFlow } from '../components/OverviewDagreFlow';
 import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
 import {
+  fetchProjectRepoMapping,
   loadProjectRepoMapping,
+  persistProjectRepoMapping,
   resolveRepoForModule,
-  saveProjectRepoMapping,
+  searchGitLabRepos,
+  type GitLabRepoSearchHit,
   type ProjectRepoMapping,
   type QaRepoMode,
 } from '../components/project-repo-mapping';
@@ -245,6 +248,11 @@ export function ProjectOverviewView({
     repoMapping.qa ? String(repoMapping.qa.projectId) : '',
   );
   const [qaLabelInput, setQaLabelInput] = useState(() => repoMapping.qa?.label ?? '');
+  const [repoSearchQuery, setRepoSearchQuery] = useState('');
+  const [repoSearchTarget, setRepoSearchTarget] = useState<'frontend' | 'backend' | 'qa'>('frontend');
+  const [repoSearchHits, setRepoSearchHits] = useState<GitLabRepoSearchHit[]>([]);
+  const [searchingRepos, setSearchingRepos] = useState(false);
+
   useEffect(() => {
     const loaded = loadProjectRepoMapping(project.id);
     setRepoMapping(loaded);
@@ -255,7 +263,23 @@ export function ProjectOverviewView({
     setQaModeInput(loaded.qaMode);
     setQaIdInput(loaded.qa ? String(loaded.qa.projectId) : '');
     setQaLabelInput(loaded.qa?.label ?? '');
-  }, [project.id]);
+    if (!liveProjectId) return;
+    let cancelled = false;
+    void fetchProjectRepoMapping(liveProjectId).then((remote) => {
+      if (cancelled || !remote) return;
+      setRepoMapping(remote);
+      setFeIdInput(remote.frontend ? String(remote.frontend.projectId) : '');
+      setFeLabelInput(remote.frontend?.label ?? '');
+      setBeIdInput(remote.backend ? String(remote.backend.projectId) : '');
+      setBeLabelInput(remote.backend?.label ?? '');
+      setQaModeInput(remote.qaMode);
+      setQaIdInput(remote.qa ? String(remote.qa.projectId) : '');
+      setQaLabelInput(remote.qa?.label ?? '');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, liveProjectId]);
   const [spaceNameInput, setSpaceNameInput] = useState(
     project.feishuTarget?.spaceName ?? (isZh ? '产研知识库' : 'Product Space'),
   );
@@ -515,6 +539,79 @@ export function ProjectOverviewView({
 
       {editingRepos && (
         <div className="wb-panel-card">
+          {liveProjectId && (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10, flexWrap: 'wrap' }}>
+              <WorkbenchDropdown
+                ariaLabel={isZh ? '填充目标槽位' : 'Fill target slot'}
+                size="sm"
+                value={repoSearchTarget}
+                options={[
+                  { value: 'frontend', label: isZh ? '搜仓填充：前端仓库' : 'Fill: Frontend' },
+                  { value: 'backend', label: isZh ? '搜仓填充：后端仓库' : 'Fill: Backend' },
+                  { value: 'qa', label: isZh ? '搜仓填充：QA 仓库' : 'Fill: QA' },
+                ]}
+                onChange={(val) => setRepoSearchTarget(val as 'frontend' | 'backend' | 'qa')}
+              />
+              <input
+                className="wb-input"
+                style={{ flex: 1, minWidth: 180 }}
+                placeholder={isZh ? '输入 GitLab 仓库名搜索（无需手填数字 ID）…' : 'Search GitLab repository by name…'}
+                value={repoSearchQuery}
+                onChange={(e) => setRepoSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    setSearchingRepos(true);
+                    void searchGitLabRepos(repoSearchQuery).then((hits) => {
+                      setRepoSearchHits(hits);
+                      setSearchingRepos(false);
+                    });
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="wb-btn wb-btn-sm"
+                disabled={searchingRepos}
+                onClick={() => {
+                  setSearchingRepos(true);
+                  void searchGitLabRepos(repoSearchQuery).then((hits) => {
+                    setRepoSearchHits(hits);
+                    setSearchingRepos(false);
+                  });
+                }}
+              >
+                {searchingRepos ? (isZh ? '搜索中…' : 'Searching…') : (isZh ? '搜索 GitLab 仓库' : 'Search GitLab')}
+              </button>
+            </div>
+          )}
+          {repoSearchHits.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+              {repoSearchHits.map((hit) => (
+                <button
+                  key={hit.projectId}
+                  type="button"
+                  className="wb-btn wb-btn-sm"
+                  onClick={() => {
+                    if (repoSearchTarget === 'frontend') {
+                      setFeIdInput(String(hit.projectId));
+                      setFeLabelInput(hit.label);
+                    } else if (repoSearchTarget === 'backend') {
+                      setBeIdInput(String(hit.projectId));
+                      setBeLabelInput(hit.label);
+                    } else {
+                      setQaModeInput('custom');
+                      setQaIdInput(String(hit.projectId));
+                      setQaLabelInput(hit.label);
+                    }
+                    setRepoSearchHits([]);
+                  }}
+                >
+                  {hit.label} (#{hit.projectId})
+                </button>
+              ))}
+            </div>
+          )}
           <div className="wb-repo-mapping-grid">
             <div className="wb-repo-mapping-col">
               <span className="wb-field-label">{isZh ? 'FRONTEND 前端仓库' : 'Frontend Repo'}</span>
@@ -611,7 +708,7 @@ export function ProjectOverviewView({
                   qaMode: qaModeInput,
                   qa: qaModeInput === 'custom' ? parseEntry(qaIdInput, qaLabelInput) : null,
                 };
-                saveProjectRepoMapping(project.id, next);
+                void persistProjectRepoMapping(liveProjectId ?? project.id, next);
                 setRepoMapping(next);
                 setEditingRepos(false);
               }}

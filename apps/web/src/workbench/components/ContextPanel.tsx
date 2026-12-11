@@ -250,6 +250,7 @@ export interface ContextPanelProps {
   onReplyComment: (commentId: string, body: string) => void | Promise<boolean>;
   onToggleResolvePin: (pinId: string) => void;
   onDeletePin?: (pinId: string) => void | Promise<boolean>;
+  onFixPinWithAi?: (pin: LayerPinAnnotation) => void;
   onReplyPin?: (pinId: string, body: string) => void | Promise<boolean>;
   onBatchSendToAi?: (payload: { pinIds: string[]; commentIds: string[] }) => void;
 }
@@ -330,6 +331,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
   onReplyComment,
   onToggleResolvePin,
   onDeletePin,
+  onFixPinWithAi,
   onReplyPin,
   onBatchSendToAi,
 }) => {
@@ -1234,6 +1236,15 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                             onClick={() => toggleReply(replyKey)}
                           >
                             {locale === 'en' ? 'Reply' : '回复'}
+                          </button>
+                        )}
+                        {onFixPinWithAi && (
+                          <button
+                            type="button"
+                            className="wb-btn wb-btn--xs wb-btn-brand"
+                            onClick={() => onFixPinWithAi(pin)}
+                          >
+                            {locale === 'en' ? '✨ Fix with AI' : '✨ 让 AI 按此修改'}
                           </button>
                         )}
                         {onDeletePin && (

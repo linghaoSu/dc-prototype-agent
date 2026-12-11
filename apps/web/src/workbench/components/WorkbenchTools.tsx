@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  DevTicketItem,
   LocalizedText,
   ProjectSummary,
   PrototypeScreen,
@@ -336,9 +337,11 @@ export interface HandoffExportResult {
 export interface HandoffExportModalProps {
   open: boolean;
   locale?: WorkbenchLocale;
+  liveProjectId?: string;
   project: ProjectSummary | null;
   requirement: RequirementItem | null;
   screens: PrototypeScreen[];
+  devTickets?: readonly DevTicketItem[];
   version: VersionSelector;
   boundPrototypeData?: Record<string, Record<string, unknown>>;
   onClose: () => void;
@@ -547,15 +550,18 @@ function buildWireframeHtml(
 export const HandoffExportModal: React.FC<HandoffExportModalProps> = ({
   open,
   locale = 'zh',
+  liveProjectId,
   project,
   requirement,
   screens,
+  devTickets = [],
   version,
   boundPrototypeData,
   onClose,
   onExportComplete,
 }) => {
   const [lastResult, setLastResult] = useState<HandoffExportResult | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   const bundleEntries = useMemo<HandoffBundleEntry[]>(() => {
     const versionLabel = version === 'draft' ? 'draft' : `v${version}`;
@@ -603,6 +609,45 @@ export const HandoffExportModal: React.FC<HandoffExportModalProps> = ({
       },
     ];
 
+    if (requirement) {
+      const sections = activeSnapshot?.sections ?? requirement.draftSections;
+      const prdMd = [
+        `# ${requirement.title[locale] || requirement.title.zh}`,
+        '',
+        requirement.feishuUrl ? `> 飞书需求文档: ${requirement.feishuUrl}` : '',
+        '',
+        ...sections.flatMap((sec) => [
+          `## ${sec.title[locale] || sec.title.zh || sec.key}`,
+          '',
+          sec.body[locale] || sec.body.zh || '',
+          '',
+        ]),
+      ].join('\n');
+      entries.push({
+        path: `prd/${requirement.id}.md`,
+        content: prdMd,
+      });
+    }
+
+    if (devTickets.length > 0) {
+      entries.push({
+        path: 'dev-tickets.json',
+        content: JSON.stringify(
+          devTickets.map((t) => ({
+            id: t.id,
+            moduleTag: t.moduleTag,
+            title: t.title,
+            status: t.status,
+            provider: t.provider,
+            externalId: t.externalId,
+            url: t.url,
+          })),
+          null,
+          2,
+        ),
+      });
+    }
+
     for (const screen of screens) {
       const overrides =
         boundPrototypeData?.[screen.id] ??
@@ -631,7 +676,7 @@ export const HandoffExportModal: React.FC<HandoffExportModalProps> = ({
     }
 
     return entries;
-  }, [project, requirement, screens, version, boundPrototypeData]);
+  }, [project, requirement, screens, devTickets, version, boundPrototypeData, locale]);
 
   if (!open) return null;
 
@@ -639,28 +684,64 @@ export const HandoffExportModal: React.FC<HandoffExportModalProps> = ({
   const reqSlug = requirement?.id ?? project?.id ?? 'workbench';
   const archiveFilename = `${reqSlug}-${versionSlug}-handoff.zip`;
 
-  const handleDownloadZip = () => {
-    const blob = createUncompressedZipBlob(bundleEntries);
-    const url = URL.createObjectURL(blob);
+  const handleDownloadZip = async () => {
+    if (exporting) return;
+    setExporting(true);
     try {
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = archiveFilename;
-      anchor.style.display = 'none';
-      document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
-    } finally {
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
+      const finalEntries: HandoffBundleEntry[] = [...bundleEntries];
+      if (liveProjectId) {
+        const fetchRaw = async (relPath: string): Promise<string | null> => {
+          try {
+            const resp = await fetch(
+              `/api/projects/${encodeURIComponent(liveProjectId)}/raw/${relPath.split('/').map(encodeURIComponent).join('/')}`,
+              { credentials: 'same-origin' },
+            );
+            if (!resp.ok) return null;
+            return await resp.text();
+          } catch {
+            return null;
+          }
+        };
+        const rawCandidates = [
+          ...screens.map((s) => s.id),
+          'app.js',
+          'data.js',
+          'styles.css',
+        ];
+        const fetched = await Promise.all(
+          Array.from(new Set(rawCandidates)).map(async (rel) => ({ rel, content: await fetchRaw(rel) })),
+        );
+        for (const item of fetched) {
+          if (item.content !== null) {
+            finalEntries.push({ path: `prototypes/${item.rel}`, content: item.content });
+          }
+        }
+      }
 
-    const result: HandoffExportResult = {
-      filename: archiveFilename,
-      fileCount: bundleEntries.length,
-      byteSize: blob.size,
-    };
-    setLastResult(result);
-    onExportComplete?.(result);
+      const blob = createUncompressedZipBlob(finalEntries);
+      const url = URL.createObjectURL(blob);
+      try {
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = archiveFilename;
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      const result: HandoffExportResult = {
+        filename: archiveFilename,
+        fileCount: finalEntries.length,
+        byteSize: blob.size,
+      };
+      setLastResult(result);
+      onExportComplete?.(result);
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
