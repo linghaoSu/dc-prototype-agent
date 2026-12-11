@@ -640,7 +640,7 @@ export const HandoffExportModal: React.FC<HandoffExportModalProps> = ({
             status: t.status,
             provider: t.provider,
             externalId: t.externalId,
-            url: t.url,
+            externalUrl: t.externalUrl,
           })),
           null,
           2,

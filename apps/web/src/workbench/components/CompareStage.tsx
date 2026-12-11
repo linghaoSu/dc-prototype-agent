@@ -393,7 +393,7 @@ export function CompareStage({
                                   }
                                   onHighlightFromDoc(section.id, {
                                     id: sub.id,
-                                    title: sub.title,
+                                    title: sub.title ?? '',
                                     body: sub.body,
                                   });
                                 }}
