@@ -2881,7 +2881,7 @@ function WorkbenchSurface({
             : `Please update the prototype based on pin #${pin.pinNumber} on ${pin.screenId} (${Math.round(pin.xPct)}%, ${Math.round(pin.yPct)}%):\n${pin.body}${repliesText ? `\nReplies:\n${repliesText}` : ''}`;
           setContextPanelOpen(true);
           navigate({ ...route, contextTab: 'ai' });
-          void handleSendChatMessage(prompt, { modeOverride: 'design' });
+          void handleSendAiMessage(prompt);
         },
         onTogglePinPlacement: () => {
           setPinPlacementMode((previous) => !previous);
@@ -4119,7 +4119,7 @@ function WorkbenchSurface({
                     : `Please update the prototype based on pin #${pin.pinNumber} on ${pin.screenId} (${Math.round(pin.xPct)}%, ${Math.round(pin.yPct)}%):\n${pin.body}${repliesText ? `\nReplies:\n${repliesText}` : ''}`;
                   setContextPanelOpen(true);
                   navigate({ ...route, contextTab: 'ai' });
-                  void handleSendChatMessage(prompt, { modeOverride: 'design' });
+                  void handleSendAiMessage(prompt);
                 }}
                 onReplyPin={skipRemoteHydration ? undefined : handleReplyPin}
                 onBatchSendToAi={handleBatchSendToAi}
