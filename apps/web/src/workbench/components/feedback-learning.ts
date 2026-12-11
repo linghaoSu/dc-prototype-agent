@@ -46,6 +46,38 @@ export function saveDisabledMemoryIds(projectId: string, ids: readonly string[])
   }
 }
 
+export async function fetchDisabledMemoryIds(projectId: string): Promise<string[] | null> {
+  try {
+    const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/memory-preferences`, {
+      credentials: 'same-origin',
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { disabledIds?: unknown };
+    if (!Array.isArray(data.disabledIds)) return null;
+    const ids = data.disabledIds.filter((x): x is string => typeof x === 'string');
+    saveDisabledMemoryIds(projectId, ids);
+    return ids;
+  } catch {
+    return null;
+  }
+}
+
+export async function persistDisabledMemoryIds(projectId: string, ids: readonly string[]): Promise<boolean> {
+  const unique = [...new Set(ids)];
+  saveDisabledMemoryIds(projectId, unique);
+  try {
+    const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/memory-preferences`, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ disabledIds: unique }),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
 export function buildProjectMemoryPromptContext(
   memories: readonly MemoryEntry[],
   disabledIds: readonly string[],

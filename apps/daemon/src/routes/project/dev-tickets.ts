@@ -885,4 +885,56 @@ export function registerProjectDevTicketRoutes(app: Express, deps: ProjectDevTic
     deps.emitProjectEvent?.(project.id, { type: 'project-metadata-changed', projectId: project.id, at: timestamp });
     res.json({ mapping: normalized });
   });
+
+  // Server-persisted project memory application preferences (shared across team members).
+  deps.db.exec(`
+    CREATE TABLE IF NOT EXISTS project_memory_preferences (
+      project_id TEXT PRIMARY KEY,
+      disabled_ids_json TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    )
+  `);
+
+  app.get('/api/projects/:id/memory-preferences', async (req, res) => {
+    const project = await requireProjectRead(req, res);
+    if (!project) return;
+    const row = deps.db
+      .prepare('SELECT disabled_ids_json FROM project_memory_preferences WHERE project_id = ?')
+      .get(project.id) as { disabled_ids_json?: string } | undefined;
+    if (!row?.disabled_ids_json) {
+      res.json({ disabledIds: [] });
+      return;
+    }
+    try {
+      const parsed = JSON.parse(row.disabled_ids_json);
+      const disabledIds = Array.isArray(parsed)
+        ? parsed.filter((x): x is string => typeof x === 'string')
+        : [];
+      res.json({ disabledIds });
+    } catch {
+      res.json({ disabledIds: [] });
+    }
+  });
+
+  app.put('/api/projects/:id/memory-preferences', async (req, res) => {
+    const project = await requireProjectWrite(req, res);
+    if (!project) return;
+    const body = (req.body ?? {}) as { disabledIds?: unknown };
+    if (!Array.isArray(body.disabledIds)) {
+      return sendApiError(res, 400, 'VALIDATION_FAILED', 'disabledIds array is required');
+    }
+    const disabledIds = Array.from(
+      new Set(body.disabledIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 500)),
+    );
+    const timestamp = now();
+    deps.db
+      .prepare(
+        `INSERT INTO project_memory_preferences (project_id, disabled_ids_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(project_id) DO UPDATE SET disabled_ids_json = excluded.disabled_ids_json, updated_at = excluded.updated_at`,
+      )
+      .run(project.id, JSON.stringify(disabledIds), timestamp);
+    deps.emitProjectEvent?.(project.id, { type: 'project-metadata-changed', projectId: project.id, at: timestamp });
+    res.json({ disabledIds });
+  });
 }
