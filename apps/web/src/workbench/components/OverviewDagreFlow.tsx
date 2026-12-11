@@ -17,6 +17,9 @@ import '@xyflow/react/dist/base.css';
 import {
   ArrowDownUp,
   ArrowLeftRight,
+  Compass,
+  FolderKanban,
+  GitFork,
   Maximize2,
   Minimize2,
   Radar,
@@ -44,6 +47,11 @@ type ElkEngine = { layout: (graph: ElkGraph) => Promise<{ children?: ElkNode[] }
 
 const NODE_WIDTH = 224;
 const NODE_HEIGHT = 178;
+const GROUP_PAD_X = 28;
+const GROUP_PAD_TOP = 54;
+const GROUP_PAD_BOTTOM = 28;
+const GROUP_GAP_X = 56;
+const GROUP_GAP_Y = 52;
 
 let elkEnginePromise: Promise<ElkEngine> | null = null;
 async function getElkEngine(): Promise<ElkEngine> {
@@ -52,6 +60,39 @@ async function getElkEngine(): Promise<ElkEngine> {
     return new ElkCtor();
   });
   return elkEnginePromise;
+}
+
+/** Filters out global sidebar/chrome links (kind === 'global' or high fan-in identical-label links). */
+export function filterBusinessFlowEdges(
+  edges: readonly UserFlowEdge[],
+  locale: WorkbenchLocale,
+  includeGlobalNav: boolean,
+): { kept: UserFlowEdge[]; hiddenGlobalCount: number } {
+  if (includeGlobalNav) return { kept: [...edges], hiddenGlobalCount: 0 };
+
+  // Detect high-fan-in identical-label sidebar targets (e.g. 5+ pages all linking to monitoring.html with "服务观测")
+  const fanInByTargetLabel = new Map<string, Set<string>>();
+  for (const edge of edges) {
+    const lbl = edge.label[locale]?.trim() ?? '';
+    const key = `${edge.toScreenId}\u0000${lbl}`;
+    const set = fanInByTargetLabel.get(key) ?? new Set<string>();
+    set.add(edge.fromScreenId);
+    fanInByTargetLabel.set(key, set);
+  }
+
+  const kept: UserFlowEdge[] = [];
+  let hiddenGlobalCount = 0;
+  for (const edge of edges) {
+    const lbl = edge.label[locale]?.trim() ?? '';
+    const key = `${edge.toScreenId}\u0000${lbl}`;
+    const fanIn = fanInByTargetLabel.get(key)?.size ?? 0;
+    if (edge.kind === 'global' || fanIn >= 5) {
+      hiddenGlobalCount += 1;
+      continue;
+    }
+    kept.push(edge);
+  }
+  return { kept, hiddenGlobalCount };
 }
 
 /** Deterministic synchronous layered DAG layout used immediately before ELK resolves. */
@@ -74,6 +115,20 @@ export function computeFallbackLayeredLayout(
     incoming.get(edge.toScreenId)!.add(edge.fromScreenId);
   }
 
+  const hasAnyEdge = edges.some(
+    (e) => idSet.has(e.fromScreenId) && idSet.has(e.toScreenId) && e.fromScreenId !== e.toScreenId,
+  );
+  if (!hasAnyEdge) {
+    const cols = Math.min(3, Math.max(1, nodeIds.length));
+    const positions: Record<string, { x: number; y: number }> = {};
+    nodeIds.forEach((id, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      positions[id] = { x: col * (NODE_WIDTH + 36) + 24, y: row * (NODE_HEIGHT + 32) + 24 };
+    });
+    return positions;
+  }
+
   const layerById = new Map<string, number>();
   const roots = nodeIds.filter((id) => (incoming.get(id)?.size ?? 0) === 0);
   const queue: string[] = roots.length > 0 ? [...roots] : nodeIds.slice(0, 1);
@@ -91,13 +146,12 @@ export function computeFallbackLayeredLayout(
     }
   }
 
-  // Place disconnected or cyclic remaining nodes on compact rows
   let maxLayer = 0;
   for (const l of layerById.values()) if (l > maxLayer) maxLayer = l;
   let orphanIdx = 0;
   for (const id of nodeIds) {
     if (!layerById.has(id)) {
-      layerById.set(id, maxLayer + 1 + Math.floor(orphanIdx / 4));
+      layerById.set(id, maxLayer + 1 + Math.floor(orphanIdx / 3));
       orphanIdx += 1;
     }
   }
@@ -111,31 +165,126 @@ export function computeFallbackLayeredLayout(
   }
 
   const positions: Record<string, { x: number; y: number }> = {};
-  const gapX = direction === 'LR' ? NODE_WIDTH + 96 : NODE_WIDTH + 48;
-  const gapY = direction === 'LR' ? NODE_HEIGHT + 40 : NODE_HEIGHT + 84;
-
-  // When there are 0 edges, arrange in a neat 4-column grid instead of a single tall strip
-  const hasAnyEdge = edges.some((e) => idSet.has(e.fromScreenId) && idSet.has(e.toScreenId) && e.fromScreenId !== e.toScreenId);
-  if (!hasAnyEdge) {
-    const cols = Math.min(4, Math.max(1, nodeIds.length));
-    nodeIds.forEach((id, idx) => {
-      const col = idx % cols;
-      const row = Math.floor(idx / cols);
-      positions[id] = { x: col * (NODE_WIDTH + 44) + 24, y: row * (NODE_HEIGHT + 36) + 24 };
-    });
-    return positions;
-  }
+  const gapX = direction === 'LR' ? NODE_WIDTH + 88 : NODE_WIDTH + 40;
+  const gapY = direction === 'LR' ? NODE_HEIGHT + 36 : NODE_HEIGHT + 76;
 
   const sortedLayers = [...columns.keys()].sort((a, b) => a - b);
   for (const layer of sortedLayers) {
     const bucket = columns.get(layer) ?? [];
     bucket.forEach((id, idx) => {
-      positions[id] = direction === 'LR'
-        ? { x: layer * gapX + 24, y: idx * gapY + 24 }
-        : { x: idx * gapX + 24, y: layer * gapY + 24 };
+      positions[id] =
+        direction === 'LR'
+          ? { x: layer * gapX + 24, y: idx * gapY + 24 }
+          : { x: idx * gapX + 24, y: layer * gapY + 24 };
     });
   }
   return positions;
+}
+
+export interface ReqGroupBox {
+  id: string;
+  reqId: string | null;
+  title: string;
+  count: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Clusters nodes by requirement, runs layered DAG layout inside each group, and arranges groups in a readable grid. */
+export function computeGroupedDagreLayout(
+  groups: readonly { key: string; reqId: string | null; title: string; nodeIds: string[] }[],
+  edges: readonly Pick<UserFlowEdge, 'fromScreenId' | 'toScreenId'>[],
+  direction: LayoutDirection,
+): { positions: Record<string, { x: number; y: number }>; boxes: ReqGroupBox[] } {
+  const positions: Record<string, { x: number; y: number }> = {};
+  const boxes: ReqGroupBox[] = [];
+
+  // Compute local layout for each group using ONLY intra-group edges
+  const laidGroups = groups.map((group) => {
+    const idSet = new Set(group.nodeIds);
+    const intraEdges = edges.filter(
+      (e) => idSet.has(e.fromScreenId) && idSet.has(e.toScreenId) && e.fromScreenId !== e.toScreenId,
+    );
+    const localPos = computeFallbackLayeredLayout(group.nodeIds, intraEdges, direction);
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const id of group.nodeIds) {
+      const p = localPos[id] ?? { x: 0, y: 0 };
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x + NODE_WIDTH > maxX) maxX = p.x + NODE_WIDTH;
+      if (p.y + NODE_HEIGHT > maxY) maxY = p.y + NODE_HEIGHT;
+    }
+    if (!Number.isFinite(minX)) {
+      minX = 0;
+      minY = 0;
+      maxX = NODE_WIDTH;
+      maxY = NODE_HEIGHT;
+    }
+    const width = Math.max(NODE_WIDTH + GROUP_PAD_X * 2, maxX - minX + GROUP_PAD_X * 2);
+    const height = Math.max(
+      NODE_HEIGHT + GROUP_PAD_TOP + GROUP_PAD_BOTTOM,
+      maxY - minY + GROUP_PAD_TOP + GROUP_PAD_BOTTOM,
+    );
+    return { group, localPos, minX, minY, width, height };
+  });
+
+  // Place groups in a clean 2-column grid (sorted by size desc or original requirement order)
+  const cols = laidGroups.length <= 2 ? laidGroups.length : 2;
+  const colHeights = new Array<number>(cols).fill(24);
+  const colWidths = new Array<number>(cols).fill(0);
+
+  // First pass: assign each group to the shortest column to compute column widths
+  const assignment: Array<{ col: number; item: (typeof laidGroups)[number] }> = [];
+  for (const item of laidGroups) {
+    let bestCol = 0;
+    for (let c = 1; c < cols; c++) {
+      if (colHeights[c]! < colHeights[bestCol]!) bestCol = c;
+    }
+    assignment.push({ col: bestCol, item });
+    colHeights[bestCol] = colHeights[bestCol]! + item.height + GROUP_GAP_Y;
+    if (item.width > colWidths[bestCol]!) colWidths[bestCol] = item.width;
+  }
+
+  // Second pass: compute absolute X/Y for each group and its nodes
+  const colOffsetX: number[] = [];
+  let runX = 24;
+  for (let c = 0; c < cols; c++) {
+    colOffsetX.push(runX);
+    runX += (colWidths[c] ?? 0) + GROUP_GAP_X;
+  }
+  const cursorY = new Array<number>(cols).fill(24);
+
+  for (const { col, item } of assignment) {
+    const gx = colOffsetX[col]!;
+    const gy = cursorY[col]!;
+    cursorY[col] = gy + item.height + GROUP_GAP_Y;
+
+    boxes.push({
+      id: `req-group-${item.group.key}`,
+      reqId: item.group.reqId,
+      title: item.group.title,
+      count: item.group.nodeIds.length,
+      x: gx,
+      y: gy,
+      width: item.width,
+      height: item.height,
+    });
+
+    for (const id of item.group.nodeIds) {
+      const lp = item.localPos[id] ?? { x: 0, y: 0 };
+      positions[id] = {
+        x: Math.round(gx + GROUP_PAD_X + (lp.x - item.minX)),
+        y: Math.round(gy + GROUP_PAD_TOP + (lp.y - item.minY)),
+      };
+    }
+  }
+
+  return { positions, boxes };
 }
 
 async function computeElkDagreLayout(
@@ -150,7 +299,9 @@ async function computeElkDagreLayout(
   if (validEdges.length === 0) {
     return computeFallbackLayeredLayout(nodeIds, edges, direction);
   }
-  const uniqueEdges = [...new Map(validEdges.map((e) => [`${e.fromScreenId}->${e.toScreenId}`, e])).values()];
+  const uniqueEdges = [
+    ...new Map(validEdges.map((e) => [`${e.fromScreenId}->${e.toScreenId}`, e])).values(),
+  ];
   const graph: ElkGraph = {
     id: 'overview-dagre-flow',
     layoutOptions: {
@@ -188,7 +339,17 @@ interface FlowPageNodeData extends Record<string, unknown> {
   isZh: boolean;
 }
 
+interface ReqGroupNodeData extends Record<string, unknown> {
+  title: string;
+  count: number;
+  width: number;
+  height: number;
+  isZh: boolean;
+}
+
 type FlowPageRfNode = Node<FlowPageNodeData, 'flowPage'>;
+type ReqGroupRfNode = Node<ReqGroupNodeData, 'reqGroup'>;
+type OverviewRfNode = FlowPageRfNode | ReqGroupRfNode;
 
 function CachedThumbImg({
   src,
@@ -227,6 +388,23 @@ function CachedThumbImg({
       {status !== 'loaded' ? (
         <span className="wb-dagre-node-thumb-placeholder">{placeholder}</span>
       ) : null}
+    </div>
+  );
+}
+
+function ReqGroupNodeCard({ data }: NodeProps<ReqGroupRfNode>) {
+  return (
+    <div
+      className="wb-dagre-group-box"
+      style={{ width: data.width, height: data.height }}
+      aria-label={data.title}
+    >
+      <div className="wb-dagre-group-head">
+        <strong>{data.title}</strong>
+        <span className="wb-badge">
+          {data.isZh ? `${data.count} 页` : `${data.count} pages`}
+        </span>
+      </div>
     </div>
   );
 }
@@ -285,7 +463,7 @@ function FlowPageNodeCard({ data }: NodeProps<FlowPageRfNode>) {
   );
 }
 
-const NODE_TYPES = { flowPage: FlowPageNodeCard };
+const NODE_TYPES = { flowPage: FlowPageNodeCard, reqGroup: ReqGroupNodeCard };
 
 export interface OverviewDagreFlowProps {
   locale: WorkbenchLocale;
@@ -328,17 +506,26 @@ function DagreCanvasInner({
   const { fitView } = useReactFlow();
   const [direction, setDirection] = useState<LayoutDirection>('LR');
   const [fullscreen, setFullscreen] = useState(false);
+  const [groupByReq, setGroupByReq] = useState(true);
+  const [showCrossGroupEdges, setShowCrossGroupEdges] = useState(false);
+  const [showGlobalNav, setShowGlobalNav] = useState(false);
 
   const visibleIds = useMemo(() => visibleNodes.map((n) => n.screenId), [visibleNodes]);
   const visibleIdSet = useMemo(() => new Set(visibleIds), [visibleIds]);
-  const visibleEdges = useMemo(() => {
-    const raw = allEdges.filter(
+
+  const { kept: businessEdges, hiddenGlobalCount } = useMemo(
+    () => filterBusinessFlowEdges(allEdges, locale, showGlobalNav),
+    [allEdges, locale, showGlobalNav],
+  );
+
+  // Deduplicate parallel edges between the same (fromScreenId -> toScreenId) pair
+  const mergedBusinessEdges = useMemo(() => {
+    const raw = businessEdges.filter(
       (e) =>
         visibleIdSet.has(e.fromScreenId) &&
         visibleIdSet.has(e.toScreenId) &&
         e.fromScreenId !== e.toScreenId,
     );
-    // Merge parallel edges between the same (fromScreenId -> toScreenId) pair
     const grouped = new Map<string, { base: UserFlowEdge; labels: string[]; count: number }>();
     for (const edge of raw) {
       const key = `${edge.fromScreenId}->${edge.toScreenId}`;
@@ -365,18 +552,71 @@ function DagreCanvasInner({
         label: merged ? { zh: merged, en: merged } : base.label,
       };
     });
-  }, [allEdges, visibleIdSet, locale, isZh]);
+  }, [businessEdges, visibleIdSet, locale, isZh]);
+
+  const reqKeyByScreenId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const node of visibleNodes) {
+      map.set(node.screenId, resolvedReqIdForNode(node) ?? '__unbound__');
+    }
+    return map;
+  }, [visibleNodes, resolvedReqIdForNode]);
+
+  const requirementGroups = useMemo(() => {
+    const buckets = new Map<string, string[]>();
+    for (const node of visibleNodes) {
+      const key = reqKeyByScreenId.get(node.screenId) ?? '__unbound__';
+      const list = buckets.get(key) ?? [];
+      list.push(node.screenId);
+      buckets.set(key, list);
+    }
+    const ordered: Array<{ key: string; reqId: string | null; title: string; nodeIds: string[] }> = [];
+    for (const req of requirements) {
+      const list = buckets.get(req.id);
+      if (list && list.length > 0) {
+        ordered.push({ key: req.id, reqId: req.id, title: req.title[locale], nodeIds: list });
+        buckets.delete(req.id);
+      }
+    }
+    for (const [key, list] of buckets.entries()) {
+      const req = reqById.get(key);
+      ordered.push({
+        key,
+        reqId: req ? req.id : null,
+        title: req ? req.title[locale] : isZh ? '未关联需求' : 'Unlinked Pages',
+        nodeIds: list,
+      });
+    }
+    return ordered;
+  }, [visibleNodes, reqKeyByScreenId, requirements, reqById, locale, isZh]);
+
+  const useGroupedLayout = groupByReq && requirementGroups.length > 1;
+
+  const groupedLayout = useMemo(
+    () =>
+      useGroupedLayout
+        ? computeGroupedDagreLayout(requirementGroups, mergedBusinessEdges, direction)
+        : null,
+    [useGroupedLayout, requirementGroups, mergedBusinessEdges, direction],
+  );
 
   const fallbackPositions = useMemo(
-    () => computeFallbackLayeredLayout(visibleIds, visibleEdges, direction),
-    [visibleIds, visibleEdges, direction],
+    () => computeFallbackLayeredLayout(visibleIds, mergedBusinessEdges, direction),
+    [visibleIds, mergedBusinessEdges, direction],
   );
   const [elkPositions, setElkPositions] = useState<Record<string, { x: number; y: number }> | null>(null);
 
   useEffect(() => {
+    if (useGroupedLayout) {
+      setElkPositions(null);
+      window.requestAnimationFrame(() => {
+        void fitView({ padding: 0.12, duration: 180 });
+      });
+      return;
+    }
     let cancelled = false;
     setElkPositions(null);
-    void computeElkDagreLayout(visibleIds, visibleEdges, direction).then(
+    void computeElkDagreLayout(visibleIds, mergedBusinessEdges, direction).then(
       (pos) => {
         if (!cancelled) {
           setElkPositions(pos);
@@ -392,7 +632,7 @@ function DagreCanvasInner({
     return () => {
       cancelled = true;
     };
-  }, [visibleIds, visibleEdges, direction, fitView]);
+  }, [useGroupedLayout, visibleIds, mergedBusinessEdges, direction, fitView]);
 
   useEffect(() => {
     if (!fullscreen) return;
@@ -401,7 +641,7 @@ function DagreCanvasInner({
     };
     window.addEventListener('keydown', onKeyDown);
     const timer = window.setTimeout(() => {
-      void fitView({ padding: 0.14, duration: 180 });
+      void fitView({ padding: 0.12, duration: 180 });
     }, 60);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
@@ -415,78 +655,117 @@ function DagreCanvasInner({
   );
   const activeScreenId = activeNode?.screenId ?? null;
 
+  // When grouped, show intra-group edges by default, plus direct cross-group edges of the selected node
+  const displayedEdges = useMemo(() => {
+    if (!useGroupedLayout || showCrossGroupEdges) return mergedBusinessEdges;
+    return mergedBusinessEdges.filter((edge) => {
+      const sameGroup = reqKeyByScreenId.get(edge.fromScreenId) === reqKeyByScreenId.get(edge.toScreenId);
+      const touchesActive = edge.fromScreenId === activeScreenId || edge.toScreenId === activeScreenId;
+      return sameGroup || touchesActive;
+    });
+  }, [useGroupedLayout, showCrossGroupEdges, mergedBusinessEdges, reqKeyByScreenId, activeScreenId]);
+
+  const crossGroupHiddenCount = useMemo(() => {
+    if (!useGroupedLayout || showCrossGroupEdges) return 0;
+    return mergedBusinessEdges.filter(
+      (e) => reqKeyByScreenId.get(e.fromScreenId) !== reqKeyByScreenId.get(e.toScreenId),
+    ).length;
+  }, [useGroupedLayout, showCrossGroupEdges, mergedBusinessEdges, reqKeyByScreenId]);
+
   const incomingSet = useMemo(
-    () => new Set(allEdges.filter((e) => e.toScreenId === activeScreenId).map((e) => e.fromScreenId)),
-    [allEdges, activeScreenId],
+    () => new Set(mergedBusinessEdges.filter((e) => e.toScreenId === activeScreenId).map((e) => e.fromScreenId)),
+    [mergedBusinessEdges, activeScreenId],
   );
   const outgoingSet = useMemo(
-    () => new Set(allEdges.filter((e) => e.fromScreenId === activeScreenId).map((e) => e.toScreenId)),
-    [allEdges, activeScreenId],
+    () => new Set(mergedBusinessEdges.filter((e) => e.fromScreenId === activeScreenId).map((e) => e.toScreenId)),
+    [mergedBusinessEdges, activeScreenId],
   );
 
-  const positions = elkPositions ?? fallbackPositions;
+  const positions = groupedLayout?.positions ?? elkPositions ?? fallbackPositions;
 
-  const rfNodes = useMemo<FlowPageRfNode[]>(
-    () =>
-      visibleNodes.map((node) => {
-        const screen = screensById.get(node.screenId);
-        const screenName = screen?.name[locale];
-        const filename = node.screenId.split('/').at(-1) ?? node.screenId;
-        const title =
-          node.title[locale] !== node.screenId
-            ? node.title[locale]
-            : screenName && screenName !== node.screenId
-              ? screenName
-              : filename;
-        const boundReqId = resolvedReqIdForNode(node);
-        const boundReq = boundReqId ? reqById.get(boundReqId) : null;
-        const incomingCount = allEdges.filter((e) => e.toScreenId === node.screenId).length;
-        const outgoingCount = allEdges.filter((e) => e.fromScreenId === node.screenId).length;
-        const pos = positions[node.screenId] ?? { x: 0, y: 0 };
-        return {
-          id: node.screenId,
-          type: 'flowPage',
-          position: pos,
-          data: {
-            screenId: node.screenId,
-            title,
-            filename,
-            thumbnailUrl: thumbnailUrlFor(node.screenId),
-            reqLabel: boundReq ? boundReq.title[locale] : null,
-            incomingCount,
-            outgoingCount,
-            isSelected: activeScreenId === node.screenId,
-            isUpstream: incomingSet.has(node.screenId),
-            isDownstream: outgoingSet.has(node.screenId),
-            isEntry: incomingCount === 0 && allEdges.length > 0,
-            direction,
-            isZh,
-          },
-        };
-      }),
-    [
-      visibleNodes,
-      screensById,
-      locale,
-      resolvedReqIdForNode,
-      reqById,
-      allEdges,
-      positions,
-      thumbnailUrlFor,
-      activeScreenId,
-      incomingSet,
-      outgoingSet,
-      direction,
-      isZh,
-    ],
-  );
+  const rfNodes = useMemo<OverviewRfNode[]>(() => {
+    const groupNodes: ReqGroupRfNode[] = (groupedLayout?.boxes ?? []).map((box) => ({
+      id: box.id,
+      type: 'reqGroup',
+      position: { x: box.x, y: box.y },
+      selectable: false,
+      draggable: false,
+      focusable: false,
+      zIndex: -1,
+      data: {
+        title: box.title,
+        count: box.count,
+        width: box.width,
+        height: box.height,
+        isZh,
+      },
+    }));
+
+    const pageNodes: FlowPageRfNode[] = visibleNodes.map((node) => {
+      const screen = screensById.get(node.screenId);
+      const screenName = screen?.name[locale];
+      const filename = node.screenId.split('/').at(-1) ?? node.screenId;
+      const title =
+        node.title[locale] !== node.screenId
+          ? node.title[locale]
+          : screenName && screenName !== node.screenId
+            ? screenName
+            : filename;
+      const boundReqId = resolvedReqIdForNode(node);
+      const boundReq = boundReqId ? reqById.get(boundReqId) : null;
+      const incomingCount = mergedBusinessEdges.filter((e) => e.toScreenId === node.screenId).length;
+      const outgoingCount = mergedBusinessEdges.filter((e) => e.fromScreenId === node.screenId).length;
+      const pos = positions[node.screenId] ?? { x: 0, y: 0 };
+      return {
+        id: node.screenId,
+        type: 'flowPage',
+        position: pos,
+        zIndex: 2,
+        data: {
+          screenId: node.screenId,
+          title,
+          filename,
+          thumbnailUrl: thumbnailUrlFor(node.screenId),
+          reqLabel: boundReq ? boundReq.title[locale] : null,
+          incomingCount,
+          outgoingCount,
+          isSelected: activeScreenId === node.screenId,
+          isUpstream: incomingSet.has(node.screenId),
+          isDownstream: outgoingSet.has(node.screenId),
+          isEntry: incomingCount === 0 && mergedBusinessEdges.length > 0,
+          direction,
+          isZh,
+        },
+      };
+    });
+
+    return [...groupNodes, ...pageNodes];
+  }, [
+    groupedLayout,
+    visibleNodes,
+    screensById,
+    locale,
+    resolvedReqIdForNode,
+    reqById,
+    mergedBusinessEdges,
+    positions,
+    thumbnailUrlFor,
+    activeScreenId,
+    incomingSet,
+    outgoingSet,
+    direction,
+    isZh,
+  ]);
 
   const rfEdges = useMemo<Edge[]>(
     () =>
-      visibleEdges.map((edge) => {
+      displayedEdges.map((edge) => {
         const isIncoming = edge.toScreenId === activeScreenId;
         const isOutgoing = edge.fromScreenId === activeScreenId;
         const highlighted = isIncoming || isOutgoing;
+        const isCrossGroup =
+          useGroupedLayout &&
+          reqKeyByScreenId.get(edge.fromScreenId) !== reqKeyByScreenId.get(edge.toScreenId);
         const strokeColor = isIncoming
           ? 'var(--accent)'
           : isOutgoing
@@ -504,6 +783,7 @@ function DagreCanvasInner({
           style: {
             stroke: strokeColor,
             strokeWidth: highlighted ? 2.2 : 1.4,
+            ...(isCrossGroup ? { strokeDasharray: '5 4' } : {}),
           },
           markerEnd: {
             type: MarkerType.ArrowClosed,
@@ -513,20 +793,20 @@ function DagreCanvasInner({
           },
         };
       }),
-    [visibleEdges, activeScreenId, locale],
+    [displayedEdges, activeScreenId, useGroupedLayout, reqKeyByScreenId, locale],
   );
 
   const handleFit = useCallback(() => {
-    void fitView({ padding: 0.16, duration: 200 });
+    void fitView({ padding: 0.14, duration: 200 });
   }, [fitView]);
 
   const activeIncoming = useMemo(
-    () => (activeNode ? allEdges.filter((e) => e.toScreenId === activeNode.screenId) : []),
-    [allEdges, activeNode],
+    () => (activeNode ? mergedBusinessEdges.filter((e) => e.toScreenId === activeNode.screenId) : []),
+    [mergedBusinessEdges, activeNode],
   );
   const activeOutgoing = useMemo(
-    () => (activeNode ? allEdges.filter((e) => e.fromScreenId === activeNode.screenId) : []),
-    [allEdges, activeNode],
+    () => (activeNode ? mergedBusinessEdges.filter((e) => e.fromScreenId === activeNode.screenId) : []),
+    [mergedBusinessEdges, activeNode],
   );
   const activeThumb = activeNode ? thumbnailUrlFor(activeNode.screenId) : null;
   const activeBoundReqId = activeNode ? resolvedReqIdForNode(activeNode) : null;
@@ -541,7 +821,7 @@ function DagreCanvasInner({
             onClick={() => setDirection('LR')}
           >
             <ArrowLeftRight size={13} />
-            {isZh ? '左右布局 (LR)' : 'Left → Right'}
+            {isZh ? '左右 (LR)' : 'LR'}
           </button>
           <button
             type="button"
@@ -549,11 +829,56 @@ function DagreCanvasInner({
             onClick={() => setDirection('TB')}
           >
             <ArrowDownUp size={13} />
-            {isZh ? '上下布局 (TB)' : 'Top → Bottom'}
+            {isZh ? '上下 (TB)' : 'TB'}
           </button>
+          {requirementGroups.length > 1 ? (
+            <button
+              type="button"
+              className={`wb-btn wb-btn-sm ${groupByReq ? 'wb-btn-primary' : ''}`}
+              aria-pressed={groupByReq}
+              onClick={() => setGroupByReq((prev) => !prev)}
+            >
+              <FolderKanban size={13} />
+              {isZh ? '按需求分组' : 'Group by Req'}
+            </button>
+          ) : null}
+          {useGroupedLayout ? (
+            <button
+              type="button"
+              className={`wb-btn wb-btn-sm ${showCrossGroupEdges ? 'wb-btn-primary' : ''}`}
+              aria-pressed={showCrossGroupEdges}
+              onClick={() => setShowCrossGroupEdges((prev) => !prev)}
+            >
+              <GitFork size={13} />
+              {showCrossGroupEdges
+                ? isZh
+                  ? '显示跨需求连线'
+                  : 'Cross-req links'
+                : isZh
+                  ? `仅组内连线${crossGroupHiddenCount > 0 ? ` (${crossGroupHiddenCount} 跨组)` : ''}`
+                  : `Intra-group only`}
+            </button>
+          ) : null}
+          {hiddenGlobalCount > 0 || showGlobalNav ? (
+            <button
+              type="button"
+              className={`wb-btn wb-btn-sm ${showGlobalNav ? 'wb-btn-primary' : ''}`}
+              aria-pressed={showGlobalNav}
+              onClick={() => setShowGlobalNav((prev) => !prev)}
+            >
+              <Compass size={13} />
+              {showGlobalNav
+                ? isZh
+                  ? '隐藏侧栏导航'
+                  : 'Hide Global Nav'
+                : isZh
+                  ? `显示侧栏导航 (${hiddenGlobalCount})`
+                  : `Show Global Nav (${hiddenGlobalCount})`}
+            </button>
+          ) : null}
           <button type="button" className="wb-btn wb-btn-sm" onClick={handleFit}>
             <Scan size={13} />
-            {isZh ? '适应画布' : 'Fit View'}
+            {isZh ? '适应画布' : 'Fit'}
           </button>
           {onObserveFlow ? (
             <button
@@ -578,7 +903,7 @@ function DagreCanvasInner({
             onClick={() => setFullscreen((prev) => !prev)}
           >
             {fullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-            {fullscreen ? (isZh ? '退出全屏 (Esc)' : 'Exit Fullscreen') : isZh ? '全屏查看' : 'Fullscreen'}
+            {fullscreen ? (isZh ? '退出全屏 (Esc)' : 'Exit') : isZh ? '全屏查看' : 'Fullscreen'}
           </button>
         </div>
 
@@ -587,12 +912,14 @@ function DagreCanvasInner({
           edges={rfEdges}
           nodeTypes={NODE_TYPES}
           fitView
-          fitViewOptions={{ padding: 0.16 }}
-          minZoom={0.2}
+          fitViewOptions={{ padding: 0.12 }}
+          minZoom={0.18}
           maxZoom={1.8}
           nodesDraggable
           nodesConnectable={false}
-          onNodeClick={(_event, node) => onSelectScreen(node.id)}
+          onNodeClick={(_event, node) => {
+            if (node.type === 'flowPage') onSelectScreen(node.id);
+          }}
           proOptions={{ hideAttribution: true }}
         >
           <Background gap={20} size={1} />
@@ -647,13 +974,17 @@ function DagreCanvasInner({
           ) : null}
           <div className="wb-flow-ins-section">
             <span className="wb-field-label">
-              {isZh ? `从哪一步过来的（上游入口 · ${activeIncoming.length}）` : `Incoming (${activeIncoming.length})`}
+              {isZh ? `从哪一步过来的（上游业务入口 · ${activeIncoming.length}）` : `Incoming (${activeIncoming.length})`}
             </span>
             {activeIncoming.length === 0 ? (
               <span className="wb-muted wb-dagre-empty-hint">
-                {isZh
-                  ? '暂无上游跳转记录（若为 JS 动态渲染页面，可点上方「探测页面流转」）'
-                  : 'No upstream transitions (click Observe Flow for JS-rendered pages)'}
+                {hiddenGlobalCount > 0 && !showGlobalNav
+                  ? isZh
+                    ? '无业务上游跳转（已自动过滤全局侧栏导航）'
+                    : 'No business upstream links (global sidebar nav hidden)'
+                  : isZh
+                    ? '暂无上游跳转记录（入口页或静态导入页）'
+                    : 'No upstream transitions'}
               </span>
             ) : (
               <ul className="wb-userflow-edges">
@@ -677,11 +1008,11 @@ function DagreCanvasInner({
           </div>
           <div className="wb-flow-ins-section">
             <span className="wb-field-label">
-              {isZh ? `可以跳去哪一步（下游去向 · ${activeOutgoing.length}）` : `Outgoing (${activeOutgoing.length})`}
+              {isZh ? `可以跳去哪一步（下游业务去向 · ${activeOutgoing.length}）` : `Outgoing (${activeOutgoing.length})`}
             </span>
             {activeOutgoing.length === 0 ? (
               <span className="wb-muted wb-dagre-empty-hint">
-                {isZh ? '暂无下游页面跳转' : 'No outgoing transitions'}
+                {isZh ? '暂无下游业务跳转' : 'No outgoing transitions'}
               </span>
             ) : (
               <ul className="wb-userflow-edges">

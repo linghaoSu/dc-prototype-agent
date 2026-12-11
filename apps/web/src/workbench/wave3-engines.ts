@@ -58,7 +58,13 @@ export function buildProjectUserFlowGraph(
       const toScreenId = fileByNodeId.get(edge.to);
       if (!fromScreenId || !toScreenId || fromScreenId === toScreenId
         || !screenIds.has(fromScreenId) || !screenIds.has(toScreenId)) return [];
-      return [{ id: edge.id, fromScreenId, toScreenId, label: { zh: edge.label, en: edge.label } }];
+      return [{
+        id: edge.id,
+        fromScreenId,
+        toScreenId,
+        label: { zh: edge.label, en: edge.label },
+        kind: edge.kind,
+      }];
     });
     return { nodes, edges };
   }

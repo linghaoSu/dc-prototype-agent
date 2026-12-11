@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { computeFallbackLayeredLayout } from '../../src/workbench/components/OverviewDagreFlow';
+import {
+  computeFallbackLayeredLayout,
+  computeGroupedDagreLayout,
+  filterBusinessFlowEdges,
+} from '../../src/workbench/components/OverviewDagreFlow';
 
 describe('v0.2.3 OverviewDagreFlow layered layout', () => {
   it('lays out directed chains left-to-right in LR mode', () => {
@@ -36,5 +40,36 @@ describe('v0.2.3 OverviewDagreFlow layered layout', () => {
     expect(pos['a.html']!.y).toBe(pos['b.html']!.y);
     expect(pos['b.html']!.x).toBeGreaterThan(pos['a.html']!.x);
     expect(pos['e.html']!.y).toBeGreaterThan(pos['a.html']!.y);
+  });
+
+  it('filters global sidebar nav edges by default while keeping business transitions', () => {
+    const { kept, hiddenGlobalCount } = filterBusinessFlowEdges(
+      [
+        { id: '1', fromScreenId: 'index.html', toScreenId: 'deploy.html', label: { zh: '新建部署', en: 'Deploy' }, kind: 'primary' },
+        { id: '2', fromScreenId: 'index.html', toScreenId: 'monitoring.html', label: { zh: '服务观测', en: 'Monitoring' }, kind: 'global' },
+        { id: '3', fromScreenId: 'deploy.html', toScreenId: 'index.html', label: { zh: '返回', en: 'Back' }, kind: 'back' },
+      ],
+      'zh',
+      false,
+    );
+    expect(hiddenGlobalCount).toBe(1);
+    expect(kept.map((e) => e.id)).toEqual(['1', '3']);
+  });
+
+  it('clusters nodes inside non-overlapping requirement group containers', () => {
+    const { positions, boxes } = computeGroupedDagreLayout(
+      [
+        { key: 'req-a', reqId: 'req-a', title: '模型服务', nodeIds: ['index.html', 'deploy.html'] },
+        { key: 'req-b', reqId: 'req-b', title: '模型测试', nodeIds: ['tests.html', 'test.html'] },
+      ],
+      [
+        { fromScreenId: 'index.html', toScreenId: 'deploy.html' },
+        { fromScreenId: 'tests.html', toScreenId: 'test.html' },
+      ],
+      'LR',
+    );
+    expect(boxes).toHaveLength(2);
+    expect(positions['index.html']!.x).toBeLessThan(positions['deploy.html']!.x);
+    expect(boxes[0]!.x + boxes[0]!.width).toBeLessThan(boxes[1]!.x);
   });
 });

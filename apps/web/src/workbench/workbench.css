@@ -5610,6 +5610,28 @@ dialog.wb-modal--share::backdrop {
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
+.wb-dagre-group-box {
+  border-radius: var(--radius-lg);
+  border: 1.5px dashed var(--border-strong);
+  background: var(--bg);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.wb-dagre-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--bg-subtle);
+  border-top-left-radius: var(--radius-lg);
+  border-top-right-radius: var(--radius-lg);
+  font-size: 12.5px;
+  color: var(--text-strong);
+}
+
 .wb-dagre-node:hover {
   border-color: var(--accent);
 }
