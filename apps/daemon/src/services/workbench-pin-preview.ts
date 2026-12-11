@@ -9,9 +9,101 @@ const PIN_PREVIEW_BRIDGE = String.raw`
   let anchors = [];
   let channel = null;
   let scheduled = false;
+  let activeHighlightEl = null;
+  let highlightBox = null;
+  let highlightTag = null;
   const send = data => channel?.postMessage({ ...data, nonce });
   const tag = element => element.tagName.toLowerCase();
   const bound = number => Math.max(0, Math.min(1, number));
+
+  function ensureHighlightOverlay() {
+    if (highlightBox && highlightBox.isConnected) return;
+    highlightBox = document.createElement('div');
+    highlightBox.setAttribute('data-od-highlight-overlay', '1');
+    Object.assign(highlightBox.style, {
+      position: 'fixed', pointerEvents: 'none', zIndex: '2147483646',
+      border: '2px solid #059669', background: 'rgba(16, 185, 129, 0.10)',
+      borderRadius: '8px', boxSizing: 'border-box', transition: 'all 140ms ease',
+      display: 'none',
+    });
+    highlightTag = document.createElement('span');
+    Object.assign(highlightTag.style, {
+      position: 'absolute', top: '-22px', left: '0',
+      background: '#059669', color: '#ffffff', fontSize: '11px', fontWeight: '600',
+      padding: '2px 7px', borderRadius: '4px', whiteSpace: 'nowrap',
+      maxWidth: '240px', overflow: 'hidden', textOverflow: 'ellipsis',
+      fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif',
+    });
+    highlightBox.appendChild(highlightTag);
+    (document.body || document.documentElement).appendChild(highlightBox);
+  }
+
+  function updateHighlightRect() {
+    if (!highlightBox) return;
+    if (!activeHighlightEl || !activeHighlightEl.isConnected) {
+      highlightBox.style.display = 'none';
+      return;
+    }
+    const r = activeHighlightEl.getBoundingClientRect();
+    if (!r.width || !r.height) { highlightBox.style.display = 'none'; return; }
+    highlightBox.style.display = 'block';
+    highlightBox.style.left = Math.max(0, r.left - 3) + 'px';
+    highlightBox.style.top = Math.max(0, r.top - 3) + 'px';
+    highlightBox.style.width = (r.width + 6) + 'px';
+    highlightBox.style.height = (r.height + 6) + 'px';
+  }
+
+  function showHighlight(el, label) {
+    activeHighlightEl = el;
+    if (!el) {
+      if (highlightBox) highlightBox.style.display = 'none';
+      return;
+    }
+    ensureHighlightOverlay();
+    if (highlightTag) {
+      highlightTag.textContent = label || '';
+      highlightTag.style.display = label ? 'inline-block' : 'none';
+    }
+    try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+    updateHighlightRect();
+    setTimeout(updateHighlightRect, 220);
+  }
+
+  function findBestElementForSection(sectionId, title, keywords) {
+    if (sectionId) {
+      const exact = document.querySelector('[data-od-section="' + CSS.escape(sectionId) + '"], [data-section-id="' + CSS.escape(sectionId) + '"]');
+      if (exact) return exact;
+    }
+    const rawTerms = [title, ...(Array.isArray(keywords) ? keywords : [])]
+      .filter(Boolean)
+      .map(s => String(s).toLowerCase().replace(/[（(][pP]\d[)）]/g, '').trim())
+      .filter(s => s.length >= 2);
+    if (!rawTerms.length) return null;
+    const candidates = Array.from(document.querySelectorAll(
+      '[data-od-section], .f-row, .form-card, .card, section, form, table, .page-header, .modal-head, [role="tabpanel"], [role="dialog"], article, tr, header, main > div'
+    ));
+    let bestEl = null;
+    let bestScore = 0;
+    for (const el of candidates) {
+      if (el.hasAttribute('data-od-highlight-overlay')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 24 || r.height < 16) continue;
+      const text = (el.textContent || '').toLowerCase().replace(/\s+/g, ' ').trim();
+      if (!text || text.length > 4000) continue;
+      const heading = (el.querySelector('h1, h2, h3, h4, .f-label, .card-title, .page-title, .modal-head-title, th, legend, label')?.textContent || '').toLowerCase();
+      let score = 0;
+      for (const term of rawTerms) {
+        if (heading && heading.includes(term)) score += 12;
+        else if (text.includes(term)) score += 4;
+      }
+      if (score <= 0) continue;
+      // Prefer tighter, more specific UI blocks over whole-page wrappers
+      const areaPenalty = Math.min(6, Math.floor((r.width * r.height) / 180000));
+      const finalScore = score - areaPenalty;
+      if (finalScore > bestScore) { bestScore = finalScore; bestEl = el; }
+    }
+    return bestEl;
+  }
 
   function signature(element) {
     const label = element.getAttribute('aria-label') || Array.from(element.childNodes)
@@ -61,6 +153,7 @@ const PIN_PREVIEW_BRIDGE = String.raw`
   }
 
   function report() {
+    updateHighlightRect();
     if (scheduled) return;
     scheduled = true;
     requestAnimationFrame(() => {
@@ -82,8 +175,29 @@ const PIN_PREVIEW_BRIDGE = String.raw`
     } else if (data?.type === 'od:workbench-pin-place' && Number.isFinite(data.x) && Number.isFinite(data.y)) {
       const anchor = anchorAt(bound(data.x / 100) * (innerWidth - 1), bound(data.y / 100) * (innerHeight - 1));
       send({ type: 'od:workbench-pin-point', request: data.request, anchor });
+    } else if (data?.type === 'od:workbench-section-highlight') {
+      if (!data.sectionId && !data.title) {
+        showHighlight(null, '');
+      } else {
+        const matched = findBestElementForSection(data.sectionId, data.title, data.keywords);
+        showHighlight(matched, data.title || data.sectionId || '');
+      }
     }
   }
+
+  document.addEventListener('click', event => {
+    if (!channel) return;
+    const rawTarget = event.target instanceof Element ? event.target : null;
+    if (!rawTarget || rawTarget.closest('[data-od-highlight-overlay]')) return;
+    const block = rawTarget.closest('[data-od-section], [data-section-id], .f-row, .form-card, .card, section, tr, .page-header, .modal-head, [role="dialog"], article') || rawTarget;
+    const sectionId = block.getAttribute('data-od-section') || block.getAttribute('data-section-id') || '';
+    const headingEl = block.querySelector('h1, h2, h3, h4, .f-label, .card-title, .page-title, .modal-head-title, th, legend, label');
+    const heading = (headingEl?.textContent || rawTarget.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const text = (block.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 220);
+    if (!heading && !text && !sectionId) return;
+    showHighlight(block, heading || sectionId);
+    send({ type: 'od:workbench-dom-click', sectionId, heading, text });
+  }, true);
 
   window.addEventListener('message', event => {
     if (event.source !== window.parent || event.data?.type !== 'od:workbench-pin-probe') return;

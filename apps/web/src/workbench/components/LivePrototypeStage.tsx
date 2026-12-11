@@ -3,7 +3,11 @@ import { Button } from '@open-design/components';
 import type { WorkbenchPinAnchorDto } from '@open-design/contracts';
 import { fetchProjectPreviewBaseHref } from '../../providers/registry';
 import type { LayerPinAnnotation, PrototypeScreen, WorkbenchLocale } from '../types';
-import { useWorkbenchPinGeometry } from '../use-workbench-pin-geometry';
+import {
+  useWorkbenchPinGeometry,
+  type PrototypeDomClickInfo,
+  type PrototypeSectionHighlightTarget,
+} from '../use-workbench-pin-geometry';
 import { WorkbenchDropdown } from './WorkbenchDropdown';
 
 interface PendingPinOverlay {
@@ -35,6 +39,8 @@ interface LivePrototypeStageProps {
   locale: WorkbenchLocale;
   pagePicker?: ReactNode;
   annotations?: PrototypeAnnotations;
+  highlightTarget?: PrototypeSectionHighlightTarget | null;
+  onSelectPrototypeRegion?: (info: PrototypeDomClickInfo) => void;
   aligning?: boolean;
   onAlign?: () => void;
   onShare?: () => void;
@@ -215,7 +221,17 @@ function LivePinThread({ pin, locale, onClose, onReply, onToggleResolve, onDelet
   );
 }
 
-export function LivePrototypeStage({ screen, locale, pagePicker, annotations, aligning = false, onAlign, onShare }: LivePrototypeStageProps) {
+export function LivePrototypeStage({
+  screen,
+  locale,
+  pagePicker,
+  annotations,
+  highlightTarget = null,
+  onSelectPrototypeRegion,
+  aligning = false,
+  onAlign,
+  onShare,
+}: LivePrototypeStageProps) {
   const [result, setResult] = useState<{ projectId: string; file: string; mtime: number | undefined; attempt: number; url: string | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [viewport, setViewport] = useState<PreviewViewport>('fit');
@@ -235,7 +251,10 @@ export function LivePrototypeStage({ screen, locale, pagePicker, annotations, al
   const scale = dimensions && previewWidth > 0 ? Math.min(1, previewWidth / dimensions.width) : 1;
   const placing = annotations?.placing ?? false;
   const screenPins = annotations?.pins.filter((pin) => pin.screenId === file) ?? [];
-  const geometry = useWorkbenchPinGeometry(current?.url ?? null, screenPins, annotations?.scopeKey ?? null);
+  const geometry = useWorkbenchPinGeometry(current?.url ?? null, screenPins, annotations?.scopeKey ?? null, {
+    highlightTarget,
+    ...(onSelectPrototypeRegion ? { onDomClick: onSelectPrototypeRegion } : {}),
+  });
   const cancelPendingPlacement = geometry.cancelPendingPlacement;
   const selectedPin = placing ? null : screenPins.find((pin) => pin.id === annotations?.activePinId);
   const activePoint = selectedPin ? geometry.pointFor(selectedPin) : undefined;

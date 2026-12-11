@@ -331,16 +331,41 @@ function DagreCanvasInner({
 
   const visibleIds = useMemo(() => visibleNodes.map((n) => n.screenId), [visibleNodes]);
   const visibleIdSet = useMemo(() => new Set(visibleIds), [visibleIds]);
-  const visibleEdges = useMemo(
-    () =>
-      allEdges.filter(
-        (e) =>
-          visibleIdSet.has(e.fromScreenId) &&
-          visibleIdSet.has(e.toScreenId) &&
-          e.fromScreenId !== e.toScreenId,
-      ),
-    [allEdges, visibleIdSet],
-  );
+  const visibleEdges = useMemo(() => {
+    const raw = allEdges.filter(
+      (e) =>
+        visibleIdSet.has(e.fromScreenId) &&
+        visibleIdSet.has(e.toScreenId) &&
+        e.fromScreenId !== e.toScreenId,
+    );
+    // Merge parallel edges between the same (fromScreenId -> toScreenId) pair
+    const grouped = new Map<string, { base: UserFlowEdge; labels: string[]; count: number }>();
+    for (const edge of raw) {
+      const key = `${edge.fromScreenId}->${edge.toScreenId}`;
+      const existing = grouped.get(key);
+      const lbl = edge.label[locale]?.trim() ?? '';
+      if (!existing) {
+        grouped.set(key, { base: edge, labels: lbl ? [lbl] : [], count: 1 });
+      } else {
+        existing.count += 1;
+        if (lbl && !existing.labels.includes(lbl) && existing.labels.length < 2) {
+          existing.labels.push(lbl);
+        }
+      }
+    }
+    return [...grouped.values()].map(({ base, labels, count }) => {
+      const merged =
+        count > 2 && labels.length > 0
+          ? isZh
+            ? `${labels[0]} 等 ${count} 处`
+            : `${labels[0]} (+${count - 1})`
+          : labels.join(' / ');
+      return {
+        ...base,
+        label: merged ? { zh: merged, en: merged } : base.label,
+      };
+    });
+  }, [allEdges, visibleIdSet, locale, isZh]);
 
   const fallbackPositions = useMemo(
     () => computeFallbackLayeredLayout(visibleIds, visibleEdges, direction),
