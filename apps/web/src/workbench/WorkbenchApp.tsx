@@ -2780,10 +2780,80 @@ function WorkbenchSurface({
     };
   }, [skipRemoteHydration, shareLinks, activeProject.id, activeScreen?.id]);
 
+  const liveHighlightTarget = useMemo(() => {
+    if (activeMode !== 'compare' || !highlightedDocSectionId) return null;
+    const sec = activeVersionSections.find((s) => s.id === highlightedDocSectionId);
+    if (!sec) return null;
+    const title = sec.title[locale] || sec.key || sec.id;
+    const bodyHeadings = (sec.body[locale] ?? '')
+      .split('\n')
+      .map((line) => line.replace(/^#+\s*/, '').replace(/^[-*]\s*/, '').split(/[：:]/)[0]?.trim() ?? '')
+      .filter((t) => t.length >= 2 && t.length <= 24)
+      .slice(0, 8);
+    const keywords = Array.from(new Set([...(sec.keywords ?? []), ...bodyHeadings]));
+    return { sectionId: sec.id, title, keywords };
+  }, [activeMode, highlightedDocSectionId, activeVersionSections, locale]);
+
+  const handleSelectPrototypeRegion = useCallback((info: { sectionId: string; heading: string; text: string }) => {
+    if (!activeVersionSections.length) return;
+    if (info.sectionId) {
+      const exact = activeVersionSections.find((s) => s.id === info.sectionId || s.key === info.sectionId);
+      if (exact) {
+        setHighlightedDocSectionId(exact.id);
+        setLinkedHighlight({
+          reqId: activeReq.id,
+          sectionId: exact.id,
+          screenId: activeScreen?.id,
+          sourceLabel: info.heading || exact.title[locale],
+        });
+        return;
+      }
+    }
+    const query = `${info.heading} ${info.text}`.toLowerCase();
+    const headingLower = info.heading.toLowerCase();
+    let bestSec = null as (typeof activeVersionSections)[number] | null;
+    let bestScore = 0;
+    for (const sec of activeVersionSections) {
+      const titleLower = (sec.title[locale] ?? '').toLowerCase().replace(/[（(][pP]\d[)）]/g, '').trim();
+      const bodyLower = (sec.body[locale] ?? '').toLowerCase();
+      let score = 0;
+      if (titleLower.length >= 2) {
+        if (headingLower && (headingLower.includes(titleLower) || titleLower.includes(headingLower))) score += 20;
+        else if (query.includes(titleLower)) score += 12;
+      }
+      if (headingLower.length >= 2 && bodyLower.includes(headingLower)) score += 10;
+      for (const kw of sec.keywords ?? []) {
+        const k = kw.toLowerCase().trim();
+        if (k.length >= 2 && query.includes(k)) score += 6;
+      }
+      // Match Chinese 2-character tokens from heading against section title/body
+      const cjkTokens = headingLower.match(/[\u4e00-\u9fa5]{2,}/g) ?? [];
+      for (const tok of cjkTokens) {
+        if (titleLower.includes(tok)) score += 8;
+        else if (bodyLower.includes(tok)) score += 3;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestSec = sec;
+      }
+    }
+    if (bestSec && bestScore > 0) {
+      setHighlightedDocSectionId(bestSec.id);
+      setLinkedHighlight({
+        reqId: activeReq.id,
+        sectionId: bestSec.id,
+        screenId: activeScreen?.id,
+        sourceLabel: info.heading || bestSec.title[locale],
+      });
+    }
+  }, [activeVersionSections, activeReq.id, activeScreen?.id, locale]);
+
   const livePrototypeStage = !skipRemoteHydration && route.page === 'requirement' ? (
     <LivePrototypeStage
       screen={activeScreen}
       locale={locale}
+      highlightTarget={liveHighlightTarget}
+      onSelectPrototypeRegion={handleSelectPrototypeRegion}
       {...(canAlignScreen ? { aligning: aligningScreen, onAlign: () => void alignLiveScreen() } : {})}
       annotations={{
         scopeKey: annotationScopeKey,
@@ -2990,24 +3060,31 @@ function WorkbenchSurface({
               if (observingFlowProjectId === liveWorkbenchProjectId) return;
               setObservingFlowProjectId(liveWorkbenchProjectId);
               const controller = new AbortController();
-              const timeoutId = window.setTimeout(() => controller.abort(), 50_000);
+              const timeoutId = window.setTimeout(() => controller.abort(), 90_000);
               try {
-                const observed = await observeProjectFlow(
-                  liveWorkbenchProjectId,
-                  { force: true, maxElementsPerPage: 2, timeBudgetMs: 45_000 },
-                  { signal: controller.signal, workspaceContext: projectWorkspaceContext },
-                );
-                setProjectFlowResult({ projectId: liveWorkbenchProjectId, flow: observed });
-                const edgeCount = observed.edges.length;
+                let latest = null as Awaited<ReturnType<typeof observeProjectFlow>> | null;
+                let totalObserved = 0;
+                for (let batch = 0; batch < 4; batch++) {
+                  const observed = await observeProjectFlow(
+                    liveWorkbenchProjectId,
+                    { force: false, maxElementsPerPage: 1, timeBudgetMs: 18_000 },
+                    { signal: controller.signal, workspaceContext: projectWorkspaceContext },
+                  );
+                  latest = observed;
+                  totalObserved += observed.observed.length;
+                  setProjectFlowResult({ projectId: liveWorkbenchProjectId, flow: observed });
+                  if (observed.skipped.length === 0 || observed.observed.length === 0) break;
+                }
+                const edgeCount = latest?.edges.length ?? 0;
                 pushNotice(
                   'success',
                   isZh
-                    ? `流转探测完成：已扫描 ${observed.observed.length} 页，共识别 ${edgeCount} 条页面跳转`
-                    : `Flow observation complete: scanned ${observed.observed.length} pages, ${edgeCount} transitions detected`,
+                    ? `流转探测完成：本轮扫描 ${totalObserved} 页，共识别 ${edgeCount} 条页面跳转`
+                    : `Flow observation complete: scanned ${totalObserved} pages, ${edgeCount} transitions detected`,
                 );
               } catch (error) {
                 const message = controller.signal.aborted
-                  ? (isZh ? '探测超时，请稍后重试' : 'Observation timed out')
+                  ? (isZh ? '探测超时，请刷新查看已识别的流转' : 'Observation timed out')
                   : (error instanceof Error ? error.message : String(error));
                 pushNotice('warning', isZh ? '流转探测失败：' + message : 'Flow observation failed: ' + message);
               } finally {

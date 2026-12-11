@@ -28,7 +28,27 @@ function validCoordinate(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
 }
 
-export function useWorkbenchPinGeometry(sourceUrl: string | null, pins: readonly PinGeometry[], scope: string | null) {
+export interface PrototypeSectionHighlightTarget {
+  sectionId: string;
+  title: string;
+  keywords: string[];
+}
+
+export interface PrototypeDomClickInfo {
+  sectionId: string;
+  heading: string;
+  text: string;
+}
+
+export function useWorkbenchPinGeometry(
+  sourceUrl: string | null,
+  pins: readonly PinGeometry[],
+  scope: string | null,
+  options?: {
+    highlightTarget?: PrototypeSectionHighlightTarget | null;
+    onDomClick?: (info: PrototypeDomClickInfo) => void;
+  },
+) {
   const nonce = useMemo(() => {
     if (!sourceUrl || scope === null) return null;
     return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -50,11 +70,23 @@ export function useWorkbenchPinGeometry(sourceUrl: string | null, pins: readonly
     return anchor ? [{ id: pin.id, anchor }] : [];
   }));
   const currentAnchors = useRef(wireAnchors);
+  const highlightTarget = options?.highlightTarget ?? null;
+  const currentHighlight = useRef<PrototypeSectionHighlightTarget | null>(highlightTarget);
+  const onDomClickRef = useRef(options?.onDomClick);
+  onDomClickRef.current = options?.onDomClick;
 
   const sync = useCallback(() => {
     if (!nonce) return;
     channel.current?.postMessage({
       type: 'od:workbench-pin-track', nonce, anchors: JSON.parse(currentAnchors.current),
+    });
+    const hl = currentHighlight.current;
+    channel.current?.postMessage({
+      type: 'od:workbench-section-highlight',
+      nonce,
+      sectionId: hl?.sectionId ?? '',
+      title: hl?.title ?? '',
+      keywords: hl?.keywords ?? [],
     });
   }, [nonce]);
 
@@ -62,6 +94,18 @@ export function useWorkbenchPinGeometry(sourceUrl: string | null, pins: readonly
     currentAnchors.current = wireAnchors;
     sync();
   }, [sync, wireAnchors]);
+
+  useEffect(() => {
+    currentHighlight.current = highlightTarget;
+    if (!nonce || !channel.current) return;
+    channel.current.postMessage({
+      type: 'od:workbench-section-highlight',
+      nonce,
+      sectionId: highlightTarget?.sectionId ?? '',
+      title: highlightTarget?.title ?? '',
+      keywords: highlightTarget?.keywords ?? [],
+    });
+  }, [nonce, highlightTarget]);
 
   const cancelPendingPlacement = useCallback(() => {
     if (placement.current) window.clearTimeout(placement.current.timer);
@@ -87,6 +131,14 @@ export function useWorkbenchPinGeometry(sourceUrl: string | null, pins: readonly
         window.clearTimeout(current.timer);
         placement.current = null;
         current.finish(readWorkbenchPinAnchor(data.anchor));
+      }
+      if (data?.type === 'od:workbench-dom-click') {
+        onDomClickRef.current?.({
+          sectionId: typeof data.sectionId === 'string' ? data.sectionId : '',
+          heading: typeof data.heading === 'string' ? data.heading : '',
+          text: typeof data.text === 'string' ? data.text : '',
+        });
+        return;
       }
       if (data?.type !== 'od:workbench-pin-positions' || !Array.isArray(data.positions)) return;
       const values = new Map<string, Point>();
