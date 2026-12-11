@@ -467,7 +467,7 @@ describe('WorkbenchTools', () => {
     expect(onExportComplete).toHaveBeenCalledWith(
       expect.objectContaining({
         filename: 'req-1-v2-handoff.zip',
-        fileCount: 3,
+        fileCount: 4,
       }),
     );
 

@@ -132,11 +132,11 @@ export function WorkbenchShell({
       : activeProjectId;
 
   const feishuReady = feishuGate.configured && feishuGate.allowedWrite;
-  const aiReady = connectedAgentsCount > 0;
+  const aiPlatformAvailable = connectedAgentsCount > 0 || unverifiedAgentsCount > 0;
   const readinessClass =
-    feishuReady && aiReady
+    feishuReady && aiPlatformAvailable
       ? 'is-ready'
-      : !feishuGate.configured || connectedAgentsCount === 0
+      : !feishuGate.configured || !aiPlatformAvailable
         ? 'is-warn'
         : '';
 
@@ -152,9 +152,15 @@ export function WorkbenchShell({
         ? '飞书未绑定'
         : 'Feishu Unbound';
 
-  const aiLabel = unverifiedAgentsCount > 0
-    ? isZh ? `AI ${connectedAgentsCount}/${totalAgentsCount} 已验证` : `AI ${connectedAgentsCount}/${totalAgentsCount} verified`
-    : `AI ${connectedAgentsCount}/${totalAgentsCount}`;
+  const aiLabel = connectedAgentsCount > 0
+    ? isZh
+      ? `AI ${connectedAgentsCount}/${totalAgentsCount} 已就绪`
+      : `AI ${connectedAgentsCount}/${totalAgentsCount} ready`
+    : unverifiedAgentsCount > 0
+      ? isZh
+        ? 'AI 平台代理就绪'
+        : 'AI proxy ready'
+      : `AI 0/${totalAgentsCount}`;
 
   return (
     <div className="wb-shell" data-theme={theme}>

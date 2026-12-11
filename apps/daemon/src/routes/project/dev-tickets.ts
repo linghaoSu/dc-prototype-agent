@@ -818,4 +818,71 @@ export function registerProjectDevTicketRoutes(app: Express, deps: ProjectDevTic
 
     return sendApiError(res, 400, 'VALIDATION_FAILED', 'sourceKind must be gitlab_issue or feishu_group');
   });
+
+  // Ensure server-persisted project repo mapping table exists (shared across team members).
+  deps.db.exec(`
+    CREATE TABLE IF NOT EXISTS project_repo_mappings (
+      project_id TEXT PRIMARY KEY,
+      mapping_json TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    )
+  `);
+
+  app.get('/api/projects/:id/repo-mapping', async (req, res) => {
+    const project = await requireProjectRead(req, res);
+    if (!project) return;
+    const row = deps.db
+      .prepare('SELECT mapping_json FROM project_repo_mappings WHERE project_id = ?')
+      .get(project.id) as { mapping_json?: string } | undefined;
+    if (!row?.mapping_json) {
+      res.json({ mapping: null });
+      return;
+    }
+    try {
+      res.json({ mapping: JSON.parse(row.mapping_json) });
+    } catch {
+      res.json({ mapping: null });
+    }
+  });
+
+  app.put('/api/projects/:id/repo-mapping', async (req, res) => {
+    const project = await requireProjectWrite(req, res);
+    if (!project) return;
+    const body = (req.body ?? {}) as { mapping?: unknown };
+    const raw = body.mapping;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return sendApiError(res, 400, 'VALIDATION_FAILED', 'mapping object is required');
+    }
+    const candidate = raw as Record<string, unknown>;
+    const normalizeEntry = (entry: unknown): { projectId: number; label: string } | null => {
+      if (!entry || typeof entry !== 'object') return null;
+      const rec = entry as Record<string, unknown>;
+      const pid = typeof rec.projectId === 'number' && Number.isSafeInteger(rec.projectId) && rec.projectId > 0
+        ? rec.projectId
+        : null;
+      if (!pid) return null;
+      const label = typeof rec.label === 'string' && rec.label.trim() ? rec.label.trim().slice(0, 160) : `#${pid}`;
+      return { projectId: pid, label };
+    };
+    const qaMode =
+      candidate.qaMode === 'custom' || candidate.qaMode === 'reuse_frontend' || candidate.qaMode === 'reuse_backend'
+        ? candidate.qaMode
+        : 'reuse_frontend';
+    const normalized = {
+      frontend: normalizeEntry(candidate.frontend),
+      backend: normalizeEntry(candidate.backend),
+      qaMode,
+      qa: normalizeEntry(candidate.qa),
+    };
+    const timestamp = now();
+    deps.db
+      .prepare(
+        `INSERT INTO project_repo_mappings (project_id, mapping_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(project_id) DO UPDATE SET mapping_json = excluded.mapping_json, updated_at = excluded.updated_at`,
+      )
+      .run(project.id, JSON.stringify(normalized), timestamp);
+    deps.emitProjectEvent?.(project.id, { type: 'project-metadata-changed', projectId: project.id, at: timestamp });
+    res.json({ mapping: normalized });
+  });
 }

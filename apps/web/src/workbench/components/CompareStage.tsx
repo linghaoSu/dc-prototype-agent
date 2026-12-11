@@ -33,7 +33,10 @@ export interface CompareStageProps {
   turnDiff?: TurnDiffSummary | null;
   diffViewEnabled?: boolean;
   onToggleDiffView?: () => void;
-  onHighlightFromDoc: (sectionId: string) => void;
+  onHighlightFromDoc: (
+    sectionId: string,
+    subblock?: { id: string; title: string; body: string },
+  ) => void;
   onClearHighlight?: () => void;
   renderPrototypePane: ReactNode | ((context: ComparePrototypePaneContext) => ReactNode);
   className?: string;
@@ -385,7 +388,14 @@ export function CompareStage({
                                   if ((event.target as HTMLElement | null)?.closest('a')) return;
                                   event.stopPropagation();
                                   setSelectedSubblockId(sub.id);
-                                  handleSelectSection();
+                                  if (activeDocSectionId === undefined) {
+                                    setInternalDocSectionId(section.id);
+                                  }
+                                  onHighlightFromDoc(section.id, {
+                                    id: sub.id,
+                                    title: sub.title ?? '',
+                                    body: sub.body,
+                                  });
                                 }}
                               >
                                 {sub.title && (
