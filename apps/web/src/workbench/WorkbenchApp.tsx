@@ -101,12 +101,15 @@ import { ContextPanel, type PendingPinDraft } from './components/ContextPanel';
 import {
   buildProjectMemoryPromptContext,
   extractFeedbackLearningRule,
+  fetchDisabledMemoryIds,
   loadDisabledMemoryIds,
-  saveDisabledMemoryIds,
+  persistDisabledMemoryIds,
 } from './components/feedback-learning';
 import {
+  fetchProjectRepoMapping,
   loadProjectRepoMapping,
   resolveRepoForModule,
+  type ProjectRepoMapping,
 } from './components/project-repo-mapping';
 import { computeRequirementSectionDiff } from './components/turn-diff';
 import { WorkbenchDropdown } from './components/WorkbenchDropdown';
@@ -592,6 +595,7 @@ function WorkbenchSurface({
   >({});
   const [activeSessionIdByReq, setActiveSessionIdByReq] = useState<Record<string, string>>({});
   const [disabledMemoryIdsByProject, setDisabledMemoryIdsByProject] = useState<Record<string, string[]>>({});
+  const [repoMappingByProject, setRepoMappingByProject] = useState<Record<string, ProjectRepoMapping>>({});
   const requirementDetailCacheRef = useRef<Map<string, typeof requirementDetail>>(new Map());
   const [connectionMode, setConnectionMode] = useState<'connecting' | 'live' | 'offline'>(
     skipRemoteHydration ? 'offline' : 'connecting',
@@ -1084,6 +1088,24 @@ function WorkbenchSurface({
 
   const liveWorkbenchProjectId = !skipRemoteHydration && routeProjectId
     && (daemonProjectIds.includes(routeProjectId) || linkedProject?.project) ? routeProjectId : null;
+
+  useEffect(() => {
+    if (!liveWorkbenchProjectId) return;
+    let cancelled = false;
+    void fetchProjectRepoMapping(liveWorkbenchProjectId).then((remote) => {
+      if (!cancelled && remote) {
+        setRepoMappingByProject((prev) => ({ ...prev, [liveWorkbenchProjectId]: remote }));
+      }
+    });
+    void fetchDisabledMemoryIds(liveWorkbenchProjectId).then((remote) => {
+      if (!cancelled && remote) {
+        setDisabledMemoryIdsByProject((prev) => ({ ...prev, [liveWorkbenchProjectId]: remote }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [liveWorkbenchProjectId]);
 
   useEffect(() => {
     if (!liveWorkbenchProjectId) return;
@@ -1682,7 +1704,10 @@ function WorkbenchSurface({
       if (!liveProjectId || draft.reqId !== liveReqId) return;
       const targetRepo =
         provider === 'gitlab_issue'
-          ? resolveRepoForModule(loadProjectRepoMapping(liveProjectId), draft.moduleTag)
+          ? resolveRepoForModule(
+              repoMappingByProject[liveProjectId] ?? loadProjectRepoMapping(liveProjectId),
+              draft.moduleTag,
+            )
           : null;
       void persistTicket(() => createWorkbenchTicket(liveProjectId, {
         reqId: draft.reqId,
@@ -1830,7 +1855,13 @@ function WorkbenchSurface({
         (m) => m.projectId === targetProjectId,
       );
       const memoryContext = buildProjectMemoryPromptContext(activeProjectMemories, disabledIds, locale);
-      const effectivePrompt = memoryContext ? `${memoryContext}\n\n${promptText}` : promptText;
+      const anchorContract =
+        mode === 'design'
+          ? isZh
+            ? '【原型语义锚点规范】请为每个核心 UI 区块添加 `data-od-section="<需求章节ID或标题>"`，为交互态/空态/错误态/弹窗容器添加 `data-od-state="<状态名>"`，以便图文对照模式精准高亮与关键帧展开。'
+            : '[Prototype Anchor Contract] Add `data-od-section="<sectionId>"` on key UI blocks and `data-od-state="<state>"` on interactive/empty/error/modal states for exact compare linkage and keyframe expansion.'
+          : '';
+      const effectivePrompt = [memoryContext, anchorContract, promptText].filter(Boolean).join('\n\n');
       const priorMessages = chatByReq[activeChatKey] ?? [];
       const assistantMsgId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}_live`;
 
@@ -2020,7 +2051,7 @@ function WorkbenchSurface({
   }, [currentDetail, dispatchLiveAiRun, isZh, route]);
 
   const handleSendAiMessage = useCallback(
-    (text: string) => {
+    (text: string, options?: { modeOverride?: 'author' | 'design' }) => {
       if (route.page !== 'requirement' || route.version !== 'draft') return;
       const userMsg: AiChatMessage = {
         id: `usr_${Date.now().toString(36)}`,
@@ -2067,7 +2098,7 @@ function WorkbenchSurface({
         }
       }
       if (!skipRemoteHydration) {
-        dispatchLiveAiRun(text, text.slice(0, 32));
+        dispatchLiveAiRun(text, text.slice(0, 32), undefined, undefined, options?.modeOverride);
         return;
       }
       const result = buildRuleSectionsFromPrompt(text, activeReq.draftSections);
@@ -2881,7 +2912,7 @@ function WorkbenchSurface({
             : `Please update the prototype based on pin #${pin.pinNumber} on ${pin.screenId} (${Math.round(pin.xPct)}%, ${Math.round(pin.yPct)}%):\n${pin.body}${repliesText ? `\nReplies:\n${repliesText}` : ''}`;
           setContextPanelOpen(true);
           navigate({ ...route, contextTab: 'ai' });
-          void handleSendAiMessage(prompt);
+          void handleSendAiMessage(prompt, { modeOverride: 'design' });
         },
         onTogglePinPlacement: () => {
           setPinPlacementMode((previous) => !previous);
@@ -3258,7 +3289,7 @@ function WorkbenchSurface({
               const next = current.includes(memoryId)
                 ? current.filter((id) => id !== memoryId)
                 : [...current, memoryId];
-              saveDisabledMemoryIds(projectId, next);
+              void persistDisabledMemoryIds(projectId, next);
               return { ...prev, [projectId]: next };
             });
           }}
@@ -3994,7 +4025,7 @@ function WorkbenchSurface({
                   }}
                   ticketDrafts={activeTicketDrafts}
                   devTickets={activeDevTickets}
-                  repoMapping={loadProjectRepoMapping(activeProject.id)}
+                  repoMapping={repoMappingByProject[activeProject.id] ?? loadProjectRepoMapping(activeProject.id)}
                   onCreateDevTicket={handleCreateTicket}
                   onPushDevTicketStatus={handleSyncTicket}
                   onPullDevTicketStatus={handleSyncTicket}
@@ -4119,7 +4150,7 @@ function WorkbenchSurface({
                     : `Please update the prototype based on pin #${pin.pinNumber} on ${pin.screenId} (${Math.round(pin.xPct)}%, ${Math.round(pin.yPct)}%):\n${pin.body}${repliesText ? `\nReplies:\n${repliesText}` : ''}`;
                   setContextPanelOpen(true);
                   navigate({ ...route, contextTab: 'ai' });
-                  void handleSendAiMessage(prompt);
+                  void handleSendAiMessage(prompt, { modeOverride: 'design' });
                 }}
                 onReplyPin={skipRemoteHydration ? undefined : handleReplyPin}
                 onBatchSendToAi={handleBatchSendToAi}
