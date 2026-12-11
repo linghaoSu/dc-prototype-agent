@@ -425,6 +425,7 @@ export interface UserFlowEdge {
   fromScreenId: string;
   toScreenId: string;
   label: LocalizedText;
+  kind?: 'primary' | 'back' | 'state' | 'global' | 'external';
 }
 
 export interface UserFlowGraph {
