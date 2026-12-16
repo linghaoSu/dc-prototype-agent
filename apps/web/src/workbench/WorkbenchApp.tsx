@@ -4227,6 +4227,8 @@ function WorkbenchSurface({
           screens={projectScreens}
           screenStatus={prototypeListResult?.projectId === currentDetail.item.projectId
             ? prototypeListResult.status : 'loading'}
+          versions={currentDetail.status.versions}
+          activeVersion={activeVersion}
           title={currentDetail.item.title[locale]}
           locale={locale}
           refreshKey={shareRefresh}

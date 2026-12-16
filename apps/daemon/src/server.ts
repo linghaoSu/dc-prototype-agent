@@ -5465,12 +5465,13 @@ export async function startServer({
       },
     },
   });
-  const { projectSnapshotService, projectCaptureRouteDeps, projectFlowService, projectSpecService, ARCHIVE_HANDOFF_FACTS_TIMEOUT_MS, devHandoffService, requirementsDocService } = projectDocsServices;
+  const { projectSnapshotService, projectCaptureRouteDeps, projectFlowService, projectSpecService, ARCHIVE_HANDOFF_FACTS_TIMEOUT_MS, devHandoffService, requirementsDocService, resolveLivePublicSnapshot } = projectDocsServices;
   registerShareRoutes(app, {
     db,
     http: httpDeps,
     projectStore: projectStoreDeps,
     requirementsDoc: requirementsDocService,
+    resolveLivePublicSnapshot,
     authorizeProjectRequest,
     runActorForRequest: (req) => projectActorForRequest(req),
     awaitGitLabCloneReady: (req, project) => gitlabWarm.ready(req, project),

@@ -66,6 +66,7 @@ export interface RegisterProjectWorkbenchRoutesDeps extends ProjectCaptureRouteA
     project: { id: string; metadata?: Record<string, unknown> | null },
     access: 'team' | 'public',
     page?: string,
+    lockedVersion?: number | null,
   ) => Promise<WorkbenchShareSnapshot>;
 }
 
@@ -586,6 +587,20 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
       || (body.publishPreview === true && body.access !== 'public')) {
       return sendApiError(res, 400, 'BAD_REQUEST', 'publishPreview is available on public links');
     }
+    if (body.versionMode !== undefined && body.versionMode !== 'latest' && body.versionMode !== 'locked') {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'versionMode must be latest or locked');
+    }
+    if (body.lockedVersion !== undefined && body.lockedVersion !== null) {
+      if (typeof body.lockedVersion !== 'number' || !Number.isInteger(body.lockedVersion) || body.lockedVersion <= 0) {
+        return sendApiError(res, 400, 'BAD_REQUEST', 'lockedVersion must be a positive integer');
+      }
+      if (!body.reqId) {
+        return sendApiError(res, 400, 'BAD_REQUEST', 'lockedVersion requires reqId');
+      }
+      if (body.versionMode === 'latest') {
+        return sendApiError(res, 400, 'BAD_REQUEST', 'lockedVersion cannot be set when versionMode is latest');
+      }
+    }
     if (body.screenId !== undefined && (typeof body.screenId !== 'string' || (!body.reqId && !body.screenId.trim()))) {
       return sendApiError(res, 400, 'BAD_REQUEST', 'screenId must name a prototype page');
     }
@@ -600,8 +615,11 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     if (body.reqId !== undefined && !(await ctx.requirementsDoc.exists(context, body.reqId))) {
       return sendApiError(res, 404, 'REQ_NOT_FOUND', 'requirement not found');
     }
+    const explicitLatest = body.versionMode === 'latest';
+    const explicitLocked = body.versionMode === 'locked';
+    const wantsPublicPreview = body.access === 'public' && (body.publishPreview === true || explicitLocked);
     let snapshot: WorkbenchShareSnapshot | undefined;
-    if (body.publishPreview) {
+    if (wantsPublicPreview) {
       const workspace = workspaceResourceContextFromRequest(req);
       if (ctx.multiUser && (req.principal?.kind !== 'user' || !workspace || workspace === 'missing' || !workspace.canShareProjects)) {
         return sendApiError(res, 403, 'WORKSPACE_PROJECT_PERMISSION_DENIED', 'publishing a preview requires project sharing permission');
@@ -611,16 +629,37 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
       }
     }
     const shareSavedTeamContent = body.access === 'team' && ctx.multiUser && isGitLabBacked(project.metadata);
-    if (body.publishPreview || shareSavedTeamContent || !body.reqId) {
+    const shouldCaptureSnapshot = explicitLocked
+      ? true
+      : explicitLatest
+        ? false
+        : Boolean(body.publishPreview || shareSavedTeamContent || !body.reqId);
+    const livePublicPreview = body.access === 'public' && explicitLatest && body.publishPreview === true;
+    const captureContext = { ...context, ...(body.reqId ? { reqId: body.reqId } : {}) };
+    if (shouldCaptureSnapshot) {
       if (!ctx.captureShareSnapshot) {
         return sendApiError(res, 503, 'HISTORY_UNAVAILABLE', 'saved project versions are unavailable');
       }
-      snapshot = await ctx.captureShareSnapshot({ ...context, ...(body.reqId ? { reqId: body.reqId } : {}) }, project, body.access, body.screenId || undefined);
+      snapshot = await ctx.captureShareSnapshot(
+        captureContext,
+        project,
+        body.access,
+        body.screenId || undefined,
+        body.lockedVersion ?? null,
+      );
+    } else if (livePublicPreview) {
+      if (!ctx.captureShareSnapshot) {
+        return sendApiError(res, 503, 'HISTORY_UNAVAILABLE', 'saved project versions are unavailable');
+      }
+      await ctx.captureShareSnapshot(captureContext, project, 'public', body.screenId || undefined, null);
     }
     const shareLink = createShareLink(ctx.db, context.projectId, {
       ...(body.reqId ? { reqId: body.reqId } : {}),
       ...(body.screenId ? { screenId: body.screenId } : {}),
       access: body.access,
+      ...(body.versionMode ? { versionMode: body.versionMode } : {}),
+      ...(body.lockedVersion !== undefined ? { lockedVersion: body.lockedVersion } : {}),
+      ...(livePublicPreview ? { livePreview: true } : {}),
       ...(body.ttlHours !== undefined ? { ttlHours: body.ttlHours } : {}),
       ...(body.expiresAt !== undefined ? { expiresAt: body.expiresAt } : {}),
       ...(snapshot ? { snapshot } : {}),
