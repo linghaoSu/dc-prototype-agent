@@ -9,7 +9,11 @@ import { isGitLabBacked } from '../projects.js';
 import type { RouteDeps } from '../server-context.js';
 import { createProjectPreviewScopeRegistry, isPreviewDocumentLoad, type PreviewHolderAccessCheck } from '../services/project-preview-scopes.js';
 import type { RequirementsDocService } from '../services/requirements-doc/index.js';
-import { rewritePublicWorkbenchHtml, rewriteWorkbenchSnapshotCss } from '../services/workbench-public-share.js';
+import {
+  rewritePublicWorkbenchHtml,
+  rewriteWorkbenchSnapshotCss,
+  type WorkbenchShareSnapshot,
+} from '../services/workbench-public-share.js';
 import { addWorkbenchPinPreviewBridge } from '../services/workbench-pin-preview.js';
 import { getShareLinkByToken, getShareSnapshot, getShareSnapshotFile, listWorkbenchPins } from '../storage/workbench-store.js';
 
@@ -35,6 +39,11 @@ export interface RegisterShareRoutesDeps extends RouteDeps<'db' | 'http' | 'proj
   publicOriginForRequest?: (req: Request) => string;
   isTeamAuthRequired?: (req: Request) => boolean;
   previewHolderAccess?: PreviewHolderAccessCheck;
+  resolveLivePublicSnapshot?: (
+    project: { id: string; metadata?: Record<string, unknown> | null },
+    reqId: string,
+    page?: string,
+  ) => Promise<WorkbenchShareSnapshot | null>;
 }
 
 export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps): void {
@@ -70,7 +79,13 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
       return null;
     }
-    return { token, shareLink, project };
+    return {
+      token,
+      shareLink,
+      project,
+      livePreview: found.livePreview,
+      explicitVersionMode: found.explicitVersionMode,
+    };
   }
 
   const fileRoot = (token: string, scope?: string) => `/api/share/${token}${scope ? `/view/${scope}` : ''}/files/`;
@@ -105,7 +120,16 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       if (ctx.isTeamAuthRequired?.(req)) return sendApiError(res, 401, 'UNAUTHORIZED', 'authentication required for team share link');
       if (!(await ctx.authorizeProjectRequest(req, res, link.project.id, { mode: 'read', allowNavigationQuery: true }))) return;
     }
-    const file = getShareSnapshotFile(db, link.shareLink.id, name);
+    let file = getShareSnapshotFile(db, link.shareLink.id, name);
+    if (!file && link.livePreview && link.shareLink.access === 'public' && link.shareLink.reqId && ctx.resolveLivePublicSnapshot) {
+      try {
+        const live = await ctx.resolveLivePublicSnapshot(link.project, link.shareLink.reqId, link.shareLink.screenId);
+        const matched = live?.files.find((entry) => entry.name === name);
+        if (matched) file = { mime: matched.mime, bytes: matched.bytes };
+      } catch {
+        file = null;
+      }
+    }
     if (!file) return sendApiError(res, 404, 'FILE_NOT_FOUND', 'this preview file was not published');
     const rootPath = fileRoot(link.token, scopeId);
     const publicOrigin = ctx.publicOriginForRequest?.(req);
@@ -161,8 +185,22 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       }
     }
 
-    if (snapshot) {
-      const { pages, ...document } = snapshot;
+    let liveSnapshot: Omit<WorkbenchShareSnapshot, 'files'> | null = null;
+    if (!snapshot && link.livePreview && !isTeamLink && shareLink.reqId && ctx.resolveLivePublicSnapshot) {
+      try {
+        const resolved = await ctx.resolveLivePublicSnapshot(project, shareLink.reqId, shareLink.screenId);
+        if (resolved) {
+          const { files: _ignored, ...rest } = resolved;
+          liveSnapshot = rest;
+        }
+      } catch {
+        liveSnapshot = null;
+      }
+    }
+
+    const activeSnapshot = snapshot ?? liveSnapshot;
+    if (activeSnapshot) {
+      const { pages, ...document } = activeSnapshot;
       const requested = req.query.screen;
       if (requested !== undefined && (typeof requested !== 'string' || !pages.includes(requested))) {
         return sendApiError(res, 404, 'FILE_NOT_FOUND', 'the page is unavailable for this share link');
@@ -200,7 +238,7 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
 
     let actor: RunActor | null = null;
     if (isTeamLink) {
-      if (ctx.multiUser && isGitLabBacked(project.metadata)) {
+      if (ctx.multiUser && isGitLabBacked(project.metadata) && link.explicitVersionMode !== 'latest') {
         return sendApiError(res, 409, 'CONFLICT', 'Create a new team share link from the saved project version.');
       }
       actor = ctx.runActorForRequest(req);

@@ -148,6 +148,11 @@ export function SharedWorkbenchView({ token }: { token: string }) {
   const previewTitle = isZh ? '切换原型页面' : 'Select prototype page';
   const version = share?.publicRequirement?.version ?? share?.teamRequirement?.version
     ?? (share?.status?.status === 'confirmed' ? share.status.current : null);
+  const isLockedMode = Boolean(
+    share && (share.shareLink.versionMode === 'locked'
+      || (share.shareLink.versionMode === undefined && Boolean(share.publicRequirement || share.teamRequirement))),
+  );
+  const lockedVer = share?.shareLink.lockedVersion ?? version;
   let message;
   switch (error?.status) {
     case 401:
@@ -177,6 +182,13 @@ export function SharedWorkbenchView({ token }: { token: string }) {
           <h1>{share?.project.name ?? (isZh ? '工作台分享' : 'Workbench share')}</h1>
           {hasRequirement && (
             <span className="wb-chip wb-chip--subtle">{version ? `v${version}` : isZh ? '草稿' : 'Draft'}</span>
+          )}
+          {share && (
+            <span className={`wb-chip ${isLockedMode ? 'wb-chip--locked' : 'wb-chip--live'}`}>
+              {isLockedMode
+                ? (lockedVer ? (isZh ? `锁定版本 v${lockedVer}` : `Locked v${lockedVer}`) : (isZh ? '锁定快照' : 'Locked snapshot'))
+                : (isZh ? '始终最新' : 'Always latest')}
+            </span>
           )}
         </div>
         <div className="wb-shared-actions">

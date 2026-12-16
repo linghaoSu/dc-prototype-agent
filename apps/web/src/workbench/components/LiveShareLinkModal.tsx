@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ShareLinkAccess, ShareLinkDto } from '@open-design/contracts';
+import type { ShareLinkAccess, ShareLinkDto, ShareLinkVersionMode } from '@open-design/contracts';
 import { copyToClipboard } from '../../lib/copy-to-clipboard';
 import { createWorkbenchShareLink, listWorkbenchShareLinks, revokeWorkbenchShareLink } from '../../providers/workbench-share';
 import type { PrototypeScreen, WorkbenchLocale } from '../types';
 import { WorkbenchDropdown } from './WorkbenchDropdown';
+
+interface ShareableVersionSummary {
+  version: number;
+  state?: 'current' | 'superseded' | 'pending' | 'tampered';
+}
 
 interface LiveShareLinkModalProps {
   projectId: string;
@@ -11,6 +16,8 @@ interface LiveShareLinkModalProps {
   screenId: string | undefined;
   screens: readonly Pick<PrototypeScreen, 'id' | 'name'>[];
   screenStatus: 'loading' | 'ready' | 'error';
+  versions?: readonly ShareableVersionSummary[];
+  activeVersion?: 'draft' | number;
   title: string;
   locale: WorkbenchLocale;
   refreshKey: number;
@@ -18,11 +25,36 @@ interface LiveShareLinkModalProps {
 }
 
 const ALL_PAGES = '__all_pages__';
+const CURRENT_SNAPSHOT = '__current__';
 
-export function LiveShareLinkModal({ projectId, reqId, screenId, screens, screenStatus, title, locale, refreshKey, onClose }: LiveShareLinkModalProps) {
+function formatLinkVersionMode(link: ShareLinkDto, isZh: boolean): string {
+  if (link.versionMode === 'locked') {
+    return typeof link.lockedVersion === 'number' && link.lockedVersion > 0
+      ? (isZh ? `锁定 v${link.lockedVersion}` : `Locked v${link.lockedVersion}`)
+      : (isZh ? '锁定快照' : 'Locked snapshot');
+  }
+  return isZh ? '始终最新' : 'Always latest';
+}
+
+export function LiveShareLinkModal({
+  projectId,
+  reqId,
+  screenId,
+  screens,
+  screenStatus,
+  versions = [],
+  activeVersion = 'draft',
+  title,
+  locale,
+  refreshKey,
+  onClose,
+}: LiveShareLinkModalProps) {
   const isZh = locale === 'zh';
+  const confirmedVersions = versions.filter((item) => item.state === 'current' || item.state === 'superseded');
   const [links, setLinks] = useState<ShareLinkDto[] | null>(null);
   const [access, setAccess] = useState<ShareLinkAccess>('team');
+  const [versionMode, setVersionMode] = useState<ShareLinkVersionMode>(typeof activeVersion === 'number' ? 'locked' : 'latest');
+  const [lockedTarget, setLockedTarget] = useState<string>(typeof activeVersion === 'number' ? String(activeVersion) : CURRENT_SNAPSHOT);
   const [publishPreview, setPublishPreview] = useState(false);
   const [selectedScreen, setSelectedScreen] = useState(screenId ?? '');
   const [days, setDays] = useState(7);
@@ -37,10 +69,27 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, screen
   const shareUrl = activeLink ? `${window.location.origin}/share/${encodeURIComponent(activeLink.token)}` : '';
   const screenLabel = isZh ? '分享的原型页面' : 'Prototype page to share';
   const accessLabel = isZh ? '访问权限' : 'Access';
+  const versionModeLabel = isZh ? '分享版本模式' : 'Version behavior';
+  const lockedTargetLabel = isZh ? '锁定目标版本' : 'Version to lock';
   const expiryLabel = isZh ? '链接有效期' : 'Link expiry';
   const linksLabel = isZh ? '已创建的链接' : 'Existing links';
+  const missingConfirmedForPublic = access === 'public'
+    && Boolean(reqId)
+    && (versionMode === 'locked' || publishPreview)
+    && confirmedVersions.length === 0;
   const scopeSelected = screenStatus === 'ready' && (screens.length === 0 ? Boolean(reqId)
     : selectedScreen === ALL_PAGES || screens.some((screen) => screen.id === selectedScreen));
+
+  function handleAccessChange(nextValue: string) {
+    const nextAccess: ShareLinkAccess = nextValue === 'public' ? 'public' : 'team';
+    setAccess(nextAccess);
+    if (nextAccess === 'public') {
+      setPublishPreview(true);
+      if (lockedTarget === CURRENT_SNAPSHOT && confirmedVersions.length > 0) {
+        setLockedTarget(String(confirmedVersions[0].version));
+      }
+    }
+  }
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -80,12 +129,26 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, screen
   }
 
   function createLink() {
-    if (!scopeSelected) return;
+    if (!scopeSelected || missingConfirmedForPublic) return;
     const previewPage = selectedScreen && selectedScreen !== ALL_PAGES ? selectedScreen : undefined;
+    const rawTarget = access === 'public' && lockedTarget === CURRENT_SNAPSHOT && confirmedVersions.length > 0
+      ? String(confirmedVersions[0].version)
+      : lockedTarget;
+    const resolvedLockedVersion = versionMode === 'locked' && reqId && rawTarget !== CURRENT_SNAPSHOT
+      ? Number(rawTarget)
+      : undefined;
+    const shouldPublishPreview = access === 'public' && (versionMode === 'locked' || publishPreview);
     void mutate(async () => {
       const { shareLink } = await createWorkbenchShareLink(projectId, {
-        ...(reqId ? { reqId } : {}), ...(previewPage ? { screenId: previewPage } : {}), access, ttlHours: days * 24,
-        ...(access === 'public' && publishPreview ? { publishPreview: true } : {}),
+        ...(reqId ? { reqId } : {}),
+        ...(previewPage ? { screenId: previewPage } : {}),
+        access,
+        versionMode,
+        ...(resolvedLockedVersion !== undefined && Number.isFinite(resolvedLockedVersion)
+          ? { lockedVersion: resolvedLockedVersion }
+          : {}),
+        ttlHours: days * 24,
+        ...(shouldPublishPreview ? { publishPreview: true } : {}),
       });
       setLinks((existing) => [shareLink, ...(existing ?? []).filter((item) => item.id !== shareLink.id)]);
       setActiveId(shareLink.id);
@@ -131,7 +194,7 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, screen
         )}
         {reqId ? <div className="wb-modal-field">
           <span>{accessLabel}</span>
-          <WorkbenchDropdown ariaLabel={accessLabel} value={access} onChange={(value) => setAccess(value === 'public' ? 'public' : 'team')}
+          <WorkbenchDropdown ariaLabel={accessLabel} value={access} onChange={handleAccessChange} disabled={pending}
             options={[
               { value: 'team', label: isZh ? '已获项目访问权限的成员' : 'Members with project access' },
               { value: 'public', label: isZh ? '公开链接' : 'Public link' },
@@ -139,16 +202,93 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, screen
         </div> : <p className="wb-modal-hint">{isZh
           ? '拥有项目访问权限的成员可通过此链接只读查看原型。'
           : 'Members with project access can open this link to view the prototype.'}</p>}
+        <div className="wb-modal-field">
+          <span>{versionModeLabel}</span>
+          <div className="wb-share-mode-grid" role="radiogroup" aria-label={versionModeLabel}>
+            <button type="button" role="radio" aria-checked={versionMode === 'latest'} disabled={pending}
+              className={`wb-share-mode-card${versionMode === 'latest' ? ' is-active' : ''}`}
+              onClick={() => setVersionMode('latest')}>
+              <span className="wb-share-mode-title">
+                <span>{isZh ? '始终最新' : 'Always latest'}</span>
+                <span className="wb-chip wb-chip--live">{isZh ? '实时' : 'Live'}</span>
+              </span>
+              <span className="wb-share-mode-desc">
+                {access === 'public'
+                  ? (isZh ? '自动同步最新发布确认版本与原型' : 'Follows newest confirmed requirement & prototype')
+                  : (isZh ? '打开时自动展示最新草稿与最新原型' : 'Always resolves latest requirement & prototype')}
+              </span>
+            </button>
+            <button type="button" role="radio" aria-checked={versionMode === 'locked'} disabled={pending}
+              className={`wb-share-mode-card${versionMode === 'locked' ? ' is-active' : ''}`}
+              onClick={() => setVersionMode('locked')}>
+              <span className="wb-share-mode-title">
+                <span>{isZh ? '锁定版本' : 'Locked version'}</span>
+                <span className="wb-chip wb-chip--locked">{isZh ? '快照' : 'Snapshot'}</span>
+              </span>
+              <span className="wb-share-mode-desc">
+                {isZh ? '冻结当前快照或指定版本，后续修改不变' : 'Freezes a version/snapshot unaffected by later edits'}
+              </span>
+            </button>
+          </div>
+        </div>
+        {versionMode === 'locked' && (
+          reqId ? (
+            <div className="wb-modal-field">
+              <span>{lockedTargetLabel}</span>
+              {missingConfirmedForPublic ? (
+                <p className="wb-modal-hint">
+                  {isZh
+                    ? '公开锁定链接需要先在评审页锁定至少一个已确认版本（v1/v2…）。'
+                    : 'Confirm at least one requirement version before locking a public share link.'}
+                </p>
+              ) : (
+                <WorkbenchDropdown
+                  ariaLabel={lockedTargetLabel}
+                  value={access === 'public' && lockedTarget === CURRENT_SNAPSHOT && confirmedVersions.length > 0
+                    ? String(confirmedVersions[0].version)
+                    : lockedTarget}
+                  onChange={setLockedTarget}
+                  disabled={pending}
+                  options={[
+                    ...(access === 'team' ? [{
+                      value: CURRENT_SNAPSHOT,
+                      label: isZh ? '当前工作区与原型快照' : 'Current draft & prototype snapshot',
+                    }] : []),
+                    ...confirmedVersions.map((item) => ({
+                      value: String(item.version),
+                      label: item.state === 'current'
+                        ? (isZh ? `v${item.version}（当前已确认版本）` : `v${item.version} (Current confirmed)`)
+                        : `v${item.version}`,
+                    })),
+                  ]}
+                />
+              )}
+            </div>
+          ) : (
+            <p className="wb-modal-hint">
+              {isZh ? '将冻结当前所选原型页面及其静态资源为不可变快照。' : 'Freezes an immutable snapshot of the selected prototype pages and assets.'}
+            </p>
+          )
+        )}
         {access === 'public' && (
           <div className="wb-modal-field">
             <label>
-              <input type="checkbox" checked={publishPreview} disabled={pending}
+              <input type="checkbox"
+                checked={versionMode === 'locked' ? true : publishPreview}
+                disabled={pending || versionMode === 'locked'}
                 onChange={(event) => setPublishPreview(event.target.checked)} />{' '}
-              {isZh ? '附上公开预览快照' : 'Include a public preview snapshot'}
+              {isZh ? '附上公开预览（仅已确认需求与原型资源）' : 'Include public preview (confirmed requirement & prototype assets)'}
             </label>
-            <p className="wb-modal-hint">{isZh
-              ? '快照包含已确认的需求、所选的已发布页面及其原型资源。持有链接的人都能查看。'
-              : 'Anyone with the link can view the confirmed requirement, selected published pages, and their prototype assets.'}</p>
+            <p className="wb-modal-hint">
+              {versionMode === 'locked'
+                ? (isZh ? '锁定模式下将凝固所选已确认版本及原型静态资源，持有链接的人都能查看。'
+                  : 'Anyone with the link can view this frozen confirmed requirement and prototype snapshot.')
+                : publishPreview
+                  ? (isZh ? '开启后，公开链接会随最新已确认需求版本与对应原型实时更新。'
+                    : 'When enabled, the public link updates whenever a newer confirmed version is published.')
+                  : (isZh ? '关闭时仅暴露项目基本元信息，不包含需求正文与原型预览。'
+                    : 'When unchecked, only project metadata is exposed without requirement text or prototype preview.')}
+            </p>
           </div>
         )}
         <div className="wb-modal-field">
@@ -165,8 +305,12 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, screen
                 onChange={(id) => { setActiveId(id); setCopied(false); setConfirmRevoke(null); }}
                 options={(links ?? []).map((link) => ({
                   value: link.id,
-                  label: [link.access === 'team' ? (isZh ? '团队' : 'Team') : (isZh ? '公开' : 'Public'),
-                    link.screenId, new Date(link.expiresAt).toLocaleString(locale)].filter(Boolean).join(' · '),
+                  label: [
+                    link.access === 'team' ? (isZh ? '团队' : 'Team') : (isZh ? '公开' : 'Public'),
+                    formatLinkVersionMode(link, isZh),
+                    link.screenId,
+                    new Date(link.expiresAt).toLocaleString(locale),
+                  ].filter(Boolean).join(' · '),
                 }))} />
             </div>
             <div className="wb-share-url-row">
@@ -175,6 +319,17 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, screen
               <button type="button" className="wb-btn" onClick={() => void copyToClipboard(shareUrl).then(setCopied)}>
                 {copied ? (isZh ? '已复制' : 'Copied') : (isZh ? '复制链接' : 'Copy link')}
               </button>
+            </div>
+            <div className="wb-share-active-meta">
+              <span className={`wb-chip ${activeLink.versionMode === 'locked' ? 'wb-chip--locked' : 'wb-chip--live'}`}>
+                {formatLinkVersionMode(activeLink, isZh)}
+              </span>
+              <span className="wb-chip wb-chip--subtle">
+                {activeLink.access === 'team' ? (isZh ? '团队成员' : 'Team') : (isZh ? '公开链接' : 'Public')}
+              </span>
+              <span className="wb-chip wb-chip--subtle">
+                {activeLink.screenId || (isZh ? '全部页面' : 'All pages')}
+              </span>
             </div>
           </>
         )}
@@ -199,7 +354,7 @@ export function LiveShareLinkModal({ projectId, reqId, screenId, screens, screen
                 {isZh ? '撤销链接' : 'Revoke link'}
               </button> : <span />}
               <button type="button" className="wb-btn wb-btn--primary" onClick={createLink}
-                disabled={pending || links === null || !scopeSelected}>
+                disabled={pending || links === null || !scopeSelected || missingConfirmedForPublic}>
                 {isZh ? '创建链接' : 'Create link'}
               </button>
             </>

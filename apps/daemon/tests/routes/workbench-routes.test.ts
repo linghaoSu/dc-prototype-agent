@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import type http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type {
   DraftCheckpointDto,
   FeatureGroupRecord,
+  ProjectFile,
   ShareLinkDto,
   ShareLinkResolveResponse,
   WorkbenchPinDto,
@@ -18,6 +19,7 @@ import { sendApiError } from '../../src/http/api-errors.js';
 import { registerProjectWorkbenchRoutes } from '../../src/routes/project/workbench.js';
 import { registerShareRoutes } from '../../src/routes/share.js';
 import { createRequirementsDocService } from '../../src/services/requirements-doc/index.js';
+import { captureWorkbenchShareSnapshot } from '../../src/services/workbench-public-share.js';
 import { createShareLink, MAX_CHECKPOINTS_PER_REQ } from '../../src/storage/workbench-store.js';
 
 const servers: http.Server[] = [];
@@ -35,6 +37,7 @@ async function setupHarness(opts: {
   multiUser?: boolean;
   allowProjectRead?: (req: express.Request, projectId: string) => boolean;
   sharePages?: string[];
+  enableShareSnapshots?: boolean;
 } = {}) {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'od-workbench-routes-'));
   tempDirs.push(dataDir);
@@ -129,6 +132,47 @@ async function setupHarness(opts: {
     requirementsDoc,
   };
 
+  const walkProjectRevision = async () => {
+    const files: ProjectFile[] = [];
+    const walk = async (dir: string, relBase = '') => {
+      const entries = await readdir(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
+        const abs = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          await walk(abs, rel);
+        } else if (entry.isFile()) {
+          const info = await stat(abs);
+          const isHtml = /\.html?$/iu.test(rel);
+          files.push({
+            name: rel,
+            kind: isHtml ? 'html' : 'document',
+            mime: isHtml ? 'text/html; charset=utf-8' : 'text/markdown; charset=utf-8',
+            mtime: info.mtimeMs,
+            size: info.size,
+          });
+        }
+      }
+    };
+    await walk(projectDir);
+    return {
+      files,
+      blob: async (name: string) => {
+        const buffer = await readFile(path.join(projectDir, ...name.split('/')));
+        return { buffer, size: buffer.length };
+      },
+    };
+  };
+
+  const noopHistory = {
+    list: async () => ({ available: false as const, reason: 'not-enabled' as const, versions: [], nextCursor: null, current: null }),
+    files: async () => {
+      throw new Error('Unexpected history.files call');
+    },
+    blob: async () => ({ buffer: Buffer.alloc(0), size: 0 }),
+    openSavedOwnRevision: async () => null,
+  };
+
   registerProjectWorkbenchRoutes(app, {
     ...commonDeps,
     multiUser: opts.multiUser ?? false,
@@ -143,6 +187,21 @@ async function setupHarness(opts: {
       const p = (req as unknown as { principal?: { hubUserId?: string } }).principal;
       return p?.hubUserId ?? (opts.multiUser ? null : 'member-1');
     },
+    ...(opts.enableShareSnapshots ? {
+      captureShareSnapshot: async (context, project, access, page, lockedVersion) => {
+        const status = context.reqId ? await requirementsDoc.status(context) : null;
+        return captureWorkbenchShareSnapshot({
+          history: noopHistory,
+          context,
+          project,
+          status,
+          access,
+          ...(page ? { page } : {}),
+          ...(lockedVersion !== undefined ? { lockedVersion } : {}),
+          openWorkingRevision: walkProjectRevision,
+        });
+      },
+    } : {}),
   });
 
   registerShareRoutes(app, {
@@ -150,6 +209,21 @@ async function setupHarness(opts: {
     multiUser: opts.multiUser ?? false,
     listProjectPages: async () => opts.sharePages ?? ['pages/orders.html'],
     mintPreviewUrl: async (_req, project, page) => `/api/projects/${project.id}/preview/scope1/${page}`,
+    ...(opts.enableShareSnapshots ? {
+      resolveLivePublicSnapshot: async (project, reqId, page) => {
+        const context = { projectId: project.id, metadata: project.metadata ?? null, actor: null, workspace: null, reqId };
+        const status = await requirementsDoc.status(context);
+        return captureWorkbenchShareSnapshot({
+          history: noopHistory,
+          context,
+          project,
+          status,
+          access: 'public',
+          ...(page ? { page } : {}),
+          openWorkingRevision: walkProjectRevision,
+        });
+      },
+    } : {}),
   });
 
   const server = app.listen(0, '127.0.0.1');
@@ -174,7 +248,7 @@ async function setupHarness(opts: {
     };
   };
 
-  return { dataDir, db, projectId, baseUrl, events, requirementsDoc, reqJson };
+  return { dataDir, db, projectId, projectDir, baseUrl, events, requirementsDoc, reqJson };
 }
 
 describe('workbench routes & persistence', () => {
@@ -631,5 +705,126 @@ describe('workbench routes & persistence', () => {
     expect((await reqJson('GET', `/api/share/${expired.token}/files/pages/orders.html`)).status).toBe(410);
     expect((await reqJson('DELETE', `/api/projects/${projectId}/share-links/${link.id}`)).status).toBe(200);
     expect((await reqJson('GET', `${publicPath}/files/layout.css`)).status).toBe(404);
+  });
+
+  it('supports always-latest vs locked-version (specific version and snapshot) share modes', async () => {
+    const { baseUrl, projectId, projectDir, requirementsDoc, reqJson } = await setupHarness({
+      enableShareSnapshots: true,
+      sharePages: ['pages/orders.html'],
+    });
+    const ctx = { projectId, metadata: null, actor: null, workspace: null };
+
+    // 1. Create v1 requirement & prototype v1, then confirm v1.
+    await requirementsDoc.create(ctx, {
+      id: 'orders',
+      title: 'Orders PRD',
+      content: '# Orders PRD\n\n## Scope\nv1 confirmed baseline.\n',
+    });
+    await writeFile(path.join(projectDir, 'pages', 'orders.html'), '<html><body>Prototype V1</body></html>');
+    await requirementsDoc.confirm({ ...ctx, reqId: 'orders' }, {}, null);
+
+    // 2. Create v2 draft + edit prototype to v2.
+    await requirementsDoc.saveDraft({ ...ctx, reqId: 'orders' }, {
+      content: '# Orders PRD\n\n## Scope\nv2 updated draft content.\n',
+    });
+    await writeFile(path.join(projectDir, 'pages', 'orders.html'), '<html><body>Prototype V2</body></html>');
+
+    // Validation guards for versionMode / lockedVersion.
+    expect((await reqJson('POST', `/api/projects/${projectId}/share-links`, {
+      reqId: 'orders', access: 'team', versionMode: 'invalid',
+    })).status).toBe(400);
+    expect((await reqJson('POST', `/api/projects/${projectId}/share-links`, {
+      reqId: 'orders', access: 'team', versionMode: 'latest', lockedVersion: 1,
+    })).status).toBe(400);
+
+    // A) Team "always latest" link (no frozen snapshot).
+    const teamLatestRes = await reqJson<{ shareLink: ShareLinkDto }>('POST', `/api/projects/${projectId}/share-links`, {
+      reqId: 'orders',
+      screenId: 'pages/orders.html',
+      access: 'team',
+      versionMode: 'latest',
+    });
+    expect(teamLatestRes.status).toBe(201);
+    expect(teamLatestRes.body.shareLink.versionMode).toBe('latest');
+    expect(teamLatestRes.body.shareLink.lockedVersion).toBeUndefined();
+
+    // B) Team "locked version" pinned specifically to v1 while working tree is on draft v2.
+    const teamLockedV1Res = await reqJson<{ shareLink: ShareLinkDto }>('POST', `/api/projects/${projectId}/share-links`, {
+      reqId: 'orders',
+      screenId: 'pages/orders.html',
+      access: 'team',
+      versionMode: 'locked',
+      lockedVersion: 1,
+    });
+    expect(teamLockedV1Res.status).toBe(201);
+    expect(teamLockedV1Res.body.shareLink.versionMode).toBe('locked');
+    expect(teamLockedV1Res.body.shareLink.lockedVersion).toBe(1);
+
+    // C) Public "always latest" with preview enabled.
+    const publicLatestRes = await reqJson<{ shareLink: ShareLinkDto }>('POST', `/api/projects/${projectId}/share-links`, {
+      reqId: 'orders',
+      screenId: 'pages/orders.html',
+      access: 'public',
+      versionMode: 'latest',
+      publishPreview: true,
+    });
+    expect(publicLatestRes.status).toBe(201);
+    expect(publicLatestRes.body.shareLink.versionMode).toBe('latest');
+
+    // D) Public "locked version" pinned specifically to v1.
+    const publicLockedV1Res = await reqJson<{ shareLink: ShareLinkDto }>('POST', `/api/projects/${projectId}/share-links`, {
+      reqId: 'orders',
+      screenId: 'pages/orders.html',
+      access: 'public',
+      versionMode: 'locked',
+      lockedVersion: 1,
+      publishPreview: true,
+    });
+    expect(publicLockedV1Res.status).toBe(201);
+    expect(publicLockedV1Res.body.shareLink.versionMode).toBe('locked');
+    expect(publicLockedV1Res.body.shareLink.lockedVersion).toBe(1);
+
+    // Confirm v2 and write v3 draft + prototype v3 AFTER links were created.
+    await requirementsDoc.confirm({ ...ctx, reqId: 'orders' }, {}, null);
+    await requirementsDoc.saveDraft({ ...ctx, reqId: 'orders' }, {
+      content: '# Orders PRD\n\n## Scope\nv3 working draft content.\n',
+    });
+    await writeFile(path.join(projectDir, 'pages', 'orders.html'), '<html><body>Prototype V3</body></html>');
+
+    // Resolve A: Team latest reflects live v3 draft + live working tree.
+    const resolvedTeamLatest = await reqJson<ShareLinkResolveResponse>('GET', `/api/share/${teamLatestRes.body.shareLink.token}`);
+    expect(resolvedTeamLatest.status).toBe(200);
+    expect(resolvedTeamLatest.body.shareLink.versionMode).toBe('latest');
+    expect(resolvedTeamLatest.body.teamRequirement).toBeUndefined();
+    expect(resolvedTeamLatest.body.status?.current).toBe(2);
+
+    // Resolve B: Team locked v1 remains frozen on v1 markdown & prototype snapshot v2.
+    const resolvedTeamLocked = await reqJson<ShareLinkResolveResponse>('GET', `/api/share/${teamLockedV1Res.body.shareLink.token}`);
+    expect(resolvedTeamLocked.status).toBe(200);
+    expect(resolvedTeamLocked.body.shareLink.versionMode).toBe('locked');
+    expect(resolvedTeamLocked.body.shareLink.lockedVersion).toBe(1);
+    expect(resolvedTeamLocked.body.teamRequirement?.version).toBe(1);
+    expect(resolvedTeamLocked.body.teamRequirement?.markdown).toContain('v1 confirmed baseline.');
+    const lockedTeamProto = await fetch(`${baseUrl}${resolvedTeamLocked.body.previewUrl}`);
+    expect(await lockedTeamProto.text()).toContain('Prototype V2');
+
+    // Resolve C: Public latest automatically moves forward to newly confirmed v2 and Prototype V3.
+    const resolvedPublicLatest = await reqJson<ShareLinkResolveResponse>('GET', `/api/share/${publicLatestRes.body.shareLink.token}`);
+    expect(resolvedPublicLatest.status).toBe(200);
+    expect(resolvedPublicLatest.body.shareLink.versionMode).toBe('latest');
+    expect(resolvedPublicLatest.body.publicRequirement?.version).toBe(2);
+    expect(resolvedPublicLatest.body.publicRequirement?.markdown).toContain('v2 updated draft content.');
+    const livePubProto = await fetch(`${baseUrl}${resolvedPublicLatest.body.previewUrl}`);
+    expect(await livePubProto.text()).toContain('Prototype V3');
+
+    // Resolve D: Public locked v1 stays frozen on v1 + Prototype V2.
+    const resolvedPublicLocked = await reqJson<ShareLinkResolveResponse>('GET', `/api/share/${publicLockedV1Res.body.shareLink.token}`);
+    expect(resolvedPublicLocked.status).toBe(200);
+    expect(resolvedPublicLocked.body.shareLink.versionMode).toBe('locked');
+    expect(resolvedPublicLocked.body.shareLink.lockedVersion).toBe(1);
+    expect(resolvedPublicLocked.body.publicRequirement?.version).toBe(1);
+    expect(resolvedPublicLocked.body.publicRequirement?.markdown).toContain('v1 confirmed baseline.');
+    const lockedPubProto = await fetch(`${baseUrl}${resolvedPublicLocked.body.previewUrl}`);
+    expect(await lockedPubProto.text()).toContain('Prototype V2');
   });
 });

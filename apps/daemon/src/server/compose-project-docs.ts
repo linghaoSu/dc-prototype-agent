@@ -344,11 +344,17 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
       ? req.principal.hubUserId
       : host.projectActorForRequest(req)?.hubUserId ?? null,
     awaitGitLabCloneReady: (req, project) => host.gitlabWarm.ready(req, project),
-    captureShareSnapshot: async (context, project, access, page) => {
+    captureShareSnapshot: async (context, project, access, page, lockedVersion) => {
       const status = context.reqId ? await requirementsDocService.status(context) : null;
       if (!status?.team || access === 'team') await host.projectHistory.flushEdits(project.id, context.actor);
       return captureWorkbenchShareSnapshot({
-        history: host.projectHistory, context, project, status, access, ...(page ? { page } : {}),
+        history: host.projectHistory,
+        context,
+        project,
+        status,
+        access,
+        ...(page ? { page } : {}),
+        ...(lockedVersion !== undefined ? { lockedVersion } : {}),
         openWorkingRevision: async () => ({
           files: await listFiles(host.PROJECTS_DIR, project.id, { metadata: context.metadata, actor: context.actor }),
           blob: async (name) => {
@@ -390,5 +396,37 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
     annotationSummaryFor: (req, projectId) => host.annotationSummaryReader.current?.(req, projectId) ?? Promise.resolve(null),
     awaitGitLabCloneReady: (req, project) => host.gitlabWarm.ready(req, project),
   });
-  return { projectSnapshotService, projectCaptureRouteDeps, projectFlowService, projectSpecService, ARCHIVE_HANDOFF_FACTS_TIMEOUT_MS, devHandoffService, requirementsDocService, projectOutlineService };
+  const resolveLivePublicSnapshot = async (
+    project: { id: string; metadata?: Record<string, unknown> | null },
+    reqId: string,
+    page?: string,
+  ) => {
+    const context = {
+      projectId: project.id,
+      metadata: project.metadata ?? null,
+      actor: null,
+      workspace: null,
+      reqId,
+    };
+    const status = await requirementsDocService.status(context);
+    if (!status.team) await host.projectHistory.flushEdits(project.id, null);
+    return captureWorkbenchShareSnapshot({
+      history: host.projectHistory,
+      context,
+      project,
+      status,
+      access: 'public',
+      ...(page ? { page } : {}),
+      openWorkingRevision: async () => ({
+        files: await listFiles(host.PROJECTS_DIR, project.id, { metadata: project.metadata, actor: null }),
+        blob: async (name) => {
+          const { filePath } = await resolveProjectFilePath(host.PROJECTS_DIR, project.id, name, project.metadata, { actor: null });
+          const root = resolveProjectDir(host.PROJECTS_DIR, project.id, project.metadata, { actor: null });
+          const buffer = await readBoundedProjectSourceBytes(filePath, root, MAX_PROTOTYPE_DEPENDENCY_BYTES);
+          return { buffer, size: buffer.length };
+        },
+      }),
+    });
+  };
+  return { projectSnapshotService, projectCaptureRouteDeps, projectFlowService, projectSpecService, ARCHIVE_HANDOFF_FACTS_TIMEOUT_MS, devHandoffService, requirementsDocService, projectOutlineService, resolveLivePublicSnapshot };
 }

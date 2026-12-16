@@ -41,21 +41,31 @@ export async function captureWorkbenchShareSnapshot(input: {
   status: RequirementsStatusResponse | null;
   access: ShareLinkAccess;
   page?: string;
+  lockedVersion?: number | null;
   openWorkingRevision?: () => Promise<SavedProjectRevision>;
 }): Promise<WorkbenchShareSnapshot> {
-  const { history, project, context, status, access, page } = input;
-  const confirmed = status?.versions.find((version) => version.state === 'current' && version.version === status.current);
+  const { history, project, context, status, access, page, lockedVersion } = input;
+  const currentConfirmed = status?.versions.find((version) => version.state === 'current' && version.version === status.current);
+  const requestedConfirmed = typeof lockedVersion === 'number'
+    ? status?.versions.find((version) => version.version === lockedVersion && (version.state === 'current' || version.state === 'superseded'))
+    : undefined;
+  if (typeof lockedVersion === 'number' && (!status || !requestedConfirmed)) {
+    throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', `Requirement version v${lockedVersion} is unavailable to lock.`);
+  }
+  const confirmed = requestedConfirmed ?? currentConfirmed;
   if (access === 'public' && !confirmed) {
     throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'Confirm a requirement version before publishing a preview.');
   }
 
   let revision: SavedProjectRevision;
-  if (access === 'team' && (status || isGitLabBacked(project.metadata))) {
+  if (access === 'team' && isGitLabBacked(project.metadata)) {
     const saved = await history.openSavedOwnRevision(project, context.actor);
     if (!saved) {
       throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'The creator’s saved work line is unavailable. Open the project and retry.');
     }
     revision = saved;
+  } else if (access === 'team' && !isGitLabBacked(project.metadata) && input.openWorkingRevision) {
+    revision = await input.openWorkingRevision();
   } else {
     // Public links select the published team ref and can only expose confirmed content.
     const gitlab = project.metadata?.gitlab as { defaultBranch?: string } | undefined;
@@ -65,7 +75,7 @@ export async function captureWorkbenchShareSnapshot(input: {
     if (current) {
       const { files } = await history.files(project, current, readOptions);
       revision = { files, blob: (name) => history.blob(project, current, name, readOptions) };
-    } else if (access === 'team' && !status && input.openWorkingRevision) {
+    } else if (input.openWorkingRevision && (access === 'team' || (!isGitLabBacked(project.metadata) && Boolean(confirmed)))) {
       revision = await input.openWorkingRevision();
     } else {
       throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'Save a project version before creating a preview link.');
@@ -77,7 +87,7 @@ export async function captureWorkbenchShareSnapshot(input: {
   let version: number | null = null;
   let totalBytes = 0;
   if (status) {
-    const useDraft = access === 'team' && status.contentSha256 !== null;
+    const useDraft = access === 'team' && requestedConfirmed === undefined && status.contentSha256 !== null;
     const documentPath = useDraft ? status.path : confirmed?.path;
     const versionFile = documentPath ? entries.get(documentPath) : undefined;
     if (!versionFile || versionFile.size > MAX_SOURCE_BYTES) {
@@ -92,7 +102,7 @@ export async function captureWorkbenchShareSnapshot(input: {
     if (useDraft && contentSha !== status.contentSha256) {
       throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'The current draft does not match the saved work line. Save the project version and retry.');
     }
-    version = confirmed && contentSha === confirmed.contentSha256 ? confirmed.version : null;
+    version = confirmed && (!useDraft || contentSha === confirmed.contentSha256) ? confirmed.version : null;
     if (!markdown || (access === 'public' && version === null)) {
       throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'The saved requirement content is unavailable for this preview link.');
     }

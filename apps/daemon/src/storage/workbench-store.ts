@@ -14,6 +14,7 @@ import type {
   ShareLinkAccess,
   ShareLinkCreateRequest,
   ShareLinkDto,
+  ShareLinkVersionMode,
   WorkbenchMemoryCreateRequest,
   WorkbenchMemoryDto,
   WorkbenchPinCreateRequest,
@@ -141,6 +142,9 @@ export function migrateWorkbenchTables(db: SqliteDb): void {
       req_id TEXT NOT NULL,
       screen_id TEXT,
       access TEXT NOT NULL CHECK (access IN ('team', 'public')),
+      version_mode TEXT CHECK (version_mode IN ('latest', 'locked')),
+      locked_version INTEGER,
+      live_preview INTEGER NOT NULL DEFAULT 0,
       url TEXT NOT NULL,
       expires_at INTEGER NOT NULL,
       created_at INTEGER NOT NULL,
@@ -170,6 +174,16 @@ export function migrateWorkbenchTables(db: SqliteDb): void {
   const checkpointColumns = db.prepare('PRAGMA table_info(requirement_checkpoints)').all() as { name: string }[];
   if (!checkpointColumns.some((column) => column.name === 'owner_id')) {
     db.exec("ALTER TABLE requirement_checkpoints ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''");
+  }
+  const shareColumns = db.prepare('PRAGMA table_info(share_links)').all() as { name: string }[];
+  if (!shareColumns.some((column) => column.name === 'version_mode')) {
+    db.exec("ALTER TABLE share_links ADD COLUMN version_mode TEXT CHECK (version_mode IN ('latest', 'locked'))");
+  }
+  if (!shareColumns.some((column) => column.name === 'locked_version')) {
+    db.exec('ALTER TABLE share_links ADD COLUMN locked_version INTEGER');
+  }
+  if (!shareColumns.some((column) => column.name === 'live_preview')) {
+    db.exec('ALTER TABLE share_links ADD COLUMN live_preview INTEGER NOT NULL DEFAULT 0');
   }
   db.exec(`
     DROP INDEX IF EXISTS idx_req_checkpoints_project_req;
@@ -607,6 +621,17 @@ export function deleteWorkbenchPin(db: SqliteDb, projectId: string, pinId: strin
 // ---- Share Links ----
 
 function mapShareLinkRow(row: DbRow): ShareLinkDto {
+  const rawMode = row.version_mode === 'locked' || row.version_mode === 'latest'
+    ? (row.version_mode as ShareLinkVersionMode)
+    : null;
+  const hasSnapshot = typeof row.snapshot_link_id === 'string' && row.snapshot_link_id.length > 0;
+  const versionMode: ShareLinkVersionMode = rawMode ?? (hasSnapshot ? 'locked' : 'latest');
+  const rawLockedVersion = row.locked_version !== null && row.locked_version !== undefined
+    ? Number(row.locked_version)
+    : (row.snapshot_version !== null && row.snapshot_version !== undefined ? Number(row.snapshot_version) : 0);
+  const lockedVersion = versionMode === 'locked'
+    ? (Number.isInteger(rawLockedVersion) && rawLockedVersion > 0 ? rawLockedVersion : null)
+    : undefined;
   return {
     id: String(row.id),
     token: String(row.token),
@@ -614,6 +639,8 @@ function mapShareLinkRow(row: DbRow): ShareLinkDto {
     ...(typeof row.req_id === 'string' && row.req_id ? { reqId: row.req_id } : {}),
     ...(typeof row.screen_id === 'string' && row.screen_id ? { screenId: row.screen_id } : {}),
     access: String(row.access) as ShareLinkAccess,
+    versionMode,
+    ...(lockedVersion !== undefined ? { lockedVersion } : {}),
     url: String(row.url),
     expiresAt: toIso(row.expires_at),
     createdAt: toIso(row.created_at),
@@ -623,7 +650,11 @@ function mapShareLinkRow(row: DbRow): ShareLinkDto {
 
 export function listShareLinks(db: SqliteDb, projectId: string): ShareLinkDto[] {
   const rows = db.prepare(`
-    SELECT * FROM share_links WHERE project_id = ? ORDER BY created_at DESC, rowid DESC
+    SELECT share_links.*, s.link_id AS snapshot_link_id, s.version AS snapshot_version
+    FROM share_links
+    LEFT JOIN workbench_share_snapshots s ON s.link_id = share_links.id
+    WHERE share_links.project_id = ?
+    ORDER BY share_links.created_at DESC, share_links.rowid DESC
   `).all(projectId) as DbRow[];
   return rows.map(mapShareLinkRow);
 }
@@ -631,7 +662,7 @@ export function listShareLinks(db: SqliteDb, projectId: string): ShareLinkDto[] 
 export function createShareLink(
   db: SqliteDb,
   projectId: string,
-  input: ShareLinkCreateRequest & { createdBy?: string | null; snapshot?: WorkbenchShareSnapshot },
+  input: ShareLinkCreateRequest & { createdBy?: string | null; snapshot?: WorkbenchShareSnapshot; livePreview?: boolean },
   now = Date.now(),
 ): ShareLinkDto {
   const id = `shr-${randomUUID()}`;
@@ -644,12 +675,37 @@ export function createShareLink(
     const hours = Math.min(MAX_SHARE_LINK_TTL_HOURS, Math.max(1, rawHours));
     expiresAtMs = now + Math.round(hours * 3600_000);
   }
+  const storedVersionMode: ShareLinkVersionMode | null = input.snapshot
+    ? 'locked'
+    : (input.versionMode ?? null);
+  const storedLockedVersion: number | null = storedVersionMode === 'locked'
+    ? (input.snapshot
+      ? (typeof input.snapshot.version === 'number' && input.snapshot.version > 0 ? input.snapshot.version : null)
+      : (typeof input.lockedVersion === 'number' && input.lockedVersion > 0 ? input.lockedVersion : null))
+    : null;
+  const livePreviewFlag = input.livePreview ? 1 : 0;
   const url = `/share/${token}`;
   return db.transaction(() => {
     db.prepare(`
-      INSERT INTO share_links (id, token, project_id, req_id, screen_id, access, url, expires_at, created_at, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, token, projectId, input.reqId ?? '', input.screenId ?? null, input.access, url, expiresAtMs, now, input.createdBy ?? null);
+      INSERT INTO share_links (
+        id, token, project_id, req_id, screen_id, access, version_mode, locked_version, live_preview, url, expires_at, created_at, created_by
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      token,
+      projectId,
+      input.reqId ?? '',
+      input.screenId ?? null,
+      input.access,
+      storedVersionMode,
+      storedLockedVersion,
+      livePreviewFlag,
+      url,
+      expiresAtMs,
+      now,
+      input.createdBy ?? null,
+    );
     if (input.snapshot) {
       const { version, title, markdown, pages, files } = input.snapshot;
       db.prepare(`DELETE FROM workbench_share_snapshots WHERE link_id IN (SELECT id FROM share_links WHERE expires_at <= ?)`)
@@ -659,7 +715,12 @@ export function createShareLink(
       const insertFile = db.prepare(`INSERT INTO workbench_share_snapshot_files (link_id, name, mime, bytes) VALUES (?, ?, ?, ?)`);
       for (const file of files) insertFile.run(id, file.name, file.mime, file.bytes);
     }
-    const created = db.prepare(`SELECT * FROM share_links WHERE id = ?`).get(id) as DbRow;
+    const created = db.prepare(`
+      SELECT share_links.*, s.link_id AS snapshot_link_id, s.version AS snapshot_version
+      FROM share_links
+      LEFT JOIN workbench_share_snapshots s ON s.link_id = share_links.id
+      WHERE share_links.id = ?
+    `).get(id) as DbRow;
     return mapShareLinkRow(created);
   })();
 }
@@ -667,12 +728,22 @@ export function createShareLink(
 export function getShareLinkByToken(
   db: SqliteDb,
   token: string,
-): { shareLink: ShareLinkDto; expiresAtMs: number } | null {
-  const row = db.prepare(`SELECT * FROM share_links WHERE token = ?`).get(token) as DbRow | undefined;
+): { shareLink: ShareLinkDto; expiresAtMs: number; livePreview: boolean; explicitVersionMode: ShareLinkVersionMode | null } | null {
+  const row = db.prepare(`
+    SELECT share_links.*, s.link_id AS snapshot_link_id, s.version AS snapshot_version
+    FROM share_links
+    LEFT JOIN workbench_share_snapshots s ON s.link_id = share_links.id
+    WHERE share_links.token = ?
+  `).get(token) as DbRow | undefined;
   if (!row) return null;
+  const explicitVersionMode = row.version_mode === 'latest' || row.version_mode === 'locked'
+    ? (row.version_mode as ShareLinkVersionMode)
+    : null;
   return {
     shareLink: mapShareLinkRow(row),
     expiresAtMs: Number(row.expires_at),
+    livePreview: Number(row.live_preview) === 1,
+    explicitVersionMode,
   };
 }
 

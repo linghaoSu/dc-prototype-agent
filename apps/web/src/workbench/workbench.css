@@ -1995,6 +1995,12 @@
   color: var(--brand-ink);
 }
 
+.wb-chip--live {
+  background: var(--blue-bg);
+  border-color: var(--blue-border);
+  color: var(--blue);
+}
+
 .wb-chip--status {
   background: var(--bg-panel);
   border-color: var(--border);
@@ -4747,6 +4753,63 @@ dialog.wb-modal--share::backdrop {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.wb-share-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wb-share-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-quick) var(--ease-out), border-color var(--dur-quick) var(--ease-out);
+}
+
+.wb-share-mode-card:hover:not(:disabled) {
+  background: var(--bg-subtle);
+}
+
+.wb-share-mode-card.is-active {
+  background: var(--brand-surface);
+  border-color: var(--green-border);
+  color: var(--brand-ink);
+}
+
+.wb-share-mode-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.wb-share-mode-desc {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.wb-share-mode-card.is-active .wb-share-mode-desc {
+  color: var(--brand-ink);
+}
+
+.wb-share-active-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .wb-share-url-input {

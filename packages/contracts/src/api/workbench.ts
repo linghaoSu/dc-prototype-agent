@@ -259,6 +259,8 @@ export interface WorkbenchPinDeleteResponse extends OkResponse {}
 
 export type ShareLinkAccess = 'team' | 'public';
 
+export type ShareLinkVersionMode = 'latest' | 'locked';
+
 export interface ShareLinkDto {
   id: string;
   token: string;
@@ -266,6 +268,8 @@ export interface ShareLinkDto {
   reqId?: string;
   screenId?: string;
   access: ShareLinkAccess;
+  versionMode?: ShareLinkVersionMode;
+  lockedVersion?: number | null;
   url: string;
   expiresAt: string;
   createdAt: string;
@@ -277,6 +281,10 @@ export interface ShareLinkCreateRequest {
   reqId?: string;
   screenId?: string;
   access: ShareLinkAccess;
+  /** Choose whether the link dynamically follows latest updates ('latest') or freezes a snapshot ('locked'). */
+  versionMode?: ShareLinkVersionMode;
+  /** Optional confirmed requirement version number to freeze when `versionMode` is 'locked'. */
+  lockedVersion?: number | null;
   /** Explicitly publish the confirmed requirement and selected prototype from one saved project version. */
   publishPreview?: boolean;
   /** TTL in hours (server-bounded, e.g. default 168h = 7d) or explicit ISO timestamp `expiresAt`. */
