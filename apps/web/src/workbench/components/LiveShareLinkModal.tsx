@@ -51,6 +51,7 @@ export function LiveShareLinkModal({
 }: LiveShareLinkModalProps) {
   const isZh = locale === 'zh';
   const confirmedVersions = versions.filter((item) => item.state === 'current' || item.state === 'superseded');
+  const latestConfirmedVersion = confirmedVersions[0]?.version;
   const [links, setLinks] = useState<ShareLinkDto[] | null>(null);
   const [access, setAccess] = useState<ShareLinkAccess>('team');
   const [versionMode, setVersionMode] = useState<ShareLinkVersionMode>(typeof activeVersion === 'number' ? 'locked' : 'latest');
@@ -85,8 +86,8 @@ export function LiveShareLinkModal({
     setAccess(nextAccess);
     if (nextAccess === 'public') {
       setPublishPreview(true);
-      if (lockedTarget === CURRENT_SNAPSHOT && confirmedVersions.length > 0) {
-        setLockedTarget(String(confirmedVersions[0].version));
+      if (lockedTarget === CURRENT_SNAPSHOT && latestConfirmedVersion !== undefined) {
+        setLockedTarget(String(latestConfirmedVersion));
       }
     }
   }
@@ -131,8 +132,8 @@ export function LiveShareLinkModal({
   function createLink() {
     if (!scopeSelected || missingConfirmedForPublic) return;
     const previewPage = selectedScreen && selectedScreen !== ALL_PAGES ? selectedScreen : undefined;
-    const rawTarget = access === 'public' && lockedTarget === CURRENT_SNAPSHOT && confirmedVersions.length > 0
-      ? String(confirmedVersions[0].version)
+    const rawTarget = access === 'public' && lockedTarget === CURRENT_SNAPSHOT && latestConfirmedVersion !== undefined
+      ? String(latestConfirmedVersion)
       : lockedTarget;
     const resolvedLockedVersion = versionMode === 'locked' && reqId && rawTarget !== CURRENT_SNAPSHOT
       ? Number(rawTarget)
@@ -244,8 +245,8 @@ export function LiveShareLinkModal({
               ) : (
                 <WorkbenchDropdown
                   ariaLabel={lockedTargetLabel}
-                  value={access === 'public' && lockedTarget === CURRENT_SNAPSHOT && confirmedVersions.length > 0
-                    ? String(confirmedVersions[0].version)
+                  value={access === 'public' && lockedTarget === CURRENT_SNAPSHOT && latestConfirmedVersion !== undefined
+                    ? String(latestConfirmedVersion)
                     : lockedTarget}
                   onChange={setLockedTarget}
                   disabled={pending}
