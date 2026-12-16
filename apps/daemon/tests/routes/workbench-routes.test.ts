@@ -722,7 +722,7 @@ describe('workbench routes & persistence', () => {
     });
     await writeFile(path.join(projectDir, 'pages', 'orders.html'), '<html><body>Prototype V1</body></html>');
     const st1 = await requirementsDoc.status({ ...ctx, reqId: 'orders' });
-    await requirementsDoc.confirm({ ...ctx, reqId: 'orders' }, { expectedContentSha256: st1.contentSha256! }, null);
+    await requirementsDoc.confirm({ ...ctx, reqId: 'orders' }, { mode: 'direct', expectedContentSha256: st1.contentSha256! }, null);
 
     // 2. Create v2 draft + edit prototype to v2.
     const savedV2 = await requirementsDoc.saveDraft({ ...ctx, reqId: 'orders' }, {
@@ -786,7 +786,7 @@ describe('workbench routes & persistence', () => {
     expect(publicLockedV1Res.body.shareLink.lockedVersion).toBe(1);
 
     // Confirm v2 and write v3 draft + prototype v3 AFTER links were created.
-    await requirementsDoc.confirm({ ...ctx, reqId: 'orders' }, { expectedContentSha256: savedV2.contentSha256! }, null);
+    await requirementsDoc.confirm({ ...ctx, reqId: 'orders' }, { mode: 'direct', expectedContentSha256: savedV2.contentSha256! }, null);
     await requirementsDoc.saveDraft({ ...ctx, reqId: 'orders' }, {
       content: '# Orders PRD\n\n## Scope\nv3 working draft content.\n',
     });
