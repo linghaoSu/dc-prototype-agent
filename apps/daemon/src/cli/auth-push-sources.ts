@@ -59,6 +59,11 @@ export function localLoginSources(agent: HubCredentialFileAgent, p: PushEnv): Lo
         : [path.join(xdgConfig, 'cursor', 'auth.json')];
       return { ...row, candidates };
     }
+    if (agent === 'antigravity') {
+      // Antigravity CLI (`agy`) writes `~/.gemini/antigravity-cli/antigravity-oauth-token`
+      // when run with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`.
+      return { ...row, candidates: [path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token')] };
+    }
     // claude
     const configDir = p.env.CLAUDE_CONFIG_DIR?.trim() || path.join(home, '.claude');
     const spec: LocalLoginSource = { ...row, candidates: [path.join(configDir, '.credentials.json')] };

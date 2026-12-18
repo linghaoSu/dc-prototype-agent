@@ -15,7 +15,7 @@ export type ContextPanelTab = 'ai' | 'annotations';
 export type AnnotationScopeFilter = 'all' | 'document' | 'prototype';
 export type AnnotationStatusFilter = 'open' | 'all';
 
-export type AgentProviderId = 'codex' | 'claude' | 'cursor';
+export type AgentProviderId = 'codex' | 'claude' | 'cursor' | 'antigravity';
 export type AgentConnectionStatus = 'unconnected' | 'connected' | 'expired';
 
 export type WorkbenchRoute =

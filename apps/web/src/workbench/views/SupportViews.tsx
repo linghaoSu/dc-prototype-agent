@@ -574,7 +574,7 @@ export interface SettingsViewProps {
   onResetLocalDraft?: () => void;
 }
 
-const ALLOWED_AGENT_IDS: readonly AgentProviderId[] = ['codex', 'claude', 'cursor'];
+const ALLOWED_AGENT_IDS: readonly AgentProviderId[] = ['codex', 'claude', 'cursor', 'antigravity'];
 
 const AGENT_DISPLAY_META: Record<
   AgentProviderId,
@@ -597,6 +597,12 @@ const AGENT_DISPLAY_META: Record<
     iconId: 'cursor-agent',
     hintZh: '支持 Cursor Agent 登录凭证或令牌接入',
     hintEn: 'Connect via Cursor Agent login credentials or token',
+  },
+  antigravity: {
+    label: 'Antigravity',
+    iconId: 'antigravity',
+    hintZh: '支持 Antigravity CLI (agy) 交互登录或 OAuth 凭证文件接入',
+    hintEn: 'Connect via Antigravity CLI (agy) interactive login or OAuth token file',
   },
 };
 

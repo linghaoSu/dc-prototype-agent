@@ -23,12 +23,19 @@ const CURSOR_AUTH_GUIDANCE =
 const CLAUDE_AUTH_GUIDANCE =
   'Claude Code is installed but is not authenticated. Run `claude auth login` or open `claude` and complete login in a terminal, then rescan. If OpenDesign was launched outside an interactive shell, your shell rc files (e.g. ~/.zshrc) may not be loaded into its environment.';
 
+const ANTIGRAVITY_AUTH_GUIDANCE =
+  'Antigravity CLI is not authenticated. Run `agy login --no-browser` (on a shared daemon: `od auth agent-login antigravity`), check it with `agy login --status`, then retry.';
+
 export function cursorAuthGuidance(): string {
   return CURSOR_AUTH_GUIDANCE;
 }
 
 export function claudeAuthGuidance(): string {
   return CLAUDE_AUTH_GUIDANCE;
+}
+
+export function antigravityAuthGuidance(): string {
+  return ANTIGRAVITY_AUTH_GUIDANCE;
 }
 
 export function isCursorAuthFailureText(text: string): boolean {
@@ -67,6 +74,21 @@ export function isClaudeAuthFailureText(text: string): boolean {
   );
 }
 
+export function isAntigravityAuthFailureText(text: string): boolean {
+  const value = String(text || '');
+  if (!value.trim()) return false;
+  if (/signed in as\s+\S+/i.test(value)) return false;
+  return (
+    /not signed in/i.test(value) ||
+    /authentication required/i.test(value) ||
+    /authentication failed/i.test(value) ||
+    /unrecognized saved credential format/i.test(value) ||
+    /run ['"`]?agy login['"`]?/i.test(value) ||
+    /not authenticated/i.test(value) ||
+    /not logged[ _-]?in/i.test(value)
+  );
+}
+
 export function classifyAgentAuthFailure(
   agentId: string,
   text: string,
@@ -83,6 +105,13 @@ export function classifyAgentAuthFailure(
     return {
       status: 'missing',
       message: cursorAuthGuidance(),
+    };
+  }
+  if (agentId === 'antigravity') {
+    if (!isAntigravityAuthFailureText(text)) return null;
+    return {
+      status: 'missing',
+      message: antigravityAuthGuidance(),
     };
   }
   return null;
@@ -203,7 +232,7 @@ const SEVERITY_LABELS = new Set([
  * Exported for that guard only.
  */
 export const OWN_AGENT_COMMAND_NAMES: ReadonlySet<string> = new Set([
-  'agent', 'claude', 'codex', 'cursor-agent',
+  'agent', 'agy', 'claude', 'codex', 'cursor-agent',
 ]);
 
 /**
@@ -324,6 +353,7 @@ function genericAuthGuidance(agentName: string): string {
 const TAILORED_AUTH_AGENTS = new Set([
   'claude',
   'cursor-agent',
+  'antigravity',
 ]);
 
 function hasNonEmptyEnv(env: RuntimeEnv, keys: string[]): boolean {

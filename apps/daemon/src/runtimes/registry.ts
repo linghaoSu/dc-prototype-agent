@@ -1,3 +1,4 @@
+import { antigravityAgentDef } from './defs/antigravity.js';
 import { claudeAgentDef } from './defs/claude.js';
 import { codexAgentDef } from './defs/codex.js';
 import { cursorAgentDef } from './defs/cursor-agent.js';
@@ -12,12 +13,13 @@ export const SHIPPED_AGENT_DEFS: RuntimeAgentDef[] = [
   claudeAgentDef,
   codexAgentDef,
   cursorAgentDef,
+  antigravityAgentDef,
 ];
 
 export const AGENT_DEFS: RuntimeAgentDef[] = SHIPPED_AGENT_DEFS;
 
 /** The fixed agent ids, in display order. */
-export const SHIPPED_AGENT_IDS = ['codex', 'claude', 'cursor-agent'] as const;
+export const SHIPPED_AGENT_IDS = ['codex', 'claude', 'cursor-agent', 'antigravity'] as const;
 export type ShippedAgentId = (typeof SHIPPED_AGENT_IDS)[number];
 
 export function getAgentDef(id: string): RuntimeAgentDef | null {

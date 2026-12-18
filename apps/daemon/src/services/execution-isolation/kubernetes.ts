@@ -576,7 +576,7 @@ export async function createKubernetesIsolation(deps: CreateExecutionIsolationDe
     // Cursor $XDG_CONFIG_HOME/cursor/auth.json under HOME.
     const pod = definition(name, 'login', [mount(homes.HOME, HOME, false, input.hubUserId), mount(homes.CLAUDE_CONFIG_DIR, `${HOMES}/claude`, false, input.hubUserId), mount(homes.CODEX_HOME, `${HOMES}/codex`, false, input.hubUserId)], { [USER]: input.hubUserId });
     const containers = pod.spec.containers as Array<Record<string, unknown>>;
-    containers[0]!.env = [...containers[0]!.env as unknown[], { name: 'CODEX_HOME', value: `${HOMES}/codex` }, { name: 'CLAUDE_CONFIG_DIR', value: `${HOMES}/claude` }, { name: 'XDG_CONFIG_HOME', value: `${HOME}/.config` }, { name: 'NO_OPEN_BROWSER', value: '1' }, { name: 'TERM', value: 'xterm-256color' }];
+    containers[0]!.env = [...containers[0]!.env as unknown[], { name: 'CODEX_HOME', value: `${HOMES}/codex` }, { name: 'CLAUDE_CONFIG_DIR', value: `${HOMES}/claude` }, { name: 'XDG_CONFIG_HOME', value: `${HOME}/.config` }, { name: 'NO_OPEN_BROWSER', value: '1' }, { name: 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE', value: '1' }, { name: 'AGY_CLI_DISABLE_AUTO_UPDATE', value: '1' }, { name: 'TERM', value: 'xterm-256color' }];
     const bridgeDir = path.join(deps.dataDir, 'kubernetes-logins'); mkdir(bridgeDir);
     const file = path.join(bridgeDir, `${name}.json`);
     privateFile(file, JSON.stringify({ dataDir: deps.dataDir, namespace, pod, command: input.command }));

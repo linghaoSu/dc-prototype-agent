@@ -39,8 +39,8 @@ export function isCredentialKind(value: unknown): value is CredentialKind {
   return typeof value === 'string' && (CREDENTIAL_KINDS as readonly string[]).includes(value);
 }
 
-/** Runners a binding can name (the three shipped agents). Copilot / custom-provider credentials drive codex and claude only. */
-export const CREDENTIAL_RUNNERS = ['codex', 'claude', 'cursor-agent'] as const;
+/** Runners a binding can name (the shipped agents). Copilot / custom-provider credentials drive codex and claude only. */
+export const CREDENTIAL_RUNNERS = ['codex', 'claude', 'cursor-agent', 'antigravity'] as const;
 export type CredentialRunner = (typeof CREDENTIAL_RUNNERS)[number];
 export const PROVIDER_CREDENTIAL_RUNNERS: readonly CredentialRunner[] = ['codex', 'claude'];
 

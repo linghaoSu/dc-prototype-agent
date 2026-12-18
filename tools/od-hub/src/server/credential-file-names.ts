@@ -4,7 +4,7 @@
  * this table (`apps/daemon/src/services/login-files.ts`). Parity between the
  * two tables is asserted over the wire in e2e.
  */
-export const CREDENTIAL_FILE_AGENTS = ['codex', 'claude', 'cursor-agent'] as const;
+export const CREDENTIAL_FILE_AGENTS = ['codex', 'claude', 'cursor-agent', 'antigravity'] as const;
 export type CredentialFileAgent = (typeof CREDENTIAL_FILE_AGENTS)[number];
 export type CredentialFileMethod = 'oauth_file' | 'config';
 export type CredentialFileUpdatedBy = 'control' | 'run';
@@ -14,6 +14,7 @@ export const CREDENTIAL_FILE_TABLE: ReadonlyArray<{ agent: CredentialFileAgent; 
   { agent: 'codex', fileKey: 'auth.json', method: 'oauth_file' },
   { agent: 'claude', fileKey: '.credentials.json', method: 'oauth_file' },
   { agent: 'cursor-agent', fileKey: 'auth.json', method: 'oauth_file' },
+  { agent: 'antigravity', fileKey: 'antigravity-oauth-token', method: 'oauth_file' },
 ];
 
 /** Plaintext size cap (bytes, UTF-8). */

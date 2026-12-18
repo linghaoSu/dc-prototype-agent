@@ -21,6 +21,7 @@ export const RUNNER_LABELS: Record<CredentialRunner, string> = {
   codex: 'Codex',
   claude: 'Claude Code',
   'cursor-agent': 'Cursor',
+  antigravity: 'Antigravity',
 };
 
 export function runnerLabel(runner: string): string {
@@ -35,6 +36,7 @@ export const API_KEY_ENV_NAMES: Partial<Record<CredentialRunner, readonly string
   codex: ['OPENAI_API_KEY', 'CODEX_API_KEY'],
   claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
   'cursor-agent': ['CURSOR_API_KEY'],
+  antigravity: ['GEMINI_API_KEY'],
 };
 
 export const API_KEY_RUNNERS: readonly CredentialRunner[] = CREDENTIAL_RUNNERS.filter((r) => (API_KEY_ENV_NAMES[r]?.length ?? 0) > 0);

@@ -108,9 +108,24 @@ test('Dockerfile: the pinned Cursor CLI tarball is checked, installed under /od/
   assert.ok(dockerfile.includes('ln -sf ../opt/cursor-agent/cursor-agent /od/agents/bin/cursor-agent'));
   const writer = await readFile(join(imageDir, 'write-manifest.mjs'), 'utf8');
   assert.ok(writer.includes("agents['cursor-agent'] = { bin: 'cursor-agent', version }"));
-  // Only the three shipped agents (plus hyperframes) are npm-installed.
+  // Only the npm-distributed agents (plus hyperframes) are npm-installed.
   const pins = parseVersionsEnv(await readFile(versionsPath, 'utf8'));
   assert.deepEqual([...pins.keys()].sort(), ['claude', 'codex', 'hyperframes']);
+});
+
+test('Dockerfile: the pinned Antigravity CLI tarball is checked, installed under /od/agents and recorded in the manifest', async () => {
+  const dockerfile = await readFile(dockerfilePath, 'utf8');
+  assert.match(dockerfile, /ARG AGY_CLI_VERSION=\d+\.\d+\.\d+(-[0-9A-Za-z._-]+)?/);
+  assert.ok(dockerfile.includes('cli_linux_x64.tar.gz') && dockerfile.includes('cli_linux_arm64.tar.gz'), 'per-arch release tarball');
+  assert.ok(dockerfile.includes('agy CLI archive has unsafe paths'), 'archive paths are checked before extraction');
+  assert.match(dockerfile, /ARG AGY_CLI_SHA512_X64=[0-9a-f]{128}\n/);
+  assert.match(dockerfile, /ARG AGY_CLI_SHA512_ARM64=[0-9a-f]{128}\n/);
+  const install = dockerfile.slice(dockerfile.indexOf('ARG AGY_CLI_VERSION'));
+  assert.ok(install.indexOf('sha512sum -c') > 0 && install.indexOf('sha512sum -c') < install.indexOf('tar -tzf'), 'the archive is verified before it is listed or extracted');
+  assert.ok(dockerfile.includes('/od/agents/opt/antigravity/VERSION'));
+  assert.ok(dockerfile.includes('ln -sf ../opt/antigravity/agy /od/agents/bin/agy'));
+  const writer = await readFile(join(imageDir, 'write-manifest.mjs'), 'utf8');
+  assert.ok(writer.includes("agents['antigravity'] = { bin: 'agy', version }"));
 });
 
 test('od-exec-shim: records $$ to the pidfile, strips --, execs the agent', async () => {

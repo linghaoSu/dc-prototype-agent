@@ -15,7 +15,7 @@ import type { CredentialRouteDeniedReason } from './credentials.js';
 export const AGENT_ACCESS_PATH = '/api/agents/access';
 
 /** The fixed agent list, in display order. */
-export const ACCESS_AGENT_IDS = ['codex', 'claude', 'cursor-agent'] as const;
+export const ACCESS_AGENT_IDS = ['codex', 'claude', 'cursor-agent', 'antigravity'] as const;
 export type AccessAgentId = (typeof ACCESS_AGENT_IDS)[number];
 
 export type AgentAccessState = 'not_connected' | 'connected' | 'login_expired';

@@ -284,6 +284,7 @@ const AGENT_PROVIDERS: Array<{ id: AgentProviderId; label: string }> = [
   { id: 'codex', label: 'Codex' },
   { id: 'claude', label: 'Claude' },
   { id: 'cursor', label: 'Cursor' },
+  { id: 'antigravity', label: 'Antigravity' },
 ];
 
 export const ContextPanel: React.FC<ContextPanelProps> = ({

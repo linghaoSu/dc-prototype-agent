@@ -140,6 +140,30 @@ RUN set -eu; \
      ln -sf ../opt/cursor-agent/cursor-agent /od/agents/bin/agent; \
      /od/agents/bin/cursor-agent --version
 
+# Antigravity CLI (`agy`): no npm package, so the pinned release tarball
+# (verified via antigravity.google/cli/install.sh: top-level `antigravity`
+# binary). Verified against the sha512 pinned per architecture for
+# AGY_CLI_VERSION before listing or extraction.
+ARG AGY_CLI_VERSION=1.6.0-6289397793030144
+ARG AGY_CLI_SHA512_X64=213ec4765c6d34a570a65755ab67ffb3f64888be7481e2359873aaaa828a99bda23e8b982375a560d05026b52fa12a4750e791b129b78659a35a4fc0669ca843
+ARG AGY_CLI_SHA512_ARM64=ca6f71b519e4d00c010dc15895c49eddf51cd7701cd2a8c2629b2fa29d5e5f383600988d18f240531cf4318561315e2f133e51cb92d6e7b28043a152de8a4564
+ARG AGY_DOWNLOAD_BASE=https://storage.googleapis.com/antigravity-public/antigravity-cli
+RUN set -eu; \
+     case "${TARGETARCH:-amd64}" in amd64) dir=linux-x64; file=cli_linux_x64.tar.gz; sha="$AGY_CLI_SHA512_X64";; arm64) dir=linux-arm; file=cli_linux_arm64.tar.gz; sha="$AGY_CLI_SHA512_ARM64";; *) echo "unsupported arch ${TARGETARCH}" >&2; exit 1;; esac; \
+     url="${AGY_DOWNLOAD_BASE}/${AGY_CLI_VERSION}/${dir}/${file}"; \
+     node -e 'const [u, o] = process.argv.slice(1); const fs = require("fs"); (async () => { for (let a = 1; a <= 4; a++) { try { const r = await fetch(u, { signal: AbortSignal.timeout(240000) }); if (!r.ok) throw new Error(u + " -> " + r.status); fs.writeFileSync(o, Buffer.from(await r.arrayBuffer())); return; } catch (e) { console.error("agy fetch attempt " + a + " failed: " + String(e)); if (a === 4) process.exit(1); await new Promise((res) => setTimeout(res, 1000 * a)); } } })();' "$url" /tmp/agy-cli.tgz; \
+     echo "${sha}  /tmp/agy-cli.tgz" | sha512sum -c -; \
+     if tar -tzf /tmp/agy-cli.tgz | grep -Eq '^/|(^|/)\.\.(/|$)'; then echo "agy CLI archive has unsafe paths" >&2; exit 1; fi; \
+     mkdir -p /od/agents/opt/antigravity /od/agents/bin; \
+     tar -xzf /tmp/agy-cli.tgz -C /od/agents/opt/antigravity --no-same-owner antigravity; \
+     rm /tmp/agy-cli.tgz; \
+     mv /od/agents/opt/antigravity/antigravity /od/agents/opt/antigravity/agy; \
+     chmod 0755 /od/agents/opt/antigravity/agy; \
+     test -x /od/agents/opt/antigravity/agy; \
+     printf '%s\n' "$AGY_CLI_VERSION" > /od/agents/opt/antigravity/VERSION; \
+     ln -sf ../opt/antigravity/agy /od/agents/bin/agy; \
+     /od/agents/bin/agy --version
+
 # Both CI and local builds record the versions actually installed in this image.
 ARG OD_AGENT_IMAGE_MOCKS
 COPY --from=daemon-build /opt/od/daemon/package.json /opt/od/daemon/package.json

@@ -34,6 +34,7 @@ export const ACCESS_AGENT_NAMES: Record<AccessAgentId, string> = {
   codex: 'Codex',
   claude: 'Claude Code',
   'cursor-agent': 'Cursor',
+  antigravity: 'Antigravity',
 };
 
 /** One user's raw facts; each list is names / kinds only. */

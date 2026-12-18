@@ -1734,7 +1734,7 @@ const LOGIN_FILE_PATH_ALLOWLIST = new Set([
   "apps/daemon/src/cli/auth-push-sources.ts",
   "apps/daemon/src/media/config.ts",
 ]);
-const LOGIN_FILE_PATH_LITERALS = [/['"]\.credentials\.json['"]/, /['"]auth\.json['"]/];
+const LOGIN_FILE_PATH_LITERALS = [/['"]\.credentials\.json['"]/, /['"]auth\.json['"]/, /['"]antigravity-oauth-token['"]/];
 
 export function loginFilePathLiteralViolations(sources: ReadonlyMap<string, string>): string[] {
   const violations: string[] = [];
