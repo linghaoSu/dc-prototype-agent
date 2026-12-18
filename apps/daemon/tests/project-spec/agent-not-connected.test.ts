@@ -87,7 +87,7 @@ describe('a user with no connected agent', () => {
       const error = (await refused.json() as Refusal).error;
       expect(error.code).toBe('AGENT_NOT_CONNECTED');
       expect(error.details).toMatchObject({ agent, integratePath: '/settings/agents' });
-      expect(error.details.agents).toHaveLength(3);
+      expect(error.details.agents).toHaveLength(4);
     }
     // "Run now" on an automation is a run the user asked for: same refusal,
     // and no routine run is recorded.

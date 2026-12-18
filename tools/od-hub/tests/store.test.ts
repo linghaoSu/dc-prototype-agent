@@ -695,7 +695,7 @@ describe('SqliteHubStore migrations', () => {
     expect(indexes).toContain('audit_log_action');
     // Second pass is a no-op.
     expect(applyMigrations(db, dir)).toEqual([]);
-    expect(db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get()).toEqual({ n: 7 });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get()).toEqual({ n: 8 });
     expect(db.prepare(`SELECT singleton, epoch FROM ${HUB_SCHEMA_EPOCH_TABLE}`).get()).toEqual({ singleton: 1, epoch: HUB_SCHEMA_EPOCH });
     db.close();
   });
