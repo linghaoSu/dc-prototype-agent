@@ -216,7 +216,7 @@ export function diagnoseClaudeCliFailure(
       ? 'Claude Code failed while using the configured Claude profile.'
       : 'Claude Code may be using a different or stale local profile than your terminal.';
     const detail = hasConfigDir
-      ? 'Re-run `claude` and `/login` for that profile, then retry OpenDesign.'
+      ? 'Re-run `claude` and `/login` for that profile, then retry Design Loom.'
       : 'Run `claude` and `/login`, or set CLAUDE_CONFIG_DIR in Settings when you use multiple Claude profiles.';
     return withContext(message, detail, input);
   }
@@ -241,8 +241,8 @@ export function diagnoseClaudeCliFailure(
       ? 'Claude Code exited before producing diagnostics while using the configured Claude profile.'
       : 'Claude Code exited before producing diagnostics.';
     const detail = hasConfigDir
-      ? 'Re-run `claude` and `/login` for that profile, then retry OpenDesign.'
-      : 'Run `claude`, use `/login`, and retry. If you use multiple Claude profiles, set CLAUDE_CONFIG_DIR in Settings so OpenDesign uses the same profile as your terminal.';
+      ? 'Re-run `claude` and `/login` for that profile, then retry Design Loom.'
+      : 'Run `claude`, use `/login`, and retry. If you use multiple Claude profiles, set CLAUDE_CONFIG_DIR in Settings so Design Loom uses the same profile as your terminal.';
     return withContext(
       message,
       detail,

@@ -64,7 +64,7 @@ describe('single-user mode is unchanged by the F10c principal layer', () => {
     makeConnectionsAppearNonLoopback(server!);
     const denied = await raw('GET', '/api/plugins');
     expect(denied.status).toBe(401);
-    expect(denied.headers['www-authenticate']).toBe('Basic realm="OpenDesign", charset="UTF-8"');
+    expect(denied.headers['www-authenticate']).toBe('Basic realm="Design Loom", charset="UTF-8"');
     expect(JSON.parse(denied.body).error.code).toBe('API_TOKEN_REQUIRED');
 
     const basic = Buffer.from('open-design:secret-test-token').toString('base64');

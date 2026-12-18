@@ -2622,7 +2622,7 @@ async function migrateLegacyDesignSystemPackage(
     return;
   }
   const title = normalizeTitle(metadata.title ?? firstHeading(body) ?? id);
-  const summary = summarize(body) || 'A reusable OpenDesign design system.';
+  const summary = summarize(body) || 'A reusable Design Loom design system.';
   const palette = normalizeSwatches(body);
   const copyIfMissing = async (from: string, to: string): Promise<boolean> => {
     const fromPath = path.join(dir, ...from.split('/'));
@@ -4160,7 +4160,7 @@ function renderReadme(input: {
     .join('\n');
   return `# ${input.title}
 
-A reusable OpenDesign package for ${input.title}.
+A reusable Design Loom package for ${input.title}.
 
 ## Product Overview
 
