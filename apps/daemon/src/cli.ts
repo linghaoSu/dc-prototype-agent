@@ -253,9 +253,9 @@ const CONFIG_STRING_FLAGS = new Set(['daemon-url', 'value', 'value-json', 'value
 const CONFIG_BOOLEAN_FLAGS = new Set(['help', 'h', 'json']);
 const AUTH_STRING_FLAGS = new Set(['daemon-url', 'key-file', 'min-access-level', 'from', 'session-file']);
 const AUTH_BOOLEAN_FLAGS = new Set(['help', 'h', 'json', 'no-open', 'from-keychain', 'dry-run', 'cancel', 'device']);
-const LOGIN_FILE_AGENTS = new Set(['codex', 'claude', 'cursor-agent']);
+const LOGIN_FILE_AGENTS = new Set(['codex', 'claude', 'cursor-agent', 'antigravity']);
 /** Mirrors contracts `AGENT_LOGIN_AGENTS` (interactive login in a login Pod). */
-const AGENT_LOGIN_CLI_AGENTS = new Set(['codex', 'claude', 'cursor-agent']);
+const AGENT_LOGIN_CLI_AGENTS = new Set(['codex', 'claude', 'cursor-agent', 'antigravity']);
 // F12a: `od settings | secret | keys` (per-user hub account, `/api/user/*`).
 const HUB_USER_STRING_FLAGS = new Set(['daemon-url', 'json-file', 'value-file', 'revision', 'retries']);
 const HUB_USER_BOOLEAN_FLAGS = new Set(['help', 'h', 'json', 'replace']);
@@ -613,7 +613,7 @@ A run started with no usable agent is refused with AGENT_NOT_CONNECTED.
 
 Connect an agent with your own key (od credential add --kind native-api-key),
 login file (od auth push <agent>), interactive login
-(od auth agent-login <codex|claude|cursor-agent>) or gateway
+(od auth agent-login <codex|claude|cursor-agent|antigravity>) or gateway
 (od credential add --kind custom-provider; Codex or Claude only).
 
 Exit codes: 0 usable, 3 no usable agent, 2 usage.
@@ -1846,7 +1846,7 @@ Options:
   --no-open        Do not open the browser after start.
 
 What the daemon does:
-  * scans PATH for the shipped agent CLIs (codex, claude, cursor-agent)
+  * scans PATH for the shipped agent CLIs (codex, claude, cursor-agent, antigravity)
   * serves the chat UI at http://<host>:<port>
   * proxies messages (text + images) to the selected agent via child-process spawn
   * exposes project-scoped media scaffold/generate APIs — the unified path
@@ -1950,9 +1950,9 @@ async function runAuth(args) {
   od auth gitlab status [--json]            GitLab access this hub holds for you (exit 1 = needs consent)
   od auth gitlab reconsent [--no-open] [--json]  Ask for wider GitLab access; opens the consent page
   od auth gitlab groups [--min-access-level <n>] [--json]  Teams you can create projects in, with their publishing policy
-  od auth push <codex|claude|cursor-agent> [--from <path>] [--from-keychain] [--dry-run] [--json]
+  od auth push <codex|claude|cursor-agent|antigravity> [--from <path>] [--from-keychain] [--dry-run] [--json]
                                             Upload your LOCAL agent login files to your hub account (used by runs on this daemon).
-  od auth agent-login <codex|claude|cursor-agent> [--cancel] [--json]
+  od auth agent-login <codex|claude|cursor-agent|antigravity> [--cancel] [--json]
                                             Sign an agent in ON the daemon: runs the agent's own login (device code)
                                             in an isolated container and saves the result to your hub account.
   od auth files list [--json]               Login files your hub account holds (names, sizes, fingerprint tails).
@@ -2094,7 +2094,7 @@ Options:
       let filesKey = null;
       if (sub === 'push') {
         agent = positional[0] ?? null;
-        if (!agent || !LOGIN_FILE_AGENTS.has(agent) || positional.length !== 1) fail('usage', 'usage: od auth push <codex|claude|cursor-agent> [--from <path>] [--from-keychain] [--dry-run] [--json]', 2);
+        if (!agent || !LOGIN_FILE_AGENTS.has(agent) || positional.length !== 1) fail('usage', 'usage: od auth push <codex|claude|cursor-agent|antigravity> [--from <path>] [--from-keychain] [--dry-run] [--json]', 2);
         if (flags['from-keychain'] && agent !== 'claude') fail('usage', '--from-keychain applies to `od auth push claude` only', 2);
       } else {
         filesAction = positional[0] ?? null;
@@ -2102,7 +2102,7 @@ Options:
         if (filesAction === 'rm') {
           agent = positional[1] ?? null;
           filesKey = positional[2] ?? null;
-          if (!agent || !LOGIN_FILE_AGENTS.has(agent) || positional.length > 3) fail('usage', 'usage: od auth files rm <codex|claude|cursor-agent> [<fileKey>] [--json]', 2);
+          if (!agent || !LOGIN_FILE_AGENTS.has(agent) || positional.length > 3) fail('usage', 'usage: od auth files rm <codex|claude|cursor-agent|antigravity> [<fileKey>] [--json]', 2);
         } else if (positional.length !== 1) fail('usage', 'usage: od auth files list [--json]', 2);
       }
       const anonymous = await fetchAuthMe(base, null);
@@ -2181,6 +2181,7 @@ Options:
             fail('keychain-required', 'Claude Code stores its login in the macOS keychain; run: od auth push claude --from-keychain', 2);
           }
           if (agent === 'cursor-agent' && pushEnv.platform === 'darwin') fail('login-missing', 'Cursor keeps its macOS login in the keychain; sign in with `AGENT_CLI_CREDENTIAL_STORE=file cursor-agent login`, use `od auth agent-login cursor-agent`, or add a CURSOR_API_KEY credential', 2);
+          if (agent === 'antigravity') fail('login-missing', 'Antigravity CLI keeps its default login in the OS keyring; sign in with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login --no-browser`, use `od auth agent-login antigravity`, or pass --from <path>', 2);
           fail('login-missing', `no ${agent} login found on this machine; sign in with the ${agent} CLI first (or pass --from <path>)`, 2);
         }
         if (outcome.kind === 'jsonc_hint') fail('jsonc', `${src.fileKey}c is not accepted: convert it to plain ${src.fileKey} (strip comments) and re-push`, 2);
@@ -10776,7 +10777,7 @@ async function runRun(args) {
                [--client-request-id <id>]
                [--quote <conversationId>[:<messageId>][,…]]
                [--skill <id>[,<id>]] [--plugin <id>] [--inputs <json>] [--grant-caps a,b]
-               [--agent codex|claude|cursor-agent] [--model <id>]
+               [--agent codex|claude|cursor-agent|antigravity] [--model <id>]
                [--service-tier <id>]
                [--workspace <id> --workspace-member <id>] [--follow] [--json]
   od run redesign [--path <folder>] [--message "<text>" | --prompt-file <path|->]
@@ -13703,7 +13704,7 @@ Usage:
   od credential rm <id> [--json]
   od credential audit <id> [--limit <n>] [--json]
   od credential bindings --scope <project:<id>|workspace:<id>|system> [--json]
-  od credential bind <credentialId> --scope <scope> --runner <codex|claude|cursor-agent>
+  od credential bind <credentialId> --scope <scope> --runner <codex|claude|cursor-agent|antigravity>
                     [--model-mapping-file <json>] [--json]
   od credential unbind <bindingId> [--json]
   od credential unbind --scope <scope> --runner <runner> [--credential <id>] [--json]

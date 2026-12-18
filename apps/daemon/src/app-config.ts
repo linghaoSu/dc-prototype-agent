@@ -190,7 +190,7 @@ const AGENT_MODEL_KEYS: ReadonlySet<string> = new Set([
 const RETIRED_AGENT_IDS: ReadonlySet<string> = new Set([
   'gemini', 'opencode', 'byok-opencode', 'qwen', 'qoder', 'copilot', 'devin',
   'hermes', 'trae-cli', 'grok-build', 'kimi', 'amp', 'pi', 'kiro', 'kilo',
-  'vibe', 'deepseek', 'deepseek-harness', 'aider', 'antigravity', 'reasonix',
+  'vibe', 'deepseek', 'deepseek-harness', 'aider', 'reasonix',
   'codebuddy', 'mimo', 'atomcode',
 ]);
 
@@ -216,6 +216,7 @@ export const AGENT_CLI_ENV_KEYS: ReadonlyMap<string, ReadonlySet<string>> = new 
   ['claude', new Set(['CLAUDE_CONFIG_DIR', 'CLAUDE_BIN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'MMD_MODEL_ROUTES_FILE'])],
   ['codex', new Set(['CODEX_HOME', 'CODEX_BIN', 'OPENAI_BASE_URL', 'CODEX_API_KEY', 'OPENAI_API_KEY'])],
   ['cursor-agent', new Set(['CURSOR_AGENT_BIN', 'CURSOR_API_KEY'])],
+  ['antigravity', new Set(['AGY_BIN', 'GEMINI_API_KEY'])],
 ]);
 
 // Intent inference: which keys mean "the user supplied their own API auth"
@@ -237,6 +238,10 @@ export const AGENT_CLI_AUTH_ENV_KEYS: ReadonlyMap<string, {
   }],
   ['cursor-agent', {
     auth: new Set(['CURSOR_API_KEY']),
+    baseUrl: new Set(),
+  }],
+  ['antigravity', {
+    auth: new Set(['GEMINI_API_KEY']),
     baseUrl: new Set(),
   }],
 ]);

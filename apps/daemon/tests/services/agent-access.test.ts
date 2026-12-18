@@ -13,9 +13,9 @@ const none: AgentAccessFacts = { secretNames: [], credentialFiles: [], routes: {
 const stateOf = (facts: AgentAccessFacts) => Object.fromEntries(computeAgentAccess(facts).agents.map((a) => [a.agent, [a.state, a.via]]));
 
 describe('agent access (docs/next/agent-access.md step 3)', () => {
-  it('lists exactly Codex, Claude and Cursor, none usable without credentials', () => {
+  it('lists exactly Codex, Claude, Cursor and Antigravity, none usable without credentials', () => {
     const access = computeAgentAccess(none);
-    expect(access.agents.map((a) => a.agent)).toEqual(['codex', 'claude', 'cursor-agent']);
+    expect(access.agents.map((a) => a.agent)).toEqual(['codex', 'claude', 'cursor-agent', 'antigravity']);
     expect(access.agents.every((a) => a.state === 'not_connected' && a.via.length === 0 && a.interactiveLogin)).toBe(true);
     expect(access).toMatchObject({ usable: false, complete: true });
   });
@@ -72,8 +72,9 @@ describe('agent access (docs/next/agent-access.md step 3)', () => {
       { id: 'codex', available: true, authStatus: 'ok' },
       { id: 'claude', available: true, authStatus: 'missing' },
       { id: 'cursor-agent', available: false },
+      { id: 'antigravity', available: true, authStatus: 'ok' },
     ]);
-    expect(access.agents.map((a) => a.state)).toEqual(['connected', 'connected', 'not_connected']);
+    expect(access.agents.map((a) => a.state)).toEqual(['connected', 'connected', 'not_connected', 'connected']);
     expect(access.usable).toBe(true);
   });
 
@@ -133,6 +134,6 @@ describe('agent access (docs/next/agent-access.md step 3)', () => {
   it('describes the 424 refusal for the client', () => {
     const details = agentNotConnectedDetails(computeAgentAccess(none), 'codex');
     expect(details).toMatchObject({ agent: 'codex', integratePath: '/settings/agents' });
-    expect(details.agents).toHaveLength(3);
+    expect(details.agents).toHaveLength(4);
   });
 });

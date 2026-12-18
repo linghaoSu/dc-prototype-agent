@@ -307,6 +307,9 @@ export function AccountSection({ initialSheetName, navigate, onBindCredential }:
                 <Button size="sm" variant="secondary" disabled={mutationsDisabled} onClick={() => setAgentLogin('cursor-agent')} data-testid="account-logins-signin-cursor-agent">
                   {t('settings.agentLoginSignIn', { agent: 'Cursor' })}
                 </Button>
+                <Button size="sm" variant="secondary" disabled={mutationsDisabled} onClick={() => setAgentLogin('antigravity')} data-testid="account-logins-signin-antigravity">
+                  {t('settings.agentLoginSignIn', { agent: 'Antigravity' })}
+                </Button>
                 {/* F15 personal login file: what a run falls back to when nothing is bound (`prefer`). */}
                 <Button size="sm" variant="secondary" disabled={mutationsDisabled} onClick={() => setLoginSheet({ open: true })} data-testid="account-logins-add">
                   <Icon name="upload" size={13} /> {t('settings.loginAddTitle')}

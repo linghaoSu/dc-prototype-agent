@@ -28,6 +28,15 @@ describe('loginFilePresent', () => {
     expect(loginFilePresent('claude', '.credentials.json', { claudeAiOauth: { accessToken: '' } })).toBe(false);
   });
 
+  it('antigravity antigravity-oauth-token: flat or wrapped OAuth token', () => {
+    expect(loginFilePresent('antigravity', 'antigravity-oauth-token', { access_token: 'ya29.x', refresh_token: '1//r' })).toBe(true);
+    expect(loginFilePresent('antigravity', 'antigravity-oauth-token', { token: { access_token: 'ya29.x' } })).toBe(true);
+    expect(loginFilePresent('antigravity', 'antigravity-oauth-token', { token: { refresh_token: '1//r' } })).toBe(true);
+    expect(loginFilePresent('antigravity', 'antigravity-oauth-token', {})).toBe(false);
+    expect(loginFilePresent('antigravity', 'antigravity-oauth-token', { access_token: '' })).toBe(false);
+    expect(loginFilePresent('antigravity', 'other.json', { access_token: 'ya29.x' })).toBe(false);
+  });
+
   it('unknown pair is false (T-guard)', () => {
     expect(lookupHubCredentialFile('nope', 'auth.json')).toBeNull();
     expect(loginFilePresent('nope', 'auth.json', { tokens: { access_token: 'x' } })).toBe(false);

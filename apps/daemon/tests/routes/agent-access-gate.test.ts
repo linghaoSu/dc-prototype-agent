@@ -173,7 +173,7 @@ describe('run starts refuse a user with no connected agent (424 AGENT_NOT_CONNEC
     expect(r.status).toBe(424);
     expect(r.body.error.code).toBe('AGENT_NOT_CONNECTED');
     expect(r.body.error.details).toMatchObject({ agent: null, integratePath: '/settings/agents' });
-    expect(r.body.error.details.agents.map((a: { agent: string }) => a.agent)).toEqual(['codex', 'claude', 'cursor-agent']);
+    expect(r.body.error.details.agents.map((a: { agent: string }) => a.agent)).toEqual(['codex', 'claude', 'cursor-agent', 'antigravity']);
     expect(started).toHaveLength(0);
   });
 

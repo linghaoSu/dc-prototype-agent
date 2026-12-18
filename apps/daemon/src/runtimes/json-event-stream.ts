@@ -22,6 +22,9 @@ type ParserState = {
   suppressDuplicateArtifactText: boolean;
   artifactOpenCandidate: string;
   pendingArtifactText: string;
+  antigravityEmittedText: boolean;
+  antigravitySessionId: string | null;
+  antigravityToolUses: Set<string>;
 };
 
 type Usage = {
@@ -976,6 +979,9 @@ function createParserState(): ParserState {
     suppressDuplicateArtifactText: false,
     artifactOpenCandidate: '',
     pendingArtifactText: '',
+    antigravityEmittedText: false,
+    antigravitySessionId: null,
+    antigravityToolUses: new Set(),
   };
 }
 
@@ -1003,6 +1009,109 @@ export function createCodexFrameHandler(onEvent: StreamEventHandler) {
 /** Kept for call-site compatibility; no parser takes options today. */
 export type JsonEventStreamHandlerOptions = Record<string, never>;
 
+function normalizeAntigravityUsage(raw: unknown): Usage | null {
+  if (!isRecord(raw)) return null;
+  const usage: Usage = {};
+  if (typeof raw.input_tokens === 'number') usage.input_tokens = raw.input_tokens;
+  if (typeof raw.output_tokens === 'number') usage.output_tokens = raw.output_tokens;
+  if (typeof raw.thinking_tokens === 'number') usage.thought_tokens = raw.thinking_tokens;
+  if (typeof raw.cache_read_tokens === 'number') usage.cached_read_tokens = raw.cache_read_tokens;
+  return Object.keys(usage).length > 0 ? usage : null;
+}
+
+function handleAntigravityEvent(
+  obj: unknown,
+  onEvent: StreamEventHandler,
+  state: ParserState,
+): boolean {
+  if (!isRecord(obj) || typeof obj.event !== 'string') return false;
+
+  const maybeEmitSession = (conversationId: unknown) => {
+    if (typeof conversationId === 'string' && conversationId.trim() && state.antigravitySessionId !== conversationId) {
+      state.antigravitySessionId = conversationId;
+      onEvent({ type: 'session_id', sessionId: conversationId });
+    }
+  };
+
+  if (obj.event === 'init') {
+    maybeEmitSession(obj.conversation_id);
+    onEvent({ type: 'system', subtype: 'init', session_id: typeof obj.conversation_id === 'string' ? obj.conversation_id : undefined });
+    return true;
+  }
+
+  if (obj.event === 'step_update' && isRecord(obj.step_update)) {
+    const step = obj.step_update;
+    maybeEmitSession(step.conversation_id ?? obj.conversation_id);
+    const stepType = typeof step.step_type === 'string' ? step.step_type : '';
+    const stepState = typeof step.state === 'string' ? step.state : '';
+    const stepIndex = typeof step.step_index === 'number' ? String(step.step_index) : '0';
+
+    if (stepType === 'agent_response' && typeof step.text_delta === 'string' && step.text_delta.length > 0) {
+      state.antigravityEmittedText = true;
+      onEvent({ type: 'text_delta', text: step.text_delta });
+    } else if ((stepType === 'thought' || stepType === 'thought_summary' || stepType === 'thinking') && typeof step.text_delta === 'string' && step.text_delta.length > 0) {
+      onEvent({ type: 'thinking_delta', text: step.text_delta });
+    }
+
+    if (isRecord(step.tool_info)) {
+      const toolId = typeof step.tool_info.call_id === 'string' && step.tool_info.call_id
+        ? step.tool_info.call_id
+        : `agy-step-${stepIndex}`;
+      const toolName = typeof step.tool_info.name === 'string' && step.tool_info.name
+        ? step.tool_info.name
+        : (stepType || 'tool');
+      if (!state.antigravityToolUses.has(toolId)) {
+        state.antigravityToolUses.add(toolId);
+        onEvent({
+          type: 'tool_use',
+          id: toolId,
+          name: toolName,
+          input: isRecord(step.tool_info.arguments) ? step.tool_info.arguments : (step.tool_info.input ?? {}),
+        });
+      }
+      if (stepState === 'DONE' || stepState === 'ERROR') {
+        const output = step.tool_info.result ?? step.tool_info.output ?? step.tool_info.error ?? '';
+        onEvent({
+          type: 'tool_result',
+          tool_use_id: toolId,
+          content: stringifyContent(output),
+          is_error: stepState === 'ERROR' || Boolean(step.tool_info.error),
+        });
+      }
+    }
+
+    const usage = normalizeAntigravityUsage(step.usage);
+    if (usage) onEvent({ type: 'usage', usage });
+    return true;
+  }
+
+  if (obj.event === 'result' && isRecord(obj.result)) {
+    const result = obj.result;
+    maybeEmitSession(result.conversation_id ?? obj.conversation_id);
+    const usage = normalizeAntigravityUsage(result.usage);
+    if (usage) onEvent({ type: 'usage', usage });
+
+    const isError = result.status === 'ERROR' || (typeof result.error === 'string' && result.error.trim().length > 0);
+    if (isError) {
+      const message = typeof result.error === 'string' && result.error.trim()
+        ? result.error.trim()
+        : 'Antigravity CLI failed';
+      onEvent({ type: 'error', message });
+      onEvent({ type: 'result', subtype: 'error', is_error: true });
+      return true;
+    }
+
+    if (!state.antigravityEmittedText && typeof result.response === 'string' && result.response.length > 0) {
+      state.antigravityEmittedText = true;
+      onEvent({ type: 'text_delta', text: result.response });
+    }
+    onEvent({ type: 'result', subtype: 'success', is_error: false });
+    return true;
+  }
+
+  return false;
+}
+
 export function createJsonEventStreamHandler(
   kind: ParserKind,
   onEvent: StreamEventHandler,
@@ -1027,6 +1136,7 @@ export function createJsonEventStreamHandler(
 
     if (kind === 'cursor-agent' && handleCursorEvent(obj, onEvent, state)) return;
     if (kind === 'codex' && handleCodexEvent(obj, onEvent, state)) return;
+    if (kind === 'antigravity' && handleAntigravityEvent(obj, onEvent, state)) return;
 
     onEvent(boundedRawAgentEvent(line, obj));
   }

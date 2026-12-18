@@ -838,6 +838,10 @@ export function createHubCredentialSource(deps: HubCredentialSourceDeps): RunCre
           // Flag off keeps the strict env byte-identical to before F15 (§9).
           env.XDG_DATA_HOME = `${homes!.HOME}/.local/share`;
           env.XDG_CONFIG_HOME = `${homes!.HOME}/.config`;
+          if (agentId === 'antigravity') {
+            env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
+            env.AGY_CLI_DISABLE_AUTO_UPDATE = '1';
+          }
         }
       }
       // P1: provider env (e.g. the per-credential Codex `CODEX_HOME`) wins over the

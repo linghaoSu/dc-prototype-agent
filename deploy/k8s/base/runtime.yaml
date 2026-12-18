@@ -477,9 +477,12 @@ spec:
               # api2/api3.cursor.sh: the Cursor CLI's API and metrics (CLI 2026.11.17); its browser
               # login page cursor.com is opened by the user, not the Pod. repo42.cursor.sh (Cursor's
               # codebase indexing) is left out on purpose: runs pass --disable-indexing.
+              # oauth2.googleapis.com, www.googleapis.com, cloudcode-pa.googleapis.com,
+              # daily-cloudcode-pa.sandbox.googleapis.com, generativelanguage.googleapis.com,
+              # antigravity.google: Antigravity CLI (`agy`) OAuth token exchange/refresh and API.
               # Feishu hosts are deliberately NOT here: they go through design-loom-hub-egress,
               # which agent Pods cannot reach (docs/next/feishu.md §8).
-              value: chatgpt.com,api.openai.com,auth.openai.com,ab.chatgpt.com,api.anthropic.com,statsig.anthropic.com,registry.npmjs.org,registry.npmmirror.com,github.com,api.github.com,api.githubcopilot.com,api.individual.githubcopilot.com,api.business.githubcopilot.com,api.enterprise.githubcopilot.com,platform.claude.com,api2.cursor.sh,api3.cursor.sh
+              value: chatgpt.com,api.openai.com,auth.openai.com,ab.chatgpt.com,api.anthropic.com,statsig.anthropic.com,registry.npmjs.org,registry.npmmirror.com,github.com,api.github.com,api.githubcopilot.com,api.individual.githubcopilot.com,api.business.githubcopilot.com,api.enterprise.githubcopilot.com,platform.claude.com,api2.cursor.sh,api3.cursor.sh,oauth2.googleapis.com,www.googleapis.com,cloudcode-pa.googleapis.com,daily-cloudcode-pa.sandbox.googleapis.com,generativelanguage.googleapis.com,antigravity.google
           ports:
             - name: connect
               containerPort: 3128

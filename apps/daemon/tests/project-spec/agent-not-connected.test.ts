@@ -69,7 +69,7 @@ describe('a user with no connected agent', () => {
     expect(before.status, await before.clone().text()).toBe(200);
     const accessBefore = await before.json() as { usable: boolean; complete: boolean; agents: Array<{ agent: string; state: string }> };
     expect(accessBefore).toMatchObject({ usable: false, complete: true });
-    expect(accessBefore.agents.map((a) => [a.agent, a.state])).toEqual([['codex', 'not_connected'], ['claude', 'not_connected'], ['cursor-agent', 'not_connected']]);
+    expect(accessBefore.agents.map((a) => [a.agent, a.state])).toEqual([['codex', 'not_connected'], ['claude', 'not_connected'], ['cursor-agent', 'not_connected'], ['antigravity', 'not_connected']]);
 
     const id = 'agent-gate-' + randomUUID();
     const created = await post('/api/projects', { id, name: 'Gate project', metadata: { kind: 'prototype' }, gitlab: { namespace: { groupId: 1000 }, slug: id } });
@@ -87,7 +87,7 @@ describe('a user with no connected agent', () => {
       const error = (await refused.json() as Refusal).error;
       expect(error.code).toBe('AGENT_NOT_CONNECTED');
       expect(error.details).toMatchObject({ agent, integratePath: '/settings/agents' });
-      expect(error.details.agents).toHaveLength(3);
+      expect(error.details.agents).toHaveLength(4);
     }
     // "Run now" on an automation is a run the user asked for: same refusal,
     // and no routine run is recorded.

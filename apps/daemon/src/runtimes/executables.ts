@@ -17,6 +17,7 @@ const AGENT_BIN_ENV_KEYS = new Map<string, string>([
   ['claude', 'CLAUDE_BIN'],
   ['codex', 'CODEX_BIN'],
   ['cursor-agent', 'CURSOR_AGENT_BIN'],
+  ['antigravity', 'AGY_BIN'],
 ]);
 
 const TOOLCHAIN_DIR_CACHE_TTL_MS = 5000;

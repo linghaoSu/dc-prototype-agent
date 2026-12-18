@@ -607,7 +607,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
       },
     ]);
 
-    expect(mapped.map((a) => a.id)).toEqual(['codex', 'claude', 'cursor']);
+    expect(mapped.map((a) => a.id)).toEqual(['codex', 'claude', 'cursor', 'antigravity']);
     expect(mapped[0]?.status).toBe('connected');
     expect(mapped[0]?.accountLabel).toBe('CLI v0.18.0');
     expect(mapped[1]?.status).toBe('expired');

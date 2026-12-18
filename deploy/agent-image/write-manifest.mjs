@@ -82,6 +82,17 @@ if (existsSync(cursorVersionFile)) {
   agents['cursor-agent'] = { bin: 'cursor-agent', version };
 }
 
+// antigravity (`agy`) is not an npm package: the Dockerfile installs the pinned
+// release tarball under <prefix>/opt/antigravity and writes its VERSION.
+const agyVersionFile = path.join(agentsPrefix, 'opt', 'antigravity', 'VERSION');
+if (existsSync(agyVersionFile)) {
+  const version = readFileSync(agyVersionFile, 'utf8').trim();
+  if (!/^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z._-]+)?$/.test(version)) throw new Error(`antigravity: unexpected VERSION "${version}"`);
+  if (!existsSync(path.join(agentsPrefix, 'bin', 'agy'))) throw new Error(`antigravity: binary missing from ${agentsPrefix}/bin`);
+  console.log(`pin  ${'antigravity'.padEnd(14)} agy@${version}`);
+  agents['antigravity'] = { bin: 'agy', version };
+}
+
 const manifest = {
   schema: 1,
   node: process.version,

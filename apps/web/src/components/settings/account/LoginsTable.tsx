@@ -22,6 +22,8 @@ export interface LoginsTableProps {
 export const LOGIN_AGENT_LABELS: Record<string, string> = {
   codex: 'Codex — ChatGPT login',
   claude: 'Claude Code',
+  'cursor-agent': 'Cursor',
+  antigravity: 'Antigravity (agy)',
   opencode: 'OpenCode',
 };
 

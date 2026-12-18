@@ -31,7 +31,7 @@ import { LOGIN_FILE_MAX_BYTES, loginFilePresent } from '@open-design/contracts';
 import { RunCredentialError } from './run-credentials-error.js';
 import type { UserRuntimeHomes } from './user-runtime-homes.js';
 
-export type LoginFileAgent = 'codex' | 'claude' | 'cursor-agent';
+export type LoginFileAgent = 'codex' | 'claude' | 'cursor-agent' | 'antigravity';
 export type LoginFileMethod = 'oauth_file' | 'config';
 
 export interface LoginFileSpec {
@@ -69,6 +69,16 @@ export const LOGIN_FILE_TABLE: readonly LoginFileSpec[] = [
     method: 'oauth_file',
     subjectPath: (h) => path.join(h.HOME, '.config', 'cursor', 'auth.json'),
     present: (json) => loginFilePresent('cursor-agent', 'auth.json', json),
+  },
+  {
+    // Verified against Antigravity CLI (`agy` 1.6.0): with
+    // AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 it reads/writes plain JSON at
+    // `$HOME/.gemini/antigravity-cli/antigravity-oauth-token`.
+    agent: 'antigravity',
+    fileKey: 'antigravity-oauth-token',
+    method: 'oauth_file',
+    subjectPath: (h) => path.join(h.HOME, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'),
+    present: (json) => loginFilePresent('antigravity', 'antigravity-oauth-token', json),
   },
 ];
 
@@ -163,7 +173,7 @@ export interface MaterializeOpts {
  * the whole token family. Cursor's login carries a refresh token too and is
  * treated the same way (not verified that it rotates; serializing is the safe side).
  */
-const ROTATING_LOGIN_AGENTS: ReadonlySet<LoginFileAgent> = new Set(['codex', 'claude', 'cursor-agent']);
+const ROTATING_LOGIN_AGENTS: ReadonlySet<LoginFileAgent> = new Set(['codex', 'claude', 'cursor-agent', 'antigravity']);
 
 export function isRotatingLogin(spec: Pick<LoginFileSpec, 'agent' | 'method'>): boolean {
   return spec.method === 'oauth_file' && ROTATING_LOGIN_AGENTS.has(spec.agent);

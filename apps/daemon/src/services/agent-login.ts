@@ -45,10 +45,17 @@ export const AGENT_LOGIN_BACKLOG_MAX_BYTES = 64 * 1024;
  * - Cursor: `cursor-agent login` prints a URL and polls (the Pod sets
  *   NO_OPEN_BROWSER=1); no TTY or input needed. It writes
  *   $XDG_CONFIG_HOME/cursor/auth.json. Verified against CLI 2026.11.17.
+ * - Antigravity: `agy login --no-browser` prints a Google OAuth URL and asks
+ *   for the pasted authorization code (or callback URL) on stdin. Running
+ *   under `script` provides a pty with echo and CR->NL translation for xterm
+ *   input. With AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 (set on the login Pod), it
+ *   writes $HOME/.gemini/antigravity-cli/antigravity-oauth-token. Verified
+ *   against agy 1.6.0.
  */
 export function agentLoginCommand(agent: AgentLoginAgent, size: { cols: number; rows: number }): string[] {
   if (agent === 'codex') return ['codex', 'login', '--device-auth'];
   if (agent === 'cursor-agent') return ['cursor-agent', 'login'];
+  if (agent === 'antigravity') return ['script', '-qfec', `stty cols ${size.cols} rows ${size.rows}; exec agy login --no-browser`, '/dev/null'];
   return ['script', '-qfec', `stty cols ${size.cols} rows ${size.rows}; exec claude auth login`, '/dev/null'];
 }
 

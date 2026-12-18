@@ -13,22 +13,24 @@ import type {
   WorkbenchLocale,
 } from './types';
 
-const ALLOWED_PROVIDERS: readonly AgentProviderId[] = ['codex', 'claude', 'cursor'];
+const ALLOWED_PROVIDERS: readonly AgentProviderId[] = ['codex', 'claude', 'cursor', 'antigravity'];
 
 const AGENT_DISPLAY_NAME: Record<AgentProviderId, string> = {
   codex: 'Codex',
   claude: 'Claude',
   cursor: 'Cursor',
+  antigravity: 'Antigravity',
 };
 
 const MATCH_AGENT_IDS: Record<AgentProviderId, readonly string[]> = {
   codex: ['codex'],
   claude: ['claude'],
   cursor: ['cursor-agent', 'cursor'],
+  antigravity: ['antigravity', 'agy'],
 };
 
 /**
- * Maps a workbench AI provider ID (`codex` | `claude` | `cursor`) to the
+ * Maps a workbench AI provider ID (`codex` | `claude` | `cursor` | `antigravity`) to the
  * daemon runtime agent ID expected by `/api/agents` and `POST /api/runs`.
  */
 export function mapProviderToDaemonAgentId(provider: AgentProviderId): string {
@@ -37,6 +39,8 @@ export function mapProviderToDaemonAgentId(provider: AgentProviderId): string {
       return 'cursor-agent';
     case 'claude':
       return 'claude';
+    case 'antigravity':
+      return 'antigravity';
     case 'codex':
     default:
       return 'codex';

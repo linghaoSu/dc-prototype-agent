@@ -69,7 +69,7 @@ export interface HubSettingsCatalog {
 // (write-back), never through this package's types.
 // ---------------------------------------------------------------------------
 
-export type HubCredentialFileAgent = 'codex' | 'claude' | 'cursor-agent';
+export type HubCredentialFileAgent = 'codex' | 'claude' | 'cursor-agent' | 'antigravity';
 export type HubCredentialFileMethod = 'oauth_file' | 'config';
 
 /** Mirrors hub `credential-file-names.ts` CREDENTIAL_FILE_TABLE (L4 fixed allowlist). */
@@ -78,6 +78,8 @@ export const HUB_CREDENTIAL_FILE_TABLE: ReadonlyArray<{ agent: HubCredentialFile
   { agent: 'claude', fileKey: '.credentials.json', method: 'oauth_file' },
   // Cursor CLI ≥ 2026.11 on Linux keeps its login in `$XDG_CONFIG_HOME/cursor/auth.json`.
   { agent: 'cursor-agent', fileKey: 'auth.json', method: 'oauth_file' },
+  // Antigravity CLI (`agy`) with AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 writes `$HOME/.gemini/antigravity-cli/antigravity-oauth-token`.
+  { agent: 'antigravity', fileKey: 'antigravity-oauth-token', method: 'oauth_file' },
 ];
 
 /** Plaintext cap, UTF-8 bytes; mirrors hub `CREDENTIAL_FILE_MAX_BYTES`. */
@@ -103,6 +105,13 @@ export function loginFilePresent(agent: string, fileKey: string, json: unknown):
   }
   if (agent === 'cursor-agent' && fileKey === 'auth.json') {
     return isRecord(json) && (isNonEmptyString(json.accessToken) || isNonEmptyString(json.apiKey));
+  }
+  if (agent === 'antigravity' && fileKey === 'antigravity-oauth-token') {
+    return isRecord(json) && (
+      isNonEmptyString(json.access_token)
+      || isNonEmptyString(json.refresh_token)
+      || (isRecord(json.token) && (isNonEmptyString(json.token.access_token) || isNonEmptyString(json.token.refresh_token)))
+    );
   }
   return false;
 }
@@ -222,7 +231,7 @@ export interface HubErrorDetails {
 /** `POST|GET|DELETE /api/user/agent-logins/:agent`, `GET …/stream` (SSE), `POST …/input`. */
 export const USER_AGENT_LOGINS_PATH = '/api/user/agent-logins';
 /** Agents with an interactive login (a login Pod running the agent's own sign-in). */
-export const AGENT_LOGIN_AGENTS = ['codex', 'claude', 'cursor-agent'] as const;
+export const AGENT_LOGIN_AGENTS = ['codex', 'claude', 'cursor-agent', 'antigravity'] as const;
 export type AgentLoginAgent = (typeof AGENT_LOGIN_AGENTS)[number];
 export function isAgentLoginAgent(value: unknown): value is AgentLoginAgent {
   return typeof value === 'string' && (AGENT_LOGIN_AGENTS as readonly string[]).includes(value);

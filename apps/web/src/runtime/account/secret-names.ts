@@ -110,6 +110,7 @@ const AGENT_CREDENTIAL_SETS: Record<string, readonly string[]> = {
   claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
   codex: ['CODEX_API_KEY', 'OPENAI_API_KEY'],
   'cursor-agent': ['CURSOR_API_KEY'],
+  antigravity: ['GEMINI_API_KEY'],
 };
 
 export function credentialSetForAgent(agentId: string | null | undefined): readonly string[] {
