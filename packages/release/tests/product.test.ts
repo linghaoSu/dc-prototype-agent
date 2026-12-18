@@ -4,7 +4,7 @@ import { DESIGN_LOOM_PRODUCT, assertDesignLoomNamespace, designLoomInstallIdenti
 describe('Design Loom distribution identity', () => {
   it('has its own installer, protocol, repository and disabled update policy', () => {
     expect(DESIGN_LOOM_PRODUCT).toMatchObject({ name: 'Design Loom', appId: 'io.github.linghaosu.designloom', protocol: 'designloom', namespace: 'design-loom', updatesEnabled: false, upstreamExperienceSurveyEnabled: false });
-    expect(new URL(DESIGN_LOOM_PRODUCT.repositoryUrl).pathname).toBe('/linghaoSu/open-design');
+    expect(new URL(DESIGN_LOOM_PRODUCT.repositoryUrl).pathname).toBe('/linghaoSu/dc-prototype-agent');
     expect(Object.isFrozen(DESIGN_LOOM_PRODUCT)).toBe(true);
   });
   it.each(['default', 'open-design', 'release-stable', 'release-beta', 'design-loom-/../../open-design', 'design-loom-'])('rejects foreign or unsafe namespace %s', (namespace) => {

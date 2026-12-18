@@ -29,7 +29,7 @@ export function registerOpenDesignPublicMetadataRoutes(
     res.status(404).json({
       error: {
         code: 'OFFICIAL_SERVICE_DISABLED',
-        message: 'Official OpenDesign community metadata is disabled on this self-hosted deployment.',
+        message: 'External community metadata is disabled on this self-hosted deployment.',
       },
     });
 

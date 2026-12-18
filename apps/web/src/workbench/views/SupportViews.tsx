@@ -1147,8 +1147,8 @@ export function SettingsView({
                 </div>
                 <div style={{ fontSize: 12 }} className="wb-muted">
                   {isZh
-                    ? '在飞书群聊中 @OpenDesign 机器人即可直接发起需求梳理'
-                    : 'Mention @OpenDesign in Feishu chat to start conversational intake'}
+                    ? '在飞书群聊中 @Design Loom 机器人即可直接发起需求梳理'
+                    : 'Mention @Design Loom in Feishu chat to start conversational intake'}
                 </div>
               </div>
               <button

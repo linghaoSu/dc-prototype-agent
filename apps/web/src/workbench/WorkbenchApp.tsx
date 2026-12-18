@@ -1807,7 +1807,7 @@ function WorkbenchSurface({
       const assistantMsg: AiChatMessage = {
         id: `msg_${Date.now().toString(36)}`,
         role: 'assistant',
-        author: 'OpenDesign AI',
+        author: 'Design Loom AI',
         text: isZh
           ? `已直接写入飞书草稿并热同步 ${reqScreens.length} 个关联原型的数据字段（检查点已自动存档，可随时一键回滚）。`
           : `Written directly to Feishu draft and synced ${reqScreens.length} prototype data fixtures (checkpoint saved for instant rollback).`,
@@ -2151,7 +2151,7 @@ function WorkbenchSurface({
           {
             id: `rb_${Date.now().toString(36)}`,
             role: 'assistant',
-            author: 'OpenDesign AI',
+            author: 'Design Loom AI',
             text: isZh
               ? `已一键回滚至检查点（${restored.checkpoint.label}），飞书草稿与原型数据已恢复。`
               : `Rolled back to checkpoint (${restored.checkpoint.label}) across draft and prototype data.`,

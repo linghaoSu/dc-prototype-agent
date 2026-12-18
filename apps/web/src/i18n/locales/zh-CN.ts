@@ -1153,7 +1153,7 @@ export const zhCN: Dict = {
   "collabPresence.viewingProjectOther": "正在查看此项目",
   "entry.followXLabel": "在 X 上关注 Design Loom",
   "entry.followThreadsLabel": "在 Threads 上关注 Design Loom",
-  "entry.followInstagramLabel": "在 Instagram 上关注 @opendesign.ai",
+  "entry.followInstagramLabel": "Design Loom 动态",
   "entry.followLinkedinLabel": "在 LinkedIn 上关注 Design Loom",
   "entry.followXiaohongshuLabel": "在小红书上关注 Design Loom",
   "entry.youtubeLabel": "Design Loom 的 YouTube 频道",
@@ -3353,9 +3353,9 @@ export const zhCN: Dict = {
     "满意的项目可通过「分享」菜单保存为模板，下次直接复用。",
   "designFiles.usefulInfoTip15": "部署后可以直接生成社媒分享卡片。",
   "designFiles.usefulInfoTip16":
-    "在 Threads 上关注 @opendesign.ai，看团队幕后动态。",
+    "在「对照」视图中可逐项核对 PRD 需求区块与原型关键状态。",
   "designFiles.usefulInfoTip17":
-    "在 Instagram 上关注 @opendesign.ai，获取设计灵感。",
+    "分享链接时可选择「锁定版本」，冻结当前快照用于评审留档。",
   "designFiles.usefulInfoTip18":
     "在 YouTube 上订阅 Design Loom，观看教程和演示。",
   "designFiles.usefulInfoTip19":

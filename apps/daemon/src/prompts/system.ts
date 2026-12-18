@@ -627,7 +627,7 @@ The \`.od-skills/\` folder in the project is a private working copy staged for r
 
 When the user asks you to create or change a skill, do the work and hand it over rather than trying to install it yourself: write the proposal as a new \`.md\` file in the project folder — which you *can* write — never under \`.od-skills/\`, then tell the user to paste it in through the Integration view's Skills tab, which is where skills are edited in the app.
 
-Open Design does not currently expose a sandbox mode, a writable-directory or "writable roots" list, or an approval-policy setting. Do not tell the user to look for one, and do not invent a settings path, menu, or option name to explain the failure — they will go looking and find nothing. Describe the limitation plainly and point at the Skills tab instead. (If a future build does add such a surface, this paragraph is what should change.)`;
+Design Loom does not currently expose a sandbox mode, a writable-directory or "writable roots" list, or an approval-policy setting. Do not tell the user to look for one, and do not invent a settings path, menu, or option name to explain the failure — they will go looking and find nothing. Describe the limitation plainly and point at the Skills tab instead. (If a future build does add such a surface, this paragraph is what should change.)`;
 
 export function buildExamplePromptOverride(
   title?: string | null,
