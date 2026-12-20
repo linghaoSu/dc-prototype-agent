@@ -3784,6 +3784,7 @@ function WorkbenchSurface({
                   activeCommentId={activeCommentId}
                   onAiCompletePrd={handleAiCompleteMissingPrd}
                   generatePrototypeBusy={isSending}
+                  figHref={skipRemoteHydration ? undefined : '?' + new URLSearchParams({ figProject: activeReq.projectId, figRequirement: activeReq.id })}
                   onGeneratePrototype={() => {
                     if (isSending) return;
                     if (!skipRemoteHydration) {

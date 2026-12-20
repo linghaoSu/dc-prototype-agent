@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ShareLinkDto, ShareLinkResolveResponse } from '@open-design/contracts';
 import { LiveShareLinkModal } from '../../src/workbench/components/LiveShareLinkModal';
 import { SharedWorkbenchView } from '../../src/workbench/views/SharedWorkbenchView';
+import { WORKBENCH_PREFS_STORAGE_KEY } from '../../src/workbench/checkpoint-store';
 import * as shareProvider from '../../src/providers/workbench-share';
 
 beforeEach(() => {
@@ -17,6 +18,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem(WORKBENCH_PREFS_STORAGE_KEY);
   vi.restoreAllMocks();
 });
 
@@ -31,7 +33,7 @@ describe('LiveShareLinkModal and SharedWorkbenchView version modes', () => {
       access: 'team',
       versionMode: 'latest',
       url: '/share/tok_latest',
-      expiresAt: '2027-01-10T00:00:00.000Z',
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
       createdAt: '2026-12-01T00:00:00.000Z',
     };
     const createdLocked: ShareLinkDto = {
@@ -44,7 +46,7 @@ describe('LiveShareLinkModal and SharedWorkbenchView version modes', () => {
       versionMode: 'locked',
       lockedVersion: 1,
       url: '/share/tok_locked_v1',
-      expiresAt: '2027-01-10T00:00:00.000Z',
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
       createdAt: '2026-12-02T00:00:00.000Z',
     };
 
@@ -103,6 +105,7 @@ describe('LiveShareLinkModal and SharedWorkbenchView version modes', () => {
   });
 
   it('displays 始终最新 vs 锁定版本 vN badges in SharedWorkbenchView header', async () => {
+    localStorage.setItem(WORKBENCH_PREFS_STORAGE_KEY, JSON.stringify({ locale: 'zh' }));
     const resolvePayload = (mode: 'latest' | 'locked', lockedVersion?: number): ShareLinkResolveResponse => ({
       shareLink: {
         id: `shr-${mode}`,
@@ -113,7 +116,7 @@ describe('LiveShareLinkModal and SharedWorkbenchView version modes', () => {
         versionMode: mode,
         ...(lockedVersion !== undefined ? { lockedVersion } : {}),
         url: `/share/tok-${mode}`,
-        expiresAt: '2027-01-10T00:00:00.000Z',
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
         createdAt: '2026-12-01T00:00:00.000Z',
       },
       project: { id: 'proj-1', name: 'infer-next-test' },

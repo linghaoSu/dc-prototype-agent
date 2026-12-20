@@ -4,6 +4,8 @@ import { DESIGN_LOOM_PRODUCT } from '@open-design/release';
 const CLI = DESIGN_LOOM_PRODUCT.cliName;
 
 const HELP = `Usage
+  ${CLI} workbench fig show --project <id> --requirement <reqId> [--revision <n>]
+  ${CLI} workbench fig save --project <id> --requirement <reqId> --request-file <path|->
   ${CLI} workbench feature-groups list|create|replace --project <id>
   ${CLI} workbench feature-groups update|delete <groupId> --project <id>
   ${CLI} workbench checkpoints list|create --project <id> --requirement <reqId>
@@ -47,11 +49,13 @@ const OPTIONS = {
   'workspace-member': { type: 'string' },
   'daemon-url': { type: 'string' },
   'request-file': { type: 'string' },
+  'prompt-file': { type: 'string' },
+  revision: { type: 'string' },
   json: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const;
 
-const QUERY_FLAGS = ['requirement', 'screen', 'limit'] as const;
+const QUERY_FLAGS = ['requirement', 'screen', 'limit', 'revision'] as const;
 
 interface Operation {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -70,6 +74,8 @@ const TICKETS = `${PROJECT}/dev-tickets`;
 const FEISHU_BOT = `${PROJECT}/feishu-bot`;
 
 const OPERATIONS = new Map<string, Operation>([
+  ['fig show', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig`, query: { revision: 'revision' } }],
+  ['fig save', { method: 'POST', path: `${PROJECT}/requirements/:requirement/fig`, body: 'required' }],
   ['feature-groups list', { method: 'GET', path: FEATURE_GROUPS }],
   ['feature-groups create', { method: 'POST', path: FEATURE_GROUPS, body: 'required' }],
   ['feature-groups replace', { method: 'PUT', path: FEATURE_GROUPS, body: 'required' }],
@@ -172,7 +178,7 @@ export async function runWorkbenchCli(args: string[], deps: WorkbenchCliDeps): P
     headers['x-od-workspace-member-id'] = member;
   }
 
-  const requestFile = values['request-file'];
+  const requestFile = values['request-file'] ?? values['prompt-file'];
   let body: string | undefined;
   if (requestFile !== undefined) {
     if (!operation.body) return usage('This operation does not take --request-file.');

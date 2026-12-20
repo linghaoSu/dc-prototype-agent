@@ -1782,7 +1782,7 @@ function printRootHelp() {
   od memory tree <list|view|edit|move> [args]
       Inspect and edit the memory tree that is injected into agent prompts.
 
-  od workbench <feature-groups|checkpoints|pins|share-links|memory|tickets|feishu-bot> [args]
+  od workbench <fig|feature-groups|checkpoints|pins|share-links|memory|tickets|feishu-bot> [args]
       Manage saved Workbench data through the project API. Run \`od workbench --help\`
       for operations and JSON request files.
 

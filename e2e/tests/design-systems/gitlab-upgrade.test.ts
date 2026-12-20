@@ -9,7 +9,7 @@
 // `dependents.designSystem.latest.version === '1.1.0'`; `od ds dependents`
 // (human + JSON) reads the same rows; review → `none`; apply → one MR under U's
 // own line, the lock switched, the badge cleared. E-h2 (`requires_approval`):
-// publish → review open, no tag; V approves on GitLab; U publishes again → the
+// publish → review open, no tag; V approves through Design Loom for the current head; U publishes again → the
 // merge and the tag both ride U's token. E-h3: a merge done directly in GitLab
 // → the next `dependents?refresh=1` marks the proposal approved
 // (`finishPublishing:'available'`, nothing tagged by a read); `publish/finish`
@@ -214,8 +214,8 @@ describe.skipIf(!gitAvailable())('design systems in GitLab (F14h E-h1..h3)', () 
       expect(gitlab.tagsOf(dsPath).has('v1.2.0')).toBe(false);
       const dsFake = gitlab.projects().find((p) => p.pathWithNamespace === dsPath)!;
       const iid = (inReview as { iid: number }).iid;
-      const vApprove = await fetch(`${gitlab.url}/api/v4/projects/${dsFake.id}/merge_requests/${iid}/approve`, { method: 'POST', headers: { authorization: `Bearer ${tokenV}` } });
-      expect(vApprove.status).toBe(201);
+      // Bind the approval to the reviewed head. The fake GitLab has no approval timestamps.
+      await requestJson(webUrl, `/api/projects/ds-${ds.bare}/reviews/${iid}/approve`, { headers: headersV, body: {} });
       const again = await requestJson<DesignSystemPublishResult>(webUrl, `/api/design-systems/${encodeURIComponent(ds.id)}/publish`, { headers: headersU, body: { version: '1.2.0' } }).catch(async (err: Error) => { throw new Error(`publish again: ${err.message}`); });
       expect(again, JSON.stringify(again)).toMatchObject({ kind: 'published', version: '1.2.0' });
       const tag12 = gitlab.pushedRefspecs.filter((p) => p.project === dsPath && p.ref === 'refs/tags/v1.2.0');
@@ -243,7 +243,6 @@ describe.skipIf(!gitAvailable())('design systems in GitLab (F14h E-h1..h3)', () 
       const depsV = await requestJson<DesignSystemDependentsResponse>(webUrl, `/api/design-systems/${encodeURIComponent(ds.id)}/dependents?refresh=1`, { headers: headersU });
       expect(depsV.pendingVersion, JSON.stringify(depsV)).toMatchObject({ version: '1.3.0', finishPublishing: 'available' });
       expect(gitlab.tagsOf(dsPath).has('v1.3.0')).toBe(false);
-      void headersV;
       // U finishes publishing explicitly → the tag rides U's token.
       const finished = await requestJson<{ version: string; adopted: boolean }>(webUrl, `/api/design-systems/${encodeURIComponent(ds.id)}/publish/finish`, { headers: headersU, body: { version: '1.3.0' } });
       expect(finished).toMatchObject({ version: '1.3.0', adopted: false });

@@ -112,6 +112,19 @@ function migrate(db: SqliteDb): void {
       updated_at INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS workbench_fig_versions (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      req_id TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      source TEXT NOT NULL,
+      source_digest TEXT NOT NULL,
+      title TEXT NOT NULL,
+      document BLOB NOT NULL,
+      overrides TEXT NOT NULL,
+      PRIMARY KEY (project_id, req_id, revision)
+    );
+
     -- A project belongs to exactly ONE workspace, so project_id is the key.
     -- See collab/workspace-project-home.ts for the ruling and the repair path.
     CREATE TABLE IF NOT EXISTS workspace_projects (
@@ -1371,7 +1384,7 @@ export function listUnboundProjects(db: SqliteDb) {
          FROM projects p
          LEFT JOIN workspace_projects wp ON wp.project_id = p.id
         WHERE wp.project_id IS NULL
-          AND (p.metadata_json IS NULL OR json_extract(p.metadata_json, '$.kind') IS NOT 'design-system')
+          AND ${NOT_DESIGN_SYSTEM_ROW_SQL}
         ORDER BY p.updated_at DESC`,
     )
     .all() as DbRow[];
@@ -1427,6 +1440,7 @@ export function listWorkspaceProjects(db: SqliteDb, workspaceId: string) {
          FROM workspace_projects wp
          JOIN projects p ON p.id = wp.project_id
         WHERE wp.workspace_id = ?
+          AND ${NOT_DESIGN_SYSTEM_ROW_SQL}
         ORDER BY MAX(p.updated_at, wp.updated_at) DESC`,
     )
     .all(workspaceId) as DbRow[];

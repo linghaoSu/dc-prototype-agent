@@ -162,3 +162,4 @@ export * from './runtime/project-document-delivery.js';
 export * from './api/project-spec.js';
 export * from './runtime/project-spec.js';
 export * from './runtime/project-spec-render.js';
+export * from './api/fig-prototype.js';

@@ -34,6 +34,9 @@
     "typecheck": "pnpm --filter @open-design/contracts build && pnpm --filter @open-design/registry-protocol build && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit"
   },
   "dependencies": {
+    "@open-pencil/core": "0.18.0",
+    "@open-pencil/kiwi": "0.18.0",
+    "@open-pencil/scene-graph": "0.18.0",
     "@babel/parser": "7.29.3",
     "@ffmpeg-installer/ffmpeg": "1.1.0",
     "@modelcontextprotocol/sdk": "1.29.0",

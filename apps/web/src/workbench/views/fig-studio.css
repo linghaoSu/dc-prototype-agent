@@ -1,0 +1,269 @@
+.fig-studio {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  padding-top: 54px;
+  background: #151618;
+  color: #eee;
+  font:
+    13px/1.5 system-ui,
+    sans-serif;
+  color-scheme: dark;
+  --border: #35363a;
+  --panel: #1e1f22;
+  --lime: #d7fc72;
+  & * {
+    box-sizing: border-box;
+  }
+  & header,
+  & footer,
+  & nav,
+  & aside,
+  & article {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 12px;
+  }
+  & header,
+  & footer {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    z-index: 4;
+  }
+  & header {
+    inset: 0 0 auto;
+    height: 54px;
+    white-space: nowrap;
+  }
+  & footer {
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 5px 10px;
+    border-radius: 14px;
+    box-shadow: 0 8px 24px #0006;
+    white-space: nowrap;
+    z-index: 2;
+  }
+  & b {
+    margin-right: 16px;
+  }
+  & button,
+  & a,
+  & summary {
+    cursor: pointer;
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    border: none;
+    border-radius: 7px;
+    padding: 8px 11px;
+    font: inherit;
+    color: inherit;
+    background: none;
+    text-decoration: none;
+  }
+  & button:hover,
+  & summary:hover,
+  & a:hover {
+    background: #33353a;
+  }
+  & button.on,
+  & article button {
+    background: var(--lime);
+    color: #10110e;
+    font-weight: 600;
+  }
+  & button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  & button.active {
+    background: #413452;
+    color: #e6d9ff;
+  }
+  & button[role='alert'] {
+    position: absolute;
+    top: 62px;
+    left: 20%;
+    background: #783441;
+    z-index: 8;
+    max-width: 60%;
+  }
+  & nav,
+  & article {
+    position: absolute;
+    z-index: 5;
+    border-radius: 12px;
+    box-shadow: 0 12px 48px #0008;
+    overflow: auto;
+    max-height: 75vh;
+  }
+  & nav {
+    top: 50px;
+    width: 245px;
+    right: 80px;
+  }
+  & nav.fs-tree {
+    left: 14px;
+    top: 64px;
+  }
+  & nav button,
+  & nav a,
+  & aside button {
+    width: 100%;
+    text-align: left;
+  }
+  & article {
+    top: 45%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    padding: 28px;
+  }
+  & article button {
+    margin: 8px 10px 0 0;
+  }
+  & aside {
+    width: clamp(172px, 17vw, 260px);
+    overflow: auto;
+  }
+  & aside.fs-right {
+    width: clamp(230px, 21vw, 296px);
+    overflow-wrap: anywhere;
+  }
+  & h4,
+  & section {
+    border-top: 1px solid var(--border);
+    margin: 14px 0 6px;
+    padding: 12px 0;
+  }
+  & h4:first-child {
+    margin: 0;
+    border: none;
+  }
+  & small,
+  & p {
+    color: #aeb1b9;
+  }
+  & pre {
+    white-space: pre-wrap;
+    color: #cfb1ff;
+  }
+  & label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    white-space: nowrap;
+    color: #c7c8cf;
+    margin: 8px 0;
+  }
+  & aside input,
+  & textarea {
+    min-width: 0;
+    width: 100%;
+    background: #2b2d31;
+    border: 1px solid #404247;
+    color: white;
+    border-radius: 6px;
+    padding: 8px;
+    font: inherit;
+  }
+  & input[type='color'] {
+    padding: 2px;
+    width: 34px;
+  }
+  & textarea {
+    height: 92px;
+  }
+  & label + h4 + section {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    border: none;
+    padding: 0;
+  }
+  & main {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+    display: flex;
+    background: radial-gradient(#ffffff18 0.75px, transparent 1px) 0 0/16px 16px;
+    padding: 20px 24px 74px;
+  }
+  & .fs-spacer {
+    flex: 1;
+  }
+  & .fs-frame {
+    position: absolute;
+    transform-origin: 0 0;
+    width: 1040px;
+    height: 652px;
+    box-shadow: 0 12px 35px #0005;
+    background: #f2f5f9;
+    color-scheme: light;
+  }
+  & .fs-element {
+    display: flex;
+    align-items: center;
+    position: absolute;
+    user-select: none;
+    touch-action: none;
+  }
+  & .fs-element[style*='pointer']:hover,
+  & .fs-element.selected {
+    outline: 2px solid #9363ff;
+  }
+  & .fs-element i {
+    position: absolute;
+    right: -5px;
+    bottom: -5px;
+    width: 11px;
+    height: 11px;
+    border: 2px solid #9363ff;
+    background: white;
+    cursor: nwse-resize;
+    z-index: 1;
+  }
+  & .fs-frame button,
+  & .fs-frame input,
+  & .fs-frame select {
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: none;
+    width: 100%;
+    height: 100%;
+    padding: 0 12px;
+    justify-content: center;
+  }
+  & .fs-frame button:hover {
+    background: #0001;
+  }
+  & .fs-frame span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  & em {
+    position: absolute;
+    transform: translate(-50%, -100%);
+    background: #7146dc;
+    color: white;
+    padding: 4px 10px;
+    border-radius: 18px 18px 18px 0;
+  }
+  @media (max-width: 900px) {
+    & header b {
+      display: none;
+    }
+    & header button {
+      padding: 7px;
+    }
+    & header > button:first-of-type {
+      max-width: 140px;
+      overflow: hidden;
+    }
+  }
+}

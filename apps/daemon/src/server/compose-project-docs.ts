@@ -329,6 +329,7 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
       : {}),
   });
   registerProjectWorkbenchRoutes(host.app, {
+    ...(requirementsFeishu ? { figFeishu: (req, res) => createRequirementsFeishuDeps(req, res, requirementsFeishu) } : {}),
     ...projectCaptureRouteDeps,
     requirementsDoc: requirementsDocService,
     multiUser: host.multiUser,

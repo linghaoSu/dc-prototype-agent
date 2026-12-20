@@ -103,6 +103,8 @@ function shouldUseLegacyShell(pathname: string, search: string): boolean {
 // F12b: on a multi-user daemon the gate holds the SPA back until `/api/auth/me`
 // reports a principal (hot session expiry, `principal: null` at boot, hub 503).
 // Local mode passes straight through.
+const FigStudio = dynamic(() => import('../../src/workbench/views/FigStudio'), { ssr: false, loading: AppLoading });
+
 export function ClientApp() {
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => {
@@ -116,6 +118,10 @@ export function ClientApp() {
   const { pathname, search } = window.location;
   const shareToken = parseWorkbenchShareToken(pathname);
   if (shareToken) return <SharedWorkbenchView key={shareToken} token={shareToken} />;
+  const params = new URLSearchParams(search);
+  const project = params.get('figProject');
+  const req = params.get('figRequirement');
+  if (project && req) return <LoginGate><FigStudio project={project} req={req} review={params.get('figReview')} /></LoginGate>;
   const useLegacy = shouldUseLegacyShell(pathname, search);
   return (
     <LoginGate>

@@ -1,6 +1,9 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+// @vitest-environment jsdom
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 import { DocumentMarkdownBody } from '../../src/workbench/components/DocumentMarkdownBody';
+
+afterEach(cleanup);
 
 describe('DocumentMarkdownBody', () => {
   it('renders Feishu merged-cell HTML tables as real table elements with rowSpan and colSpan', () => {

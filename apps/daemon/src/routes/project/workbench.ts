@@ -56,6 +56,7 @@ import {
 
 export interface RegisterProjectWorkbenchRoutesDeps extends ProjectCaptureRouteAuthorityDeps {
   requirementsDoc: RequirementsDocService;
+  figFeishu?: (req: Request, res: Response) => import('../../services/requirements-doc/index.js').RequirementsFeishuDeps;
   multiUser: boolean;
   emitProjectEvent?: (projectId: string, payload: Record<string, unknown>) => unknown;
   callerDisplayName?: (req: Request) => string | null;
@@ -141,6 +142,28 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
       return failure(res, error);
     }
   };
+
+  const figPath = '/api/projects/:id/requirements/:reqId/fig';
+  app.get(figPath, handle('read', async (req, res, context) => {
+    const info = await ctx.requirementsDoc.feishuContext(context);
+    const { figStore } = await import('../../services/fig-prototype/store.js');
+    const document = await figStore(ctx.db, context.projectId, info.reqId).read(
+      req.query.revision === undefined ? undefined : Number(req.query.revision),
+    );
+    return res.json({ document, linked: Boolean(info.binding) });
+  }, { reqScoped: true }));
+
+  app.post(figPath, handle('writeFiles', async (req, res, context) => {
+    const info = await ctx.requirementsDoc.feishuContext(context);
+    const { figStore } = await import('../../services/fig-prototype/store.js');
+    const document = await figStore(ctx.db, context.projectId, info.reqId).save(req.body, async (source) => {
+      if (source === 'draft') return { title: info.title, markdown: info.working ?? '' };
+      if (!info.binding || !ctx.figFeishu) throw new RequirementsDocError('BAD_REQUEST', 400, 'Feishu document is not connected');
+      const remote = await ctx.figFeishu(req, res).readDoc(info.binding.nodeToken || info.binding.docToken);
+      return { title: info.title, markdown: remote.markdown };
+    });
+    return res.json({ document, linked: Boolean(info.binding) });
+  }, { reqScoped: true }));
 
   // ---- Feature Groups ----
 

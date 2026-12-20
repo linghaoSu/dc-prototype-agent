@@ -38,6 +38,7 @@ export interface DocumentStageProps {
   onToggleDiffView?: () => void;
   onOpenReview?: () => void;
   onAiCompletePrd?: (missingKeys: PrdCheckKey[]) => void;
+  figHref?: string;
   onGeneratePrototype?: () => void;
   generatePrototypeBusy?: boolean;
   onToggleReference?: (refId: string) => void;
@@ -90,6 +91,7 @@ export function DocumentStage({
   onToggleDiffView,
   onOpenReview,
   onAiCompletePrd,
+  figHref,
   onGeneratePrototype,
   generatePrototypeBusy = false,
   onToggleReference,
@@ -294,10 +296,13 @@ export function DocumentStage({
                 <span>{locale === 'en' ? 'Review & Lock' : '去评审并锁定'}</span>
               </button>
             )}
+            {figHref && <a className="wb-btn-ai-inline" target="_blank" rel="noopener" href={figHref}>
+              {locale === 'en' ? 'FIG prototype' : 'FIG 交互原型'}
+            </a>}
             {onGeneratePrototype && (
               <button
                 type="button"
-                className="wb-btn-ai-inline"
+                className="wb-btn wb-btn-sm"
                 disabled={generatePrototypeBusy}
                 onClick={() => onGeneratePrototype()}
               >
@@ -307,7 +312,7 @@ export function DocumentStage({
                     : '正在生成原型…'
                   : locale === 'en'
                     ? 'Generate Prototype'
-                    : '基于文档生成原型'}
+                    : '生成 HTML'}
               </button>
             )}
             <button
