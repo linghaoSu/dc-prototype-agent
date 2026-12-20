@@ -156,7 +156,7 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
   const figPath = '/api/projects/:id/requirements/:reqId/fig';
   app.get(figPath, handle('read', async (req, res, context) => {
     const { figStore } = await import('../../services/fig-prototype/store.js');
-    const document = await figStore(ctx.db, context.projectId, String(req.params.reqId)).read(
+    const document = await figStore(ctx.db, context.projectId, String(req.params.reqId), req.query.screen).read(
       req.query.revision === undefined ? undefined : Number(req.query.revision),
     );
     const info = req.query.revision === undefined ? await figSource(context) : null;
@@ -167,7 +167,7 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
   app.post(figPath, handle('writeFiles', async (req, res, context) => {
     const { figStore } = await import('../../services/fig-prototype/store.js');
     const info = await figSource(context);
-    const document = await figStore(ctx.db, context.projectId, String(req.params.reqId)).save(req.body, async (source) => {
+    const document = await figStore(ctx.db, context.projectId, String(req.params.reqId), req.query.screen).save(req.body, async (source) => {
       if (!info) throw new RequirementsDocError('REQ_NOT_FOUND', 404, 'Source not available on your line');
       if (source === 'draft') return { title: info.title, markdown: info.working ?? '' };
       if (!info.binding || !ctx.figFeishu) throw new RequirementsDocError('BAD_REQUEST', 400, 'Feishu document is not connected');

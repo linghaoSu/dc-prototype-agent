@@ -1,3 +1,4 @@
+import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { setInstanceOverride } from '@open-pencil/scene-graph/instances/overrides';
 import type { FigElement, FigScreen } from '@open-design/contracts';
 import { SceneGraph, type SceneNode, type Fill } from '@open-pencil/scene-graph';
@@ -47,9 +48,64 @@ export async function encode(screens: FigScreen[]): Promise<Buffer> {
       width: screen.width,
       height: screen.height,
       fills: paints('#f2f5f9'),
-      pluginData: meta({ id: screen.id }),
+      pluginData: meta({ id: screen.id, screen: screen.id }),
     });
+    // Keep element ids stable, but model actual containment in the native scene.
+    // A row frame owns both its label and its control. Positions in the
+    // interaction projection remain relative to the screen.
+    const containers = new Map<string, { id: string; x: number; y: number }>();
+    const root = { id: frame.id, x: 0, y: 0 };
+    const section = (name: string, members: FigElement[], parent = root) => {
+      let group = containers.get(name);
+      if (group) return group;
+      const x = Math.min(...members.map((m) => m.x));
+      const y = Math.min(...members.map((m) => m.y));
+      const box = graph.createNode('FRAME', parent.id, {
+        name,
+        x: x - parent.x,
+        y: y - parent.y,
+        fills: [],
+        clipsContent: false,
+        width: Math.max(...members.map((m) => m.x + m.width)) - x,
+        height: Math.max(...members.map((m) => m.y + m.height)) - y,
+      });
+      group = { id: box.id, x, y };
+      containers.set(name, group);
+      return group;
+    };
+    const keyOf = (e: FigElement) => e.id.slice(screen.id.length + 1);
     for (const element of screen.elements) {
+      const part = keyOf(element);
+      const content = containers.get('body') ?? root;
+      const pair = part.match(/^(?:label|field)-(.+)$/)?.[1];
+      const row = part.match(/^(?:row|status|open)(\d+)$/)?.[1];
+      let parent = root;
+      if (element.parent) parent = containers.get(element.parent) ?? root;
+      else if (part === 'product') parent = containers.get('bar') ?? root;
+      else if (pair)
+        parent = section(
+          pair,
+          screen.elements.filter((e) => ['label-' + pair, 'field-' + pair].includes(keyOf(e))),
+          content,
+        );
+      else if (row)
+        parent = section(
+          '行 ' + (Number(row) + 1),
+          screen.elements.filter((e) => ['row' + row, 'status' + row, 'open' + row].includes(keyOf(e))),
+          content,
+        );
+      else if (part.startsWith('column'))
+        parent = section(
+          '表头',
+          screen.elements.filter((e) => keyOf(e).startsWith('column')),
+          content,
+        );
+      else if (part === 'filter' || part.startsWith('detail')) parent = content;
+      else if (part === 'back' || part === 'submit')
+        parent = section(
+          '操作栏',
+          screen.elements.filter((e) => ['back', 'submit'].includes(keyOf(e))),
+        );
       const { x, y, width, height, fill, radius, text, fontSize, fontWeight, color: ink, ...binding } = element;
       const appearance = { width, height, cornerRadius: radius, fills: paints(fill) };
       function addLabel(node: SceneNode) {
@@ -97,16 +153,26 @@ export async function encode(screens: FigScreen[]): Promise<Buffer> {
           master = component.id;
           masters.set(key, master);
         }
-        const instance = graph.createInstance(master, frame.id);
+        const instance = graph.createInstance(master, parent.id);
         if (!instance) throw new Error('Cannot instantiate component');
         node = instance;
-      } else node = graph.createNode('FRAME', frame.id, appearance);
-      graph.updateNode(node.id, { ...appearance, x, y, name: element.name, pluginData: meta(binding) });
+      } else node = graph.createNode('FRAME', parent.id, appearance);
+      graph.updateNode(node.id, {
+        ...appearance,
+        x: x - parent.x,
+        y: y - parent.y,
+        clipsContent: false,
+        name: element.name,
+        pluginData: meta(binding),
+      });
+      if (element.kind === 'panel')
+        containers.set(element.id.startsWith('dom/') ? element.id : part, { id: node.id, x, y });
       if (!element.component) addLabel(node);
       else {
         const child = graph.getChildren(node.id)[0];
         if (child && child.text !== text) {
-          graph.updateNode(child.id, { text });
+          graph.updateNode(child.id, { text, name: text.slice(0, 72) });
+          setInstanceOverride(node.instanceOverrides, node.id, child.id, 'name', text.slice(0, 72));
           setInstanceOverride(node.instanceOverrides, node.id, child.id, 'text', text);
         }
       }
@@ -115,38 +181,89 @@ export async function encode(screens: FigScreen[]): Promise<Buffer> {
   return Buffer.from(await exportFigFile(graph));
 }
 
-/** Only decode bytes authored by this service. No untrusted archive upload. */
+function bound(node: SceneNode) {
+  return node.pluginData.some((p) => p.pluginId === pluginId && p.key === 'prototype');
+}
+
 export async function decode(bytes: Buffer): Promise<FigScreen[]> {
   await initCodec();
   const graph = await parseFigFile(Uint8Array.from(bytes).buffer);
-  const page = graph.getPages().find((p) => p.name === 'Prototype');
+  const page = graph.getPages().find((p) => graph.getChildren(p.id).some((n) => n.type === 'FRAME' && bound(n)));
   if (!page) throw new Error('Missing FIG page');
-  return graph.getChildren(page.id).map((frame) => {
-    const { name, width, height } = frame;
-    return {
-      id: data<{ id: string }>(frame).id,
-      name,
-      width,
-      height,
-      elements: graph.getChildren(frame.id).map((node) => {
-        const binding = data<FigElement>(node);
-        const label = graph.getChildren(node.id).find((c) => c.type === 'TEXT');
-        if (binding.component && (!node.componentId || graph.getNode(node.componentId)?.type !== 'COMPONENT'))
-          throw new Error('Broken component reference');
-        return {
-          ...binding,
-          x: node.x,
-          y: node.y,
-          width: node.width,
-          height: node.height,
-          radius: node.cornerRadius,
-          fill: color(node),
-          text: label?.text ?? '',
-          fontSize: label?.fontSize ?? 14,
-          fontWeight: label?.fontWeight ?? 400,
-          color: label ? color(label) : '#293141',
-        };
-      }),
-    };
+  return graph
+    .getChildren(page.id)
+    .filter((frame) => frame.type === 'FRAME' && bound(frame))
+    .map((frame) => {
+      const elements: FigElement[] = [];
+      function visit(parent: SceneNode, dx: number, dy: number, depth: number) {
+        if (depth > 64) throw Error('Excessive frame nesting');
+        for (const node of graph.getChildren(parent.id)) {
+          const x = dx + node.x,
+            y = dy + node.y;
+          if (!bound(node)) {
+            if (node.type !== 'TEXT') visit(node, x, y, depth + 1);
+            continue;
+          }
+          const binding = data<FigElement>(node);
+          const label = graph.getChildren(node.id).find((c) => c.type === 'TEXT');
+          if (binding.component && (!node.componentId || graph.getNode(node.componentId)?.type !== 'COMPONENT'))
+            throw new Error('Broken component reference');
+          elements.push({
+            ...binding,
+            x,
+            y,
+            width: node.width,
+            height: node.height,
+            radius: node.cornerRadius,
+            fill: color(node),
+            text: label?.text ?? '',
+            fontSize: label?.fontSize ?? 14,
+            fontWeight: label?.fontWeight ?? 400,
+            color: label ? color(label) : '#293141',
+          });
+          if (binding.kind === 'panel') visit(node, x, y, depth + 1);
+        }
+      }
+      visit(frame, 0, 0, 0);
+      return {
+        id: data<{ id: string }>(frame).id,
+        name: frame.name,
+        width: frame.width,
+        height: frame.height,
+        elements,
+      };
+    });
+}
+
+// Parse user-provided archives off the daemon's event loop. Only the validated
+// interaction projection is read on subsequent version requests.
+if (parentPort && workerData?.job === 'read-loom-fig') {
+  void decode(Buffer.from(workerData.bytes)).then(
+    (screens) => parentPort!.postMessage(screens),
+    () => parentPort!.postMessage(null),
+  );
+}
+
+export function readNative(bytes: Buffer): Promise<FigScreen[]> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: { job: 'read-loom-fig', bytes },
+      execArgv: [],
+      resourceLimits: { maxOldGenerationSizeMb: 192 },
+    });
+    const timer = setTimeout(() => {
+      void worker.terminate();
+    }, 10000);
+    worker.once('message', (screens) => {
+      clearTimeout(timer);
+      void worker.terminate();
+      if (Array.isArray(screens)) resolve(screens);
+      else reject(Error('Invalid FIG'));
+    });
+    worker.once('error', reject);
+    worker.once('exit', () => {
+      clearTimeout(timer);
+      reject(Error('FIG reader exited'));
+    });
   });
 }

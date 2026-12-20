@@ -23,6 +23,30 @@ afterEach(() => {
 });
 
 describe('LiveShareLinkModal and SharedWorkbenchView version modes', () => {
+  it('explains why a public draft preview is blocked and offers team sharing without publishing', async () => {
+    vi.spyOn(shareProvider, 'listWorkbenchShareLinks').mockResolvedValue({ shareLinks: [] });
+    const create = vi.spyOn(shareProvider, 'createWorkbenchShareLink').mockRejectedValue(new Error('offline'));
+    const review = vi.fn();
+    render(<LiveShareLinkModal projectId="p" reqId="req" screenId="tests.html" title="Tests"
+      screens={[{ id: 'tests.html', name: { zh: '测试', en: 'Tests' } }]} screenStatus="ready"
+      versions={[]} locale="en" refreshKey={0} onClose={vi.fn()} onReview={review} />);
+    const submit = screen.getByRole('button', { name: 'Create link' }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    const choosePublic = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Access' }));
+      fireEvent.click(screen.getByRole('option', { name: 'Public link' }));
+    };
+    choosePublic();
+    expect(submit.disabled).toBe(true);
+    expect(screen.getByRole('status').textContent).toContain('No confirmed version');
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to team sharing' }));
+    expect(submit.disabled).toBe(false);
+    expect(create).not.toHaveBeenCalled();
+    choosePublic();
+    fireEvent.click(screen.getByRole('button', { name: 'Go to Review' }));
+    expect(review).toHaveBeenCalledOnce();
+  });
+
   it('lets users switch between 始终最新 and 锁定版本 (with specific confirmed version) and labels existing links', async () => {
     const existingLatest: ShareLinkDto = {
       id: 'shr-1',

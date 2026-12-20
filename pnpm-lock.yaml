@@ -236,6 +236,9 @@ importers:
       '@open-design/sidecar-proto':
         specifier: workspace:*
         version: link:../../packages/sidecar-proto
+      '@open-pencil/embed':
+        specifier: 0.19.0-beta.1
+        version: 0.19.0-beta.1(typescript@5.9.3)
       '@xterm/addon-fit':
         specifier: 0.10.0
         version: 0.10.0(@xterm/xterm@5.5.0)
@@ -2341,6 +2344,9 @@ packages:
   '@open-pencil/drawio@0.18.0':
     resolution: {integrity: sha512-riL+xfamHrnqT5XF9eRk6ywe75h0CWu8t6QBDxAbi6XubiKjgChcRwALhG5UOTsNVlffjLvH+3QUlxvFkPCDUg==}
 
+  '@open-pencil/embed@0.19.0-beta.1':
+    resolution: {integrity: sha512-Ko2WB7ElUftEpfKOu2GkidO70ZzgItzhAxiPF4M9ldVacl2yp6IrVstjD2sl5xuM6JpirgW5nvRrQW9FErtuvQ==}
+
   '@open-pencil/emit@0.18.0':
     resolution: {integrity: sha512-0f7Alf9XiSl6T5nHtFPxnZGG/NqTzjpJJtkVs4H1NAktNPrRxPJBA27Zb0eLR5WeQDWlUFzghh/rR5qMnAyfYA==}
 
@@ -2376,6 +2382,9 @@ packages:
 
   '@open-pencil/std@0.18.0':
     resolution: {integrity: sha512-I0M2eFgF2nZRL3gsgqPZyL/roBECAVazO3gopsCo80/dxAPqzqrNKvvyc0yi9xlDvmU4c//IomqpgBar4yiXaw==}
+
+  '@open-pencil/std@0.19.0-nightly.20261219':
+    resolution: {integrity: sha512-uGi+cgKKRWG4zzb0veoPQqe6z9nxrDlaD/lHCOTwRe+CvUopZHjcE3u5xpjU9ZOgNwMGPwQ9rSE4CiTB2AXt0A==}
 
   '@open-pencil/taffy@0.18.0':
     resolution: {integrity: sha512-e2sjHIM91nA1NOZDe9LtOF7dmuS3Sfe6d4C66RZaICRceOlfEh0bzEpq4dKusVUyl9e1d8lFcPWD3G++k3koMQ==}
@@ -7822,6 +7831,14 @@ snapshots:
       image-size: 2.4.0
       js-base64: 3.9.11
 
+  '@open-pencil/embed@0.19.0-beta.1(typescript@5.9.3)':
+    dependencies:
+      '@open-pencil/std': 0.19.0-nightly.20261219
+      ufo: 1.6.4
+      valibot: 1.6.0(typescript@5.9.3)
+    transitivePeerDependencies:
+      - typescript
+
   '@open-pencil/emit@0.18.0':
     dependencies:
       '@sveltejs/acorn-typescript': 1.0.13(acorn@8.19.2)
@@ -7907,6 +7924,8 @@ snapshots:
       - typescript
 
   '@open-pencil/std@0.18.0': {}
+
+  '@open-pencil/std@0.19.0-nightly.20261219': {}
 
   '@open-pencil/taffy@0.18.0': {}
 

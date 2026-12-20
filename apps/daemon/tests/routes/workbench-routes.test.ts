@@ -871,4 +871,41 @@ it('round trips editable FIG, checks source, isolates versions and refuses stale
   expect((await reqJson('POST', pins, { ...pin, screenId: 'fig/9/missing' })).status).toBe(404);
   expect((await reqJson('POST', pins, pin)).body.pin.body).toBe('review');
   expect((await post({ ...gen, expected: 4 })).status).toBe(404);
+  const native = { action: 'native', expected: 4, fileBase64: regenerated.body.document.fileBase64 };
+  expect((await post({ ...native, fileBase64: 'UEsDBAAA' })).status).toBe(400);
+  const saved = await post(native);
+  expect(saved.status).toBe(200);
+  expect(saved.body.document.screens).toEqual(regenerated.body.document.screens);
+  expect((await reqJson('GET', url)).body.document.fileBase64).toBe(native.fileBase64);
+  expect((await post(native)).status).toBe(409);
+});
+
+it('keeps measured FIG revisions scoped to the selected prototype page', async () => {
+  const { projectId, requirementsDoc, reqJson } = await setupHarness();
+  await requirementsDoc.create(
+    { projectId, metadata: null, actor: null, workspace: null },
+    { id: 'orders', title: 'Orders', content: '# Orders' },
+  );
+  const url = '/api/projects/' + projectId + '/requirements/orders/fig';
+  const page = url + '?screen=orders.html';
+  const layer = {
+    id: 'dom/title', name: 'Orders', kind: 'text', text: 'Orders',
+    x: 1250, y: 15, width: 120, height: 24, fontSize: 14, fontWeight: 400,
+    radius: 0, fill: 'transparent', color: '#123456',
+  };
+  const capture = (elements: unknown[]) => reqJson('POST', page, {
+    action: 'capture', expected: 0, screen: { width: 1440, height: 900, elements },
+  });
+  expect((await capture([layer, layer])).status).toBe(400);
+  expect((await capture([{ ...layer, parent: layer.id }])).status).toBe(400);
+  const created = await capture([{ ...layer, component: 'unknown', action: 'submit' }]);
+  expect(created.status).toBe(200);
+  const doc = created.body.document;
+  expect(doc.screens[0].elements).toEqual([layer]);
+  expect(doc.screens[0].name).toBe('orders.html');
+  expect((await capture([layer])).status).toBe(409);
+  const native = await reqJson('POST', page, {action:'native',expected:1,fileBase64:doc.fileBase64});
+  expect(native.body.document.revision).toBe(2);
+  expect((await reqJson('GET',url)).body.document).toBeNull();
+  expect((await reqJson('GET',url+'?screen=other.html')).body.document).toBeNull();
 });

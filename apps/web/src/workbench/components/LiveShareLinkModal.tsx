@@ -21,6 +21,7 @@ interface LiveShareLinkModalProps {
   title: string;
   locale: WorkbenchLocale;
   refreshKey: number;
+  onReview?: () => void;
   onClose: () => void;
 }
 
@@ -47,6 +48,7 @@ export function LiveShareLinkModal({
   title,
   locale,
   refreshKey,
+  onReview,
   onClose,
 }: LiveShareLinkModalProps) {
   const isZh = locale === 'zh';
@@ -232,17 +234,10 @@ export function LiveShareLinkModal({
             </button>
           </div>
         </div>
-        {versionMode === 'locked' && (
+        {versionMode === 'locked' && !missingConfirmedForPublic && (
           reqId ? (
             <div className="wb-modal-field">
               <span>{lockedTargetLabel}</span>
-              {missingConfirmedForPublic ? (
-                <p className="wb-modal-hint">
-                  {isZh
-                    ? '公开锁定链接需要先在评审页锁定至少一个已确认版本（v1/v2…）。'
-                    : 'Confirm at least one requirement version before locking a public share link.'}
-                </p>
-              ) : (
                 <WorkbenchDropdown
                   ariaLabel={lockedTargetLabel}
                   value={access === 'public' && lockedTarget === CURRENT_SNAPSHOT && latestConfirmedVersion !== undefined
@@ -263,7 +258,6 @@ export function LiveShareLinkModal({
                     })),
                   ]}
                 />
-              )}
             </div>
           ) : (
             <p className="wb-modal-hint">
@@ -273,13 +267,30 @@ export function LiveShareLinkModal({
         )}
         {access === 'public' && (
           <div className="wb-modal-field">
-            <label>
+            <label className="wb-share-preview">
               <input type="checkbox"
                 checked={versionMode === 'locked' ? true : publishPreview}
                 disabled={pending || versionMode === 'locked'}
                 onChange={(event) => setPublishPreview(event.target.checked)} />{' '}
               {isZh ? '附上公开预览（仅已确认需求与原型资源）' : 'Include public preview (confirmed requirement & prototype assets)'}
             </label>
+            {missingConfirmedForPublic ? (
+              <div className="wb-share-guidance">
+                <p role="status" id="wb-share-reason">
+                  {isZh
+                    ? '此需求尚无已确认版本。公开预览前，请先在评审中确认需求。项目成员可以直接查看草稿。'
+                    : 'No confirmed version yet. Confirm the requirement in Review before sharing a public preview. Project members can view the draft now.'}
+                </p>
+                <button type="button" className="wb-btn wb-btn-sm" disabled={pending}
+                  onClick={() => { handleAccessChange('team'); setLockedTarget(CURRENT_SNAPSHOT); }}>
+                  {isZh ? '改为团队分享' : 'Switch to team sharing'}
+                </button>
+                {onReview && <button type="button" className="wb-btn wb-btn-sm" disabled={pending}
+                  onClick={() => { onClose(); onReview(); }}>
+                  {isZh ? '去评审确认' : 'Go to Review'}
+                </button>}
+              </div>
+            ) : (
             <p className="wb-modal-hint">
               {versionMode === 'locked'
                 ? (isZh ? '锁定模式下将凝固所选已确认版本及原型静态资源，持有链接的人都能查看。'
@@ -290,6 +301,7 @@ export function LiveShareLinkModal({
                   : (isZh ? '关闭时仅暴露项目基本元信息，不包含需求正文与原型预览。'
                     : 'When unchecked, only project metadata is exposed without requirement text or prototype preview.')}
             </p>
+            )}
           </div>
         )}
         <div className="wb-modal-field">
@@ -355,6 +367,7 @@ export function LiveShareLinkModal({
                 {isZh ? '撤销链接' : 'Revoke link'}
               </button> : <span />}
               <button type="button" className="wb-btn wb-btn--primary" onClick={createLink}
+                aria-describedby={missingConfirmedForPublic ? "wb-share-reason" : undefined}
                 disabled={pending || links === null || !scopeSelected || missingConfirmedForPublic}>
                 {isZh ? '创建链接' : 'Create link'}
               </button>

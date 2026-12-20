@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { readWorkbenchPinAnchor, type WorkbenchPinAnchorDto } from '@open-design/contracts';
+import { readWorkbenchPinAnchor, type FigChange, type FigScreen, type WorkbenchPinAnchorDto } from '@open-design/contracts';
 
 interface PinGeometry {
   id: string;
@@ -58,6 +58,21 @@ export function useWorkbenchPinGeometry(
   const [positions, setPositions] = useState<{ frameKey: string | null; values: Map<string, Point> } | null>(null);
   const serial = useRef(0);
   const channel = useRef<MessagePort | null>(null);
+  type Snapshot = { file: string; screen: FigScreen };
+  const snapshot = useRef<{ request: number; finish: (value: Snapshot) => void } | null>(null);
+  const [connection, setConnection] = useState(0);
+  const capture = useCallback(() => new Promise<Snapshot>((resolve, reject) => {
+    const request = ++serial.current;
+    const timer = window.setTimeout(() => {
+      if (snapshot.current?.request === request) snapshot.current = null;
+      reject(Error('读取页面超时，请重新加载预览'));
+    }, 8000);
+    snapshot.current = { request, finish: (value) => { window.clearTimeout(timer); resolve(value); } };
+    channel.current?.postMessage({ type: 'od:fig-capture', nonce, request });
+  }), [nonce]);
+  const project = useCallback((changes: FigChange[]) => {
+    if (changes.length) channel.current?.postMessage({ type: 'od:fig-project', nonce, changes });
+  }, [nonce]);
   const [readyFrame, setReadyFrame] = useState<string | null>(null);
   const placement = useRef<{
     request: number;
@@ -125,6 +140,11 @@ export function useWorkbenchPinGeometry(
     function receiveGeometry(event: MessageEvent) {
       const data = event.data;
       if (data?.nonce !== nonce) return;
+      if (data.type === 'od:fig-page' && snapshot.current && snapshot.current.request===data.request) {
+        snapshot.current.finish(data);
+        snapshot.current = null;
+        return;
+      }
       if (data?.type === 'od:workbench-pin-point' && placement.current?.request === data.request) {
         const current = placement.current;
         if (!current) return;
@@ -159,6 +179,7 @@ export function useWorkbenchPinGeometry(
       };
       channel.current = requested;
       setReadyFrame(nonce);
+      setConnection((value) => value + 1);
       sync();
     }
     window.addEventListener('message', connect);
@@ -193,5 +214,5 @@ export function useWorkbenchPinGeometry(
     return positions && positions.frameKey === frameKey ? positions.values.get(pin.id) : undefined;
   }
 
-  return { frame, frameUrl: frameKey, load, place, pointFor, cancelPendingPlacement, ready: nonce !== null && readyFrame === nonce };
+  return { capture, project, connection, frame, frameUrl: frameKey, load, place, pointFor, cancelPendingPlacement, ready: nonce !== null && readyFrame === nonce };
 }

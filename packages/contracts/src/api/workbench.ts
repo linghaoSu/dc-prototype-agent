@@ -301,6 +301,8 @@ export interface ShareLinkResponse {
 }
 
 export interface ShareLinkResolveResponse {
+  /** Visual overrides for the selected page of a live team link only. */
+  previewChanges?: import('./fig-prototype.js').FigChange[];
   shareLink: ShareLinkDto;
   project: { id: string; name: string };
   requirement: RequirementSummary | null;

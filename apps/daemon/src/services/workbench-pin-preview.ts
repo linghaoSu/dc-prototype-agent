@@ -166,10 +166,91 @@ const PIN_PREVIEW_BRIDGE = String.raw`
     });
   }
 
+  // Capture layout inside the opaque preview. Only numeric geometry, colors
+  // and visible text cross the private channel, never scripts or form values.
+  const bindings = new Map();
+  const rgb = value => {
+    const parts = value.match(/[\d.]+/g);
+    if (!parts || parts.length < 3 || parts[3] === '0') return 'transparent';
+    return '#' + parts.slice(0,3).map(x => Math.min(255,Math.round(+x)).toString(16).padStart(2,'0')).join('');
+  };
+  function capture() {
+    bindings.clear();
+    const elements = [];
+    const px = (n,min,max) => Math.max(min,Math.min(max,Math.round(parseFloat(n)||0)));
+    const key = value => {
+      let hash=2166136261;
+      for(const c of value) hash=Math.imul(hash^c.charCodeAt(0),16777619);
+      return 'dom/'+(hash>>>0).toString(36);
+    };
+    function visit(el,parent,path,depth) {
+      if (depth>44 || elements.length>3000 || el.matches('script,style,noscript,iframe,template,[role=alert],[data-od-highlight-overlay],input[type=password]')) return;
+      const style=getComputedStyle(el);
+      if (style.display==='none'||style.visibility==='hidden'||style.opacity==='0') return;
+      const box=el.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      const fontSize=px(style.fontSize,8,72);
+      const fontWeight=px(style.fontWeight,100,900);
+      const color=rgb(style.color);
+      function add(kind,rect,text,name,suffix,target,owner) {
+        const id=key(path+suffix);
+        const layer={id,parent:owner,kind,name:name.slice(0,120),text:text.slice(0,4096),
+          x:Math.round(rect.left+scrollX),y:Math.round(rect.top+scrollY),
+          width:px(rect.width,1,16384),height:px(rect.height,1,16384),fontSize,fontWeight,color,
+          radius:suffix?0:px(style.borderRadius,0,200),fill:suffix?'transparent':rgb(style.backgroundColor)};
+        elements.push(layer);
+        bindings.set(id,{el,target,layer});
+        return id;
+      }
+      const control=el.matches('button,a.btn,[role=button]')?'button':el.matches('input,textarea')?'input':el.matches('select')?'select':'';
+      const label=control==='input'?el.placeholder||'':control==='select'?el.selectedOptions[0]?.text||'':control?el.innerText.trim():'';
+      const title=label||el.getAttribute('aria-label')||el.getAttribute('title')||el.id||el.classList[0]||tag(el);
+      const id=add(control||'panel',box,label,title,'',el,parent);
+      if(control) return;
+      Array.from(el.childNodes).forEach((child,i)=>{
+        if(child.nodeType===1) visit(child,id,path+'-'+i+'-'+tag(child),depth+1);
+        else if(child.nodeType===3&&child.textContent.trim()){
+          const range=document.createRange();
+          range.selectNodeContents(child);
+          const rect=range.getBoundingClientRect();
+          const text=child.textContent.trim();
+          if(rect.width&&rect.height)add('text',rect,text,text,'-t'+i,child,id);
+        }
+      });
+    }
+    visit(document.body,undefined,'body',0);
+    return {width:innerWidth,height:Math.max(innerHeight,document.documentElement.scrollHeight),elements};
+  }
+  function project(changes) {
+    if (!bindings.size) capture();
+    for(const change of changes){
+      const b=bindings.get(change.id);
+      if(!b || !b.el.isConnected) continue;
+      const a=change.attributes, el=b.el, initial=b.layer;
+      if(a.text!==undefined){
+        if(b.target.nodeType===3)b.target.textContent=a.text;
+        else if(initial.kind==='input')el.placeholder=a.text;
+        else if(initial.kind==='button'){
+          const text=Array.from(el.childNodes).find(n=>n.nodeType===3&&n.textContent.trim());
+          if(text)text.textContent=a.text;
+          else if(el.children.length===1&&!el.children[0].children.length)el.children[0].textContent=a.text;
+        }
+      }
+      for(const [field,css] of Object.entries({fill:'background-color',color:'color',radius:'border-radius',width:'width',height:'height',fontSize:'font-size',fontWeight:'font-weight'})){
+        const v=a[field];
+        if(v!==undefined)el.style.setProperty(css,typeof v==='number'&&field!=='fontWeight'?v+'px':String(v),'important');
+      }
+      if(a.x!==undefined||a.y!==undefined)el.style.translate=((a.x??initial.x)-initial.x)+'px '+((a.y??initial.y)-initial.y)+'px';
+    }
+  }
   function receive(event) {
     const data = event.data;
     if (data?.nonce !== nonce) return;
-    if (data.type === 'od:workbench-pin-track' && Array.isArray(data.anchors)) {
+    if (data.type === 'od:fig-capture') {
+      send({type:'od:fig-page',request:data.request,screen:capture(),file:decodeURIComponent(location.pathname.split('/').pop())});
+    } else if (data.type === 'od:fig-project' && Array.isArray(data.changes)) {
+      project(data.changes);
+    } else if (data.type === 'od:workbench-pin-track' && Array.isArray(data.anchors)) {
       anchors = data.anchors.slice(0, 500);
       report();
     } else if (data?.type === 'od:workbench-pin-place' && Number.isFinite(data.x) && Number.isFinite(data.y)) {

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { DESIGN_LOOM_PRODUCT, type ShareLinkResolveResponse } from '@open-design/contracts';
+import { createWorkbenchPin } from '../../providers/workbench-pins';
+import { LivePendingPinPopover } from '../components/LivePrototypeStage';
+import { DESIGN_LOOM_PRODUCT, type WorkbenchPinAnchorDto, type ShareLinkResolveResponse } from '@open-design/contracts';
 import { resolveWorkbenchShareLink, WorkbenchShareError } from '../../providers/workbench-share';
 import { loginRedirectUrl } from '../../runtime/auth/principal-gate';
 import { loadPersistedWorkbenchPrefs, savePersistedWorkbenchPrefs } from '../checkpoint-store';
@@ -60,8 +62,34 @@ function SharedRequirement({ share, locale }: { share: ShareLinkResolveResponse;
 function SharedPrototype({ share, locale }: { share: ShareLinkResolveResponse; locale: WorkbenchLocale }) {
   const [pinId, setPinId] = useState<string | null>(null);
   const isZh = locale === 'zh';
-  const pins = share.pins ?? [];
-  const geometry = useWorkbenchPinGeometry(share.previewUrl, pins, pins.length > 0 ? share.shareLink.id : null);
+  const [pins, setPins] = useState(share.pins ?? []);
+  const [placing, setPlacing] = useState(false);
+  const [draft, setDraft] = useState<{ xPct: number; yPct: number; anchor: WorkbenchPinAnchorDto }>();
+  const [failure, setFailure] = useState('');
+  const { reqId, access, versionMode } = share.shareLink;
+  const screenId = share.selectedPage;
+  const canComment = access === 'team' && versionMode === 'latest' && reqId && screenId;
+  async function postComment(body: string) {
+    if (!draft || !reqId || !screenId || !canComment) return false;
+    try {
+      const { pin } = await createWorkbenchPin(share.project.id, {
+        reqId, screenId, layerLabel: screenId, body,
+        xPct: draft.xPct, yPct: draft.yPct, uiState: { anchor: draft.anchor },
+      });
+      setPins((existing) => [...existing, pin]);
+      setDraft(undefined);
+      setFailure('');
+      setPinId(pin.id);
+      return true;
+    } catch {
+      setFailure(isZh ? '评论未保存，请检查项目评论权限或重试。' : 'Comment not saved. Check your project permissions or retry.');
+      return false;
+    }
+  }
+  const geometry = useWorkbenchPinGeometry(share.previewUrl, pins, canComment || pins.length > 0 || share.previewChanges?.length ? share.shareLink.id : null);
+  useEffect(() => {
+    if (geometry.ready && share.previewChanges?.length) geometry.project(share.previewChanges);
+  }, [geometry.ready, geometry.project, geometry.connection, share.previewChanges]);
   const frameUrl = geometry.frameUrl;
   const selected = pins.find((pin) => pin.id === pinId);
   const activePoint = selected ? geometry.pointFor(selected) : undefined;
@@ -71,10 +99,34 @@ function SharedPrototype({ share, locale }: { share: ShareLinkResolveResponse; l
   return (
     <section className="wb-shared-prototype" aria-label={isZh ? '原型预览' : 'Prototype preview'}>
       <h2>{share.selectedPage ?? (isZh ? '原型预览' : 'Prototype preview')}</h2>
+      {canComment && <div>
+        <button type="button" className="wb-btn wb-btn-sm" aria-pressed={placing} disabled={!geometry.ready || !!draft}
+          onClick={() => { geometry.cancelPendingPlacement(); setPinId(null); setPlacing(!placing); }}>
+          {placing ? (isZh ? '取消评论' : 'Cancel comment') : (isZh ? '评论' : 'Comment')}
+        </button>
+        {placing && <span>{isZh ? ' 点击原型添加评论' : ' Click the prototype to comment'}</span>}
+        {failure && <span role="alert">{failure}</span>}
+      </div>}
       <div className="wb-shared-canvas">
         <iframe ref={geometry.frame} onLoad={geometry.load} src={frameUrl} title={isZh ? '分享的原型' : 'Shared prototype'}
           sandbox="allow-scripts" referrerPolicy="no-referrer" />
-        {pins.length > 0 && (
+        {placing && <button type="button" className="wb-live-prototype-placement"
+          aria-label={isZh ? '选择评论位置' : 'Choose comment location'}
+          onClick={(event) => {
+            const box = event.currentTarget.getBoundingClientRect();
+            const x = event.detail ? (event.clientX - box.left) * 100 / box.width : 50;
+            const y = event.detail ? (event.clientY - box.top) * 100 / box.height : 50;
+            geometry.place({ x, y }, (anchor) => {
+              if (!anchor) { setFailure(isZh ? '请重新选择位置' : 'Choose another location'); return; }
+              setFailure('');
+              setPlacing(false);
+              setDraft({ xPct: x, yPct: y, anchor });
+            });
+          }} />}
+        {draft && screenId && <LivePendingPinPopover locale={locale} onSave={postComment}
+          pendingPin={{ ...draft, screenId, layerLabel: { zh: screenId, en: screenId } }}
+          onCancel={() => { setDraft(undefined); setFailure(''); }} />}
+        {pins.length > 0 && !placing && !draft && (
           <div className="wb-pin-overlay">
             {pins.flatMap((pin) => {
               const point = geometry.pointFor(pin);

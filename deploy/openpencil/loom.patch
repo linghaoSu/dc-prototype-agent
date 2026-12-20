@@ -1,0 +1,42 @@
+--- a/packages/core/src/text/font/bundled.ts
++++ b/packages/core/src/text/font/bundled.ts
+@@ -19,6 +19,7 @@
+
+ /** The font files bundled in `@open-pencil/core/assets`, by family and style key. */
+ const BUNDLED_FONTS: Record<string, string> = {
++  ...Object.fromEntries(INTER_WEIGHTS.map((weight) => [`Noto Sans SC|${weight}`, '/NotoSansSC.ttf'])),
+   ...Object.fromEntries(INTER_WEIGHTS.map((weight) => [`Inter|${weight}`, '/InterVariable.ttf'])),
+   ...Object.fromEntries(
+     INTER_WEIGHTS.map((weight) => [`Inter|${weight} Italic`, '/InterVariable-Italic.ttf'])
+--- a/src/app/document/io/embedder.ts
++++ b/src/app/document/io/embedder.ts
+@@ -37,6 +37,21 @@
+   let stopWatching: (() => void) | null = null
+   let stopped = false
+
++  const focus = (event: MessageEvent) => {
++    if (event.source !== window.parent || event.origin !== origin || event.data?.type !== 'loom-focus' || !document) return
++    const editor = document as any
++    const target = editor.graph.getChildren(editor.state.currentPageId).find((n:any)=>n.pluginData.some((p:any)=>{
++      if(p.pluginId!=='design-loom'||p.key!=='prototype')return false
++      try{return JSON.parse(p.value).screen===event.data.screen}catch{return false}
++    }))
++    if(!target)return
++    requestAnimationFrame(()=>requestAnimationFrame(()=>{
++      editor.select([target.id])
++      editor.zoomToSelection()
++      window.parent.postMessage({type:'loom-focused',screen:event.data.screen},origin)
++    }))
++  }
++  window.addEventListener('message',focus)
+   const connection = serveEmbedder({
+     origin,
+     listener: frame,
+@@ -79,6 +94,7 @@
+   })
+
+   return () => {
++    window.removeEventListener('message',focus)
+     stopped = true
+     stopWatching?.()
+     connection.close()

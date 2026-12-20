@@ -5860,3 +5860,16 @@ dialog.wb-modal--share::backdrop {
     height: auto;
   }
 }
+
+.wb-modal--share .wb-share-mode-card {
+  height: auto;
+  min-width: 0;
+  white-space: normal;
+  align-items: stretch;
+}
+.wb-modal--share .wb-share-mode-title { flex-wrap: wrap; }
+.wb-modal--share .wb-share-preview { display: flex; align-items: center; gap: 8px; }
+.wb-modal--share .wb-share-preview input[type='checkbox'] { width: auto; margin: 0; }
+.wb-share-guidance { padding: 10px; background: var(--bg-subtle); border-radius: var(--radius-md); }
+.wb-share-guidance p { margin: 0 0 8px; }
+.wb-share-guidance button + button { margin-left: 8px; }

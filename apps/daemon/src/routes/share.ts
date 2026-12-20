@@ -293,6 +293,13 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       }
     }
 
+    let previewChanges: ShareLinkResolveResponse['previewChanges'];
+    if (isTeamLink && canReadWorkingTree && shareLink.reqId && targetPage?.endsWith('.html')
+      && !targetPage.includes('..') && targetPage.length <= 512) {
+      const { figStore } = await import('../services/fig-prototype/store.js');
+      const saved = await figStore(db, project.id, shareLink.reqId, targetPage).read();
+      previewChanges = saved?.previewChanges;
+    }
     const payload: ShareLinkResolveResponse = {
       shareLink,
       project: { id: project.id, name: project.name },
@@ -302,6 +309,7 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       pages,
       ...(targetPage ? { selectedPage: targetPage } : {}),
       ...(isTeamLink && canReadWorkingTree && targetPage && shareLink.reqId ? {
+        ...(previewChanges?.length ? { previewChanges } : {}),
         pins: listWorkbenchPins(db, project.id, { reqId: shareLink.reqId, screenId: targetPage }),
       } : {}),
     };

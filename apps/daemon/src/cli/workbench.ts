@@ -4,8 +4,10 @@ import { DESIGN_LOOM_PRODUCT } from '@open-design/release';
 const CLI = DESIGN_LOOM_PRODUCT.cliName;
 
 const HELP = `Usage
-  ${CLI} workbench fig show --project <id> --requirement <reqId> [--revision <n>]
-  ${CLI} workbench fig save --project <id> --requirement <reqId> --request-file <path|->
+  ${CLI} workbench fig show --project <id> --requirement <reqId> [--screen <file>] [--revision <n>]
+  ${CLI} workbench fig save --project <id> --requirement <reqId> [--screen <file>] --request-file <path|->
+    First page capture with --screen: {"action":"capture","expected":0,"screen":<FigScreen>}
+    OpenPencil save body: {"action":"native","expected":1,"fileBase64":"..."}
   ${CLI} workbench feature-groups list|create|replace --project <id>
   ${CLI} workbench feature-groups update|delete <groupId> --project <id>
   ${CLI} workbench checkpoints list|create --project <id> --requirement <reqId>
@@ -74,8 +76,8 @@ const TICKETS = `${PROJECT}/dev-tickets`;
 const FEISHU_BOT = `${PROJECT}/feishu-bot`;
 
 const OPERATIONS = new Map<string, Operation>([
-  ['fig show', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig`, query: { revision: 'revision' } }],
-  ['fig save', { method: 'POST', path: `${PROJECT}/requirements/:requirement/fig`, body: 'required' }],
+  ['fig show', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig`, query: { revision: 'revision', screen: 'screen' } }],
+  ['fig save', { method: 'POST', path: `${PROJECT}/requirements/:requirement/fig`, query: { screen: 'screen' }, body: 'required' }],
   ['feature-groups list', { method: 'GET', path: FEATURE_GROUPS }],
   ['feature-groups create', { method: 'POST', path: FEATURE_GROUPS, body: 'required' }],
   ['feature-groups replace', { method: 'PUT', path: FEATURE_GROUPS, body: 'required' }],

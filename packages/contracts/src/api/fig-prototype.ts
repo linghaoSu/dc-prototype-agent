@@ -13,6 +13,7 @@ export interface FigAppearance {
 }
 
 export interface FigElement extends FigAppearance {
+  parent?: string;
   id: string;
   kind: 'text' | 'button' | 'input' | 'select' | 'panel';
   name: string;
@@ -42,6 +43,7 @@ export interface FigPrototype {
   fileBase64: string;
   history: number[];
   conflicts: string[];
+  previewChanges?: FigChange[];
 }
 
 export interface FigChange {
@@ -51,6 +53,8 @@ export interface FigChange {
   variant?: string;
 }
 export type FigMutation =
+  | { action: 'capture'; expected: number; screen: FigScreen }
+  | { action: 'native'; expected: number; fileBase64: string }
   | { action: 'generate'; expected: number; source: FigPrototype['source'] }
   | { action: 'edit'; expected: number; changes: FigChange[] }
   | { action: 'restore'; expected: number; revision: number };

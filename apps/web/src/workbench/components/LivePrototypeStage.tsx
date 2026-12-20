@@ -8,6 +8,7 @@ import {
   type PrototypeDomClickInfo,
   type PrototypeSectionHighlightTarget,
 } from '../use-workbench-pin-geometry';
+import { PageDesign, type PageDesignOptions } from './PageDesign';
 import { WorkbenchDropdown } from './WorkbenchDropdown';
 
 interface PendingPinOverlay {
@@ -36,6 +37,8 @@ interface PrototypeAnnotations {
 }
 
 interface LivePrototypeStageProps {
+  design?: PageDesignOptions;
+
   screen: PrototypeScreen | null;
   locale: WorkbenchLocale;
   pagePicker?: ReactNode;
@@ -66,7 +69,7 @@ interface LivePendingPinPopoverProps {
   onCancel: () => void;
 }
 
-function LivePendingPinPopover({ pendingPin, locale, onSave, onCancel }: LivePendingPinPopoverProps) {
+export function LivePendingPinPopover({ pendingPin, locale, onSave, onCancel }: LivePendingPinPopoverProps) {
   const isZh = locale === 'zh';
   const [body, setBody] = useState('');
   const [saving, setSaving] = useState(false);
@@ -237,6 +240,7 @@ function LivePinThread({ pin, locale, onClose, onReply, onToggleResolve, onDelet
 }
 
 export function LivePrototypeStage({
+  design,
   screen,
   locale,
   pagePicker,
@@ -337,6 +341,8 @@ export function LivePrototypeStage({
 
   return (
     <section className="wb-live-prototype">
+      {design && <PageDesign key={JSON.stringify([screen.projectId,design.requirement,screen.id])}
+        options={design} file={screen.id} projectId={screen.projectId} geometry={geometry} />}
       <div className="wb-live-prototype-toolbar">
         {pagePicker ?? <strong>{screen.name[locale]}</strong>}
         <div className="wb-header-actions wb-live-prototype-actions">

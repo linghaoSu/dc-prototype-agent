@@ -33,7 +33,7 @@ import {
 } from 'lucide-react';
 import type { FeishuLinkStatus } from '@open-design/contracts';
 import { currentWorkspaceAccountGeneration, useWorkspaceContext } from '../collab/useWorkspaceContext';
-import { workspaceIdentityCacheKey } from '../collab/workspace-identity';
+import { workspaceIdentityCacheKey, workspaceProjectHeaders } from '../collab/workspace-identity';
 import { I18nProvider } from '../i18n';
 import './workbench.css';
 import {
@@ -2886,8 +2886,20 @@ function WorkbenchSurface({
     }
   }, [activeVersionSections, activeReq.id, activeScreen?.id, locale]);
 
+  const [designFile, setDesignFile] = useState('');
+  const openDesign = () => {
+    if (route.page !== 'requirement' || !activeScreen) return;
+    if (activeMode === 'document') navigate({ ...route, mode: 'prototype' });
+    setDesignFile(activeScreen.id);
+  };
   const livePrototypeStage = !skipRemoteHydration && route.page === 'requirement' ? (
     <LivePrototypeStage
+      design={{
+        requirement: activeReq.id,
+        headers: projectWorkspaceContext ? workspaceProjectHeaders(projectWorkspaceContext) : {},
+        editing: Boolean(designFile && designFile === activeScreen?.id),
+        close: () => setDesignFile(''),
+      }}
       screen={activeScreen}
       locale={locale}
       highlightTarget={liveHighlightTarget}
@@ -3699,6 +3711,13 @@ function WorkbenchSurface({
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {!skipRemoteHydration && currentDetail && activeMode !== 'review' && (
+                  <button type="button" className="wb-btn wb-btn-sm wb-btn-primary" onClick={openDesign}
+                    disabled={!activeScreen}>
+                    <PenTool size={13} aria-hidden="true" />
+                    <span>{isZh ? '设计模式' : 'Design mode'}</span>
+                  </button>
+                )}
                 <button type="button" className="wb-btn wb-btn-sm" onClick={() => setSketchModalOpen(true)}>
                   <PenTool size={13} aria-hidden="true" />
                   <span>{isZh ? '草图' : 'Sketch'}</span>
@@ -3784,7 +3803,7 @@ function WorkbenchSurface({
                   activeCommentId={activeCommentId}
                   onAiCompletePrd={handleAiCompleteMissingPrd}
                   generatePrototypeBusy={isSending}
-                  figHref={skipRemoteHydration ? undefined : '?' + new URLSearchParams({ figProject: activeReq.projectId, figRequirement: activeReq.id })}
+                  figHref={skipRemoteHydration || activeScreen ? undefined : '?' + new URLSearchParams({ figProject: activeReq.projectId, figRequirement: activeReq.id })}
                   onGeneratePrototype={() => {
                     if (isSending) return;
                     if (!skipRemoteHydration) {
@@ -4233,6 +4252,7 @@ function WorkbenchSurface({
           title={currentDetail.item.title[locale]}
           locale={locale}
           refreshKey={shareRefresh}
+          onReview={() => navigate({ ...route, mode: 'review' })}
           onClose={() => setShareModalOpen(false)}
         />
       )}

@@ -10,6 +10,7 @@ RUN --mount=type=bind,target=/context \
 FROM ${NODE_IMAGE} AS build-source
 ARG NODE_IMAGE
 ARG RUNTIME_IMAGE
+ARG NEXT_PUBLIC_OPENPENCIL_URL
 ARG NPM_REGISTRY=https://registry.npmjs.org
 ENV COREPACK_NPM_REGISTRY=${NPM_REGISTRY}
 ENV npm_config_registry=${NPM_REGISTRY}
