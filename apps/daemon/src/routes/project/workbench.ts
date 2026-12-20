@@ -143,26 +143,38 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     }
   };
 
+  // Project members work on separate GitLab lines. The author can save a FIG
+  // before others have the source requirement on their own line.
+  const figSource = async (context: RequirementsDocContext) => {
+    try {
+      return await ctx.requirementsDoc.feishuContext(context);
+    } catch (error) {
+      if (error instanceof RequirementsDocError && error.code === 'REQ_NOT_FOUND') return null;
+      throw error;
+    }
+  };
   const figPath = '/api/projects/:id/requirements/:reqId/fig';
   app.get(figPath, handle('read', async (req, res, context) => {
-    const info = await ctx.requirementsDoc.feishuContext(context);
     const { figStore } = await import('../../services/fig-prototype/store.js');
-    const document = await figStore(ctx.db, context.projectId, info.reqId).read(
+    const document = await figStore(ctx.db, context.projectId, String(req.params.reqId)).read(
       req.query.revision === undefined ? undefined : Number(req.query.revision),
     );
-    return res.json({ document, linked: Boolean(info.binding) });
+    const info = req.query.revision === undefined ? await figSource(context) : null;
+    if (!document && !info) throw new RequirementsDocError('REQ_NOT_FOUND', 404, 'Requirement not found');
+    return res.json({ document, linked: Boolean(info?.binding) });
   }, { reqScoped: true }));
 
   app.post(figPath, handle('writeFiles', async (req, res, context) => {
-    const info = await ctx.requirementsDoc.feishuContext(context);
     const { figStore } = await import('../../services/fig-prototype/store.js');
-    const document = await figStore(ctx.db, context.projectId, info.reqId).save(req.body, async (source) => {
+    const info = await figSource(context);
+    const document = await figStore(ctx.db, context.projectId, String(req.params.reqId)).save(req.body, async (source) => {
+      if (!info) throw new RequirementsDocError('REQ_NOT_FOUND', 404, 'Source not available on your line');
       if (source === 'draft') return { title: info.title, markdown: info.working ?? '' };
       if (!info.binding || !ctx.figFeishu) throw new RequirementsDocError('BAD_REQUEST', 400, 'Feishu document is not connected');
       const remote = await ctx.figFeishu(req, res).readDoc(info.binding.nodeToken || info.binding.docToken);
       return { title: info.title, markdown: remote.markdown };
     });
-    return res.json({ document, linked: Boolean(info.binding) });
+    return res.json({ document, linked: Boolean(info?.binding) });
   }, { reqScoped: true }));
 
   // ---- Feature Groups ----
@@ -459,7 +471,15 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     if (typeof body.body !== 'string' || !body.body.trim()) {
       return sendApiError(res, 400, 'BAD_REQUEST', 'body is required');
     }
-    if (!(await ctx.requirementsDoc.exists(context, body.reqId))) {
+    const figPin = /^fig\/([1-9]\d*)\/(.+)$/u.exec(body.screenId.trim());
+    if (figPin) {
+      const { figStore } = await import('../../services/fig-prototype/store.js');
+      const version = await figStore(ctx.db, context.projectId, body.reqId).read(Number(figPin[1]));
+      const frame = version?.screens.find(screen => screen.id === figPin[2]);
+      if (!frame || (body.layerId && body.layerId !== frame.id && !frame.elements.some(e => e.id === body.layerId))) {
+        return sendApiError(res, 404, 'REQ_NOT_FOUND', 'FIG comment target not found');
+      }
+    } else if (!(await ctx.requirementsDoc.exists(context, body.reqId))) {
       return sendApiError(res, 404, 'REQ_NOT_FOUND', 'requirement not found');
     }
     const localAuthor = typeof body.author === 'string' && body.author.trim() ? body.author.trim() : 'Local user';

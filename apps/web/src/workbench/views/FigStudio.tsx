@@ -1,3 +1,4 @@
+import { useProjectWorkspaceScope, projectWorkspaceContext } from '../../collab/useProjectWorkspaceScope';
 import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
 import { useWorkspaceContext } from '../../collab/useWorkspaceContext';
 import { workspaceIdentityCacheKey, workspaceProjectHeaders } from '../../collab/workspace-identity';
@@ -149,9 +150,11 @@ function LayerPanel({
 
 export default function FigStudio(props: Props) {
   const workspace = useWorkspaceContext();
-  if (workspace.identityChangePending || (workspace.loading && !workspace.context)) return null;
-  const headers = workspace.context ? workspaceProjectHeaders(workspace.context) : {};
-  return <Studio key={workspaceIdentityCacheKey(workspace.context)} {...props} headers={headers} />;
+  const scope = useProjectWorkspaceScope(props.project);
+  if (workspace.identityChangePending || (workspace.loading && !workspace.context) || (scope.loading && !scope.scope)) return null;
+  const context = projectWorkspaceContext(scope.scope) ?? workspace.context;
+  const headers = context ? workspaceProjectHeaders(context) : {};
+  return <Studio key={workspaceIdentityCacheKey(context)} {...props} headers={headers} />;
 }
 
 function Studio({ project, req, review, headers }: Props & { headers: HeadersInit }) {

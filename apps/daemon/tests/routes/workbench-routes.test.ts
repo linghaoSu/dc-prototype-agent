@@ -831,24 +831,44 @@ describe('workbench routes & persistence', () => {
 });
 
 it('round trips editable FIG, checks source, isolates versions and refuses stale saves', async () => {
-  const { projectId, requirementsDoc, reqJson } = await setupHarness();
-  await requirementsDoc.create({ projectId, metadata:null, actor:null,workspace:null },{id:'orders',title:'Orders',content:'# Orders\n## 订单列表\n## 新建订单\n'});
-  const url='/api/projects/'+projectId+'/requirements/orders/fig';
-  const post=(body:unknown)=>reqJson('POST',url,body);
-  expect((await post({action:'generate',expected:0,source:'feishu'})).status).toBe(400);
-  const gen={action:'generate',source:'draft',expected:0};
-  const first=await post(gen);
+  const { projectId, projectDir, requirementsDoc, reqJson } = await setupHarness();
+  await requirementsDoc.create(
+    { projectId, metadata: null, actor: null, workspace: null },
+    { id: 'orders', title: 'Orders', content: '# Orders\n## 订单列表\n## 新建订单\n' },
+  );
+  const url = '/api/projects/' + projectId + '/requirements/orders/fig';
+  const post = (body: unknown) => reqJson('POST', url, body);
+  expect((await post({ action: 'generate', expected: 0, source: 'feishu' })).status).toBe(400);
+  const gen = { action: 'generate', source: 'draft', expected: 0 };
+  const first = await post(gen);
   expect(first.status).toBe(200);
-  expect(Buffer.from(first.body.document.fileBase64,'base64').subarray(0,2).toString()).toBe('PK');
-  const screens=first.body.document.screens;
+  expect(Buffer.from(first.body.document.fileBase64, 'base64').subarray(0, 2).toString()).toBe('PK');
+  const screens = first.body.document.screens;
   expect(screens).toHaveLength(2);
   expect((await post(gen)).status).toBe(409);
-  const id=screens[0].elements[1].id;
-  const edit=(text:string)=>post({action:'edit',expected:1,changes:[{id,attributes:{text}}]});
+  const id = screens[0].elements[1].id;
+  const edit = (text: string) => post({ action: 'edit', expected: 1, changes: [{ id, attributes: { text } }] });
   expect((await edit('')).status).toBe(400);
   expect((await edit('Orders revised')).status).toBe(200);
-  const regenerated=await post({...gen,expected:2});
+  const regenerated = await post({ ...gen, expected: 2 });
   expect(regenerated.body.document.screens[0].elements[1].text).toBe('Orders revised');
-  expect((await reqJson('GET',url+'?revision=1')).body.document.screens).toEqual(screens);
-  expect((await post({action:'restore',expected:3,revision:1})).body.document.screens).toEqual(screens);
+  expect((await reqJson('GET', url + '?revision=1')).body.document.screens).toEqual(screens);
+  expect((await post({ action: 'restore', expected: 3, revision: 1 })).body.document.screens).toEqual(screens);
+  // Simulate another member whose GitLab line does not have this author's PRD.
+  await rm(path.join(projectDir, 'docs/requirements/orders'), { recursive: true });
+  expect((await reqJson('GET', url + '?revision=1')).body.document.screens).toEqual(screens);
+  const pin = {
+    reqId: 'orders',
+    screenId: 'fig/1/' + screens[0].id,
+    layerId: id,
+    layerLabel: 'title',
+    xPct: 10,
+    yPct: 24,
+    body: 'review',
+  };
+  const pins = '/api/projects/' + projectId + '/pins';
+  expect((await reqJson('POST', pins, { ...pin, layerId: 'missing' })).status).toBe(404);
+  expect((await reqJson('POST', pins, { ...pin, screenId: 'fig/9/missing' })).status).toBe(404);
+  expect((await reqJson('POST', pins, pin)).body.pin.body).toBe('review');
+  expect((await post({ ...gen, expected: 4 })).status).toBe(404);
 });

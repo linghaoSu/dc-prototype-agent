@@ -209,6 +209,14 @@ clusterTest('persists Workbench settings and previews an imported project throug
           'x-od-workspace-member-id': team.workspaceMemberId,
         };
         const { sharePath, projectPath, linkId } = await verifyTeamShare(page, testInfo, teamId, workspaceHeaders, teamHeaders);
+        const figApi = projectPath + '/requirements/models/fig';
+        const fig = await page.request.post(figApi, {
+          headers: teamHeaders,
+          data: { action: 'generate', expected: 0, source: 'draft' },
+        });
+        expect(fig.ok(), (await fig.text()).slice(0, 175)).toBeTruthy();
+        const pid = projectPath.split('/').pop();
+        const figPath = '/projects/' + pid + '?figProject=' + pid + '&figRequirement=models';
         const personalConversation = await page.request.post(`${projectPath}/requirements/models/assistant-conversation`, { headers: teamHeaders });
         expect(personalConversation.ok(), await personalConversation.text()).toBeTruthy();
         const { conversationId } = await personalConversation.json() as { conversationId: string };
@@ -244,6 +252,19 @@ clusterTest('persists Workbench settings and previews an imported project throug
           scopedPreviewUrl = shared.previewUrl;
           await expect(reviewerPage.getByRole('region', { name: '需求文档' }).getByText('按团队归属筛选模型。')).toBeVisible({ timeout: T.long });
           await expect(reviewerPage.frameLocator('iframe').getByRole('heading', { name: '模型列表' })).toBeVisible();
+          const view = await reviewer.request.get(figApi + '?revision=1', { headers: reviewerHeaders });
+          expect(view.ok()).toBeTruthy();
+          await reviewerPage.goto(figPath + '&figReview=1');
+          await reviewerPage.getByRole('button', { name: '评论', exact: true }).click({ timeout: T.long });
+          await reviewerPage.locator('[data-layer$="/heading"]').click();
+          await reviewerPage.getByPlaceholder('添加评论').fill('review one');
+          await reviewerPage.getByRole('button', { name: '发送评论' }).click();
+          await expect(reviewerPage.getByText('review one')).toBeVisible();
+          await page.goto(figPath);
+          await page.getByRole('button', { name: '评论', exact: true }).click({ timeout: T.long });
+          await expect(page.getByText('review one')).toBeVisible();
+          await page.getByRole('button', { name: '解决', exact: true }).click();
+          await expect(page.getByText('重新打开')).toBeVisible();
         } finally {
           await reviewer.close();
         }
@@ -263,6 +284,8 @@ clusterTest('persists Workbench settings and previews an imported project throug
           await expect.poll(async () => (await visitor.request.get('/api/auth/me')).json(), {
             timeout: T.long,
           }).toMatchObject({ principal: { kind: 'user', hubUserId: String(outsiderId) } });
+          const blocked = await visitor.request.get(figApi);
+          expect([403, 404]).toContain(blocked.status());
           const denied = await visitor.request.get(`/api${sharePath}`);
           expect(denied.status(), await denied.text()).toBe(403);
           await expect(visitorPage.getByText(/你没有这个项目的访问权限|You do not have access to this project/)).toBeVisible({ timeout: T.long });
