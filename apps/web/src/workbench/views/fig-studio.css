@@ -3,15 +3,15 @@
   inset: 0;
   display: flex;
   padding-top: 54px;
-  background: #151618;
-  color: #eee;
+  background: var(--fig-canvas);
+  color: var(--fig-text);
   font:
     13px/1.5 system-ui,
     sans-serif;
   color-scheme: dark;
-  --border: #35363a;
-  --panel: #1e1f22;
-  --lime: #d7fc72;
+  --border: var(--fig-border);
+  --panel: var(--fig-surface);
+  --lime: var(--fig-accent);
   & * {
     box-sizing: border-box;
   }
@@ -43,7 +43,7 @@
     transform: translateX(-50%);
     padding: 5px 10px;
     border-radius: 14px;
-    box-shadow: 0 8px 24px #0006;
+    box-shadow: 0 8px 24px var(--fig-shadow);
     white-space: nowrap;
     z-index: 2;
   }
@@ -68,12 +68,12 @@
   & button:hover,
   & summary:hover,
   & a:hover {
-    background: #33353a;
+    background: var(--fig-hover);
   }
   & button.on,
   & article button {
     background: var(--lime);
-    color: #10110e;
+    color: var(--fig-ink);
     font-weight: 600;
   }
   & button:disabled {
@@ -81,14 +81,14 @@
     cursor: default;
   }
   & button.active {
-    background: #413452;
-    color: #e6d9ff;
+    background: var(--fig-selection);
+    color: var(--fig-selection-ink);
   }
   & button[role='alert'] {
     position: absolute;
     top: 62px;
     left: 20%;
-    background: #783441;
+    background: var(--fig-alert);
     z-index: 8;
     max-width: 60%;
   }
@@ -97,7 +97,7 @@
     position: absolute;
     z-index: 5;
     border-radius: 12px;
-    box-shadow: 0 12px 48px #0008;
+    box-shadow: 0 12px 48px var(--fig-popup-shadow);
     overflow: auto;
     max-height: 75vh;
   }
@@ -145,27 +145,27 @@
   }
   & small,
   & p {
-    color: #aeb1b9;
+    color: var(--fig-muted);
   }
   & pre {
     white-space: pre-wrap;
-    color: #cfb1ff;
+    color: var(--fig-code);
   }
   & label {
     display: flex;
     align-items: center;
     gap: 7px;
     white-space: nowrap;
-    color: #c7c8cf;
+    color: var(--fig-label);
     margin: 8px 0;
   }
   & aside input,
   & textarea {
     min-width: 0;
     width: 100%;
-    background: #2b2d31;
-    border: 1px solid #404247;
-    color: white;
+    background: var(--fig-field);
+    border: 1px solid var(--fig-field-border);
+    color: var(--fig-paper);
     border-radius: 6px;
     padding: 8px;
     font: inherit;
@@ -189,7 +189,7 @@
     min-width: 0;
     overflow: auto;
     display: flex;
-    background: radial-gradient(#ffffff18 0.75px, transparent 1px) 0 0/16px 16px;
+    background: radial-gradient(var(--fig-grid) 0.75px, transparent 1px) 0 0/16px 16px;
     padding: 20px 24px 74px;
   }
   & .fs-spacer {
@@ -200,8 +200,8 @@
     transform-origin: 0 0;
     width: 1040px;
     height: 652px;
-    box-shadow: 0 12px 35px #0005;
-    background: #f2f5f9;
+    box-shadow: 0 12px 35px var(--fig-frame-shadow);
+    background: var(--fig-frame);
     color-scheme: light;
   }
   & .fs-element {
@@ -213,7 +213,7 @@
   }
   & .fs-element[style*='pointer']:hover,
   & .fs-element.selected {
-    outline: 2px solid #9363ff;
+    outline: 2px solid var(--fig-handle);
   }
   & .fs-element i {
     position: absolute;
@@ -221,14 +221,14 @@
     bottom: -5px;
     width: 11px;
     height: 11px;
-    border: 2px solid #9363ff;
-    background: white;
+    border: 2px solid var(--fig-handle);
+    background: var(--fig-paper);
     cursor: nwse-resize;
     z-index: 1;
   }
   & .fs-frame button,
   & .fs-frame input,
-  & .fs-frame select {
+  & .fs-frame .wb-dropdown {
     font: inherit;
     color: inherit;
     background: transparent;
@@ -238,8 +238,28 @@
     padding: 0 12px;
     justify-content: center;
   }
+  & .fs-frame .wb-dropdown {
+    position: relative;
+    padding: 0;
+  }
+  & .fs-frame .wb-dropdown-trigger {
+    justify-content: space-between;
+  }
+  & .fs-frame .wb-dropdown-menu {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    width: 100%;
+    z-index: 3;
+    background: var(--fig-paper);
+    box-shadow: 0 4px 14px var(--fig-frame-shadow);
+  }
+  & .fs-frame .wb-dropdown-option {
+    height: 38px;
+    justify-content: flex-start;
+  }
   & .fs-frame button:hover {
-    background: #0001;
+    background: var(--fig-overlay);
   }
   & .fs-frame span {
     overflow: hidden;
@@ -249,8 +269,8 @@
   & em {
     position: absolute;
     transform: translate(-50%, -100%);
-    background: #7146dc;
-    color: white;
+    background: var(--fig-pin);
+    color: var(--fig-paper);
     padding: 4px 10px;
     border-radius: 18px 18px 18px 0;
   }

@@ -353,3 +353,31 @@
     --code-body-bg: #18181b;
   }
 }
+
+/* FIG studio uses a dark surround independent of the document palette. */
+:root {
+  --fig-canvas: #151618;
+  --fig-text: #eee;
+  --fig-border: #35363a;
+  --fig-surface: #1e1f22;
+  --fig-accent: #d7fc72;
+  --fig-shadow: #0006;
+  --fig-hover: #33353a;
+  --fig-ink: #10110e;
+  --fig-selection: #413452;
+  --fig-selection-ink: #e6d9ff;
+  --fig-alert: #783441;
+  --fig-popup-shadow: #0008;
+  --fig-muted: #aeb1b9;
+  --fig-code: #cfb1ff;
+  --fig-label: #c7c8cf;
+  --fig-field: #2b2d31;
+  --fig-field-border: #404247;
+  --fig-paper: white;
+  --fig-grid: #ffffff18;
+  --fig-frame-shadow: #0005;
+  --fig-frame: #f2f5f9;
+  --fig-handle: #9363ff;
+  --fig-overlay: #0001;
+  --fig-pin: #7146dc;
+}

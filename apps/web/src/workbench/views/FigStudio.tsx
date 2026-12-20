@@ -1,3 +1,4 @@
+import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
 import { useWorkspaceContext } from '../../collab/useWorkspaceContext';
 import { workspaceIdentityCacheKey, workspaceProjectHeaders } from '../../collab/workspace-identity';
 import { useEffect, useRef, useState } from 'react';
@@ -22,7 +23,13 @@ function spec(e: FigElement) {
     props: e.props,
     variant: e.variant,
     slots: e.kind === 'button' ? { default: e.text } : undefined,
-    placeholder: e.kind === 'input' ? e.text : undefined,
+    attrs: e.kind === 'input' ? { placeholder: e.text } : undefined,
+    binding:
+      e.kind === 'input'
+        ? 'v-bind="inputAttrs"'
+        : e.kind === 'button'
+          ? '<span @click="dispatch"><dao-button v-bind="props">{{ label }}</dao-button></span>'
+          : 'dao-option',
     options: e.options,
     events: e.action
       ? { [e.action === 'filter' ? 'input' : 'click']: { action: e.action, target: e.target } }
@@ -191,7 +198,11 @@ function Studio({ project, req, review, headers }: Props & { headers: HeadersIni
       const res = await fetch(
         url + (review !== null ? '?revision=' + encodeURIComponent(review) : ''),
         body
-          ? { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) }
+          ? {
+              method: 'POST',
+              headers: { ...headers, 'content-type': 'application/json' },
+              body: JSON.stringify(body),
+            }
           : { cache: 'no-store', headers },
       );
       const json = await res.json();
@@ -552,11 +563,12 @@ function Studio({ project, req, review, headers }: Props & { headers: HeadersIni
                       ) : preview && !comments && e.kind === 'input' ? (
                         <input placeholder={e.text} {...props} />
                       ) : preview && !comments && e.kind === 'select' ? (
-                        <select {...props}>
-                          {e.options?.map((o) => (
-                            <option key={o}>{o}</option>
-                          ))}
-                        </select>
+                        <WorkbenchDropdown
+                          value={props.value ?? ''}
+                          ariaLabel={e.name}
+                          options={(e.options ?? []).map((value) => ({ value, label: value }))}
+                          onChange={(value) => setValues({ ...values, [e.id]: value })}
+                        />
                       ) : (
                         <span>{e.text}</span>
                       )}
@@ -630,12 +642,16 @@ function Studio({ project, req, review, headers }: Props & { headers: HeadersIni
                     onClick={async () => {
                       setBusy(true);
                       try {
-                        const result = await createWorkbenchPin(project, {
-                          reqId: req,
-                          screenId,
-                          ...anchor,
-                          body,
-                        }, headers);
+                        const result = await createWorkbenchPin(
+                          project,
+                          {
+                            reqId: req,
+                            screenId,
+                            ...anchor,
+                            body,
+                          },
+                          headers,
+                        );
                         setPins([...pins, result.pin]);
                         write('');
                         pin(undefined);
