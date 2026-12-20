@@ -341,11 +341,11 @@ export function LivePrototypeStage({
 
   return (
     <section className="wb-live-prototype">
-      {design && <PageDesign key={JSON.stringify([screen.projectId,design.requirement,screen.id])}
-        options={design} file={screen.id} projectId={screen.projectId} geometry={geometry} />}
       <div className="wb-live-prototype-toolbar">
         {pagePicker ?? <strong>{screen.name[locale]}</strong>}
         <div className="wb-header-actions wb-live-prototype-actions">
+          {design && <PageDesign key={JSON.stringify([screen.projectId,design.requirement,screen.id])}
+        isZh={isZh} options={design} file={screen.id} projectId={screen.projectId} geometry={geometry} />}
           <WorkbenchDropdown
             ariaLabel={isZh ? '预览尺寸' : 'Preview size'}
             value={viewport}

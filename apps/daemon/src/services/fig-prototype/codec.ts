@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { setInstanceOverride } from '@open-pencil/scene-graph/instances/overrides';
 import type { FigElement, FigScreen } from '@open-design/contracts';
@@ -16,11 +17,16 @@ function paints(hex: string): Fill[] {
   if (hex === 'transparent') return [];
   const channel = (offset: number) => parseInt(hex.slice(offset, offset + 2), 16) / 255;
   return [
-    { type: 'SOLID', color: { r: channel(1), g: channel(3), b: channel(5), a: 1 }, visible: true, opacity: 1 },
+    {
+      type: 'SOLID',
+      color: { r: channel(1), g: channel(3), b: channel(5), a: 1 },
+      visible: true,
+      opacity: 1,
+    },
   ];
 }
-function color(node: SceneNode) {
-  const rgb = node.fills[0]?.color;
+function color(node: SceneNode, stroke = false) {
+  const rgb = (stroke ? node.strokes : node.fills).find((p) => p.type === 'SOLID' && p.visible)?.color;
   return rgb
     ? '#' +
         [rgb.r, rgb.g, rgb.b]
@@ -39,6 +45,7 @@ export async function encode(screens: FigScreen[]): Promise<Buffer> {
   const page = graph.getPages()[0]!;
   graph.updateNode(page.id, { name: 'Prototype' });
   const library = graph.createNode('CANVAS', graph.rootId, { name: 'Components' });
+  let libraryY = 0;
   const masters = new Map<string, string>();
   for (const [i, screen] of screens.entries()) {
     const frame = graph.createNode('FRAME', page.id, {
@@ -106,11 +113,71 @@ export async function encode(screens: FigScreen[]): Promise<Buffer> {
           '操作栏',
           screen.elements.filter((e) => ['back', 'submit'].includes(keyOf(e))),
         );
-      const { x, y, width, height, fill, radius, text, fontSize, fontWeight, color: ink, ...binding } = element;
-      const appearance = { width, height, cornerRadius: radius, fills: paints(fill) };
+      const {
+        x,
+        y,
+        width,
+        height,
+        fill,
+        radius,
+        text,
+        fontSize,
+        fontWeight,
+        color: ink,
+        ...binding
+      } = element;
+      const { border, borderWidth, iconPng, clip } = binding;
+      delete binding.iconPng;
+      delete binding.border;
+      delete binding.borderWidth;
+      const fills = paints(fill);
+      if (iconPng) {
+        const bytes = Buffer.from(iconPng, 'base64');
+        const hash = createHash('sha1').update(bytes).digest('hex');
+        graph.images.set(hash, new Uint8Array(bytes));
+        fills.push({ ...paints('#ffffff')[0]!, type: 'IMAGE', imageHash: hash, imageScaleMode: 'FIT' });
+      }
+      const appearance = {
+        width,
+        height,
+        cornerRadius: radius,
+        fills,
+        effects: element.shadow
+          ? [
+              {
+                type: 'DROP_SHADOW' as const,
+                color: { r: 0, g: 0, b: 0, a: 0.1 },
+                offset: { x: 0, y: 3 },
+                radius: 10,
+                spread: 0,
+                visible: true,
+              },
+            ]
+          : [],
+        strokes:
+          border && borderWidth
+            ? paints(border).map((p) => ({ ...p, weight: borderWidth, align: 'INSIDE' as const }))
+            : [],
+      };
+      // A composite has a reusable component surface and a content slot.
+      // Keep arbitrary nested children out of instance override internals.
+      const composite = element.component && element.kind === 'panel';
+      const wrapper = composite
+        ? graph.createNode('FRAME', parent.id, {
+            width,
+            height,
+            x: x - parent.x,
+            y: y - parent.y,
+            fills: [],
+            clipsContent: !!clip,
+            name: element.component + ' · ' + element.name,
+          })
+        : null;
+
       function addLabel(node: SceneNode) {
         if (!text) return;
-        const pad = element.kind === 'text' ? 0 : 12;
+        const plain = element.kind === 'text' || element.component === 'dao-text-button';
+        const pad = plain || element.kind === 'button' ? 0 : Math.min(10, width / 8);
         graph.createNode('TEXT', node.id, {
           name: text.slice(0, 72),
           text,
@@ -118,10 +185,10 @@ export async function encode(screens: FigScreen[]): Promise<Buffer> {
           fontWeight,
           fontFamily: 'Noto Sans SC',
           x: pad,
-          y: Math.max(0, (height - fontSize * 1.45) / 2),
-          width: Math.max(1, width - pad * 2),
-          height: Math.ceil(fontSize * 1.5),
-          textAlignHorizontal: element.kind === 'button' ? 'CENTER' : 'LEFT',
+          y: text.includes('\n') ? 10 : plain ? 0 : Math.max(0, (height - fontSize * 1.45) / 2),
+          width: Math.max(1, width - pad * 2) * (plain ? 1.15 : 1),
+          height: Math.max(height, Math.ceil(fontSize * 1.5)),
+          textAlignHorizontal: !plain && element.kind === 'button' ? 'CENTER' : 'LEFT',
           textAutoResize: 'NONE',
           fills: paints(ink),
         });
@@ -132,6 +199,11 @@ export async function encode(screens: FigScreen[]): Promise<Buffer> {
           element.component,
           element.variant,
           element.props,
+          border,
+          borderWidth,
+          iconPng,
+          Boolean(text),
+          element.shadow,
           width,
           height,
           radius,
@@ -146,27 +218,32 @@ export async function encode(screens: FigScreen[]): Promise<Buffer> {
             ...appearance,
             name: element.variant || element.component + ' / ' + String(element.props?.type ?? 'base'),
             x: 0,
-            y: masters.size * 96,
+            y: libraryY,
             pluginData: meta({ component: element.component, props: element.props }),
           });
+          libraryY += height + 48;
           addLabel(component);
           master = component.id;
           masters.set(key, master);
         }
-        const instance = graph.createInstance(master, parent.id);
+        const instance = graph.createInstance(master, wrapper?.id ?? parent.id);
         if (!instance) throw new Error('Cannot instantiate component');
         node = instance;
       } else node = graph.createNode('FRAME', parent.id, appearance);
       graph.updateNode(node.id, {
         ...appearance,
-        x: x - parent.x,
-        y: y - parent.y,
-        clipsContent: false,
+        x: wrapper ? 0 : x - parent.x,
+        y: wrapper ? 0 : y - parent.y,
+        clipsContent: !!clip,
         name: element.name,
         pluginData: meta(binding),
       });
       if (element.kind === 'panel')
-        containers.set(element.id.startsWith('dom/') ? element.id : part, { id: node.id, x, y });
+        containers.set(element.id.startsWith('dom/') ? element.id : part, {
+          id: wrapper?.id ?? node.id,
+          x,
+          y,
+        });
       if (!element.component) addLabel(node);
       else {
         const child = graph.getChildren(node.id)[0];
@@ -188,7 +265,9 @@ function bound(node: SceneNode) {
 export async function decode(bytes: Buffer): Promise<FigScreen[]> {
   await initCodec();
   const graph = await parseFigFile(Uint8Array.from(bytes).buffer);
-  const page = graph.getPages().find((p) => graph.getChildren(p.id).some((n) => n.type === 'FRAME' && bound(n)));
+  const page = graph
+    .getPages()
+    .find((p) => graph.getChildren(p.id).some((n) => n.type === 'FRAME' && bound(n)));
   if (!page) throw new Error('Missing FIG page');
   return graph
     .getChildren(page.id)
@@ -206,7 +285,10 @@ export async function decode(bytes: Buffer): Promise<FigScreen[]> {
           }
           const binding = data<FigElement>(node);
           const label = graph.getChildren(node.id).find((c) => c.type === 'TEXT');
-          if (binding.component && (!node.componentId || graph.getNode(node.componentId)?.type !== 'COMPONENT'))
+          if (
+            binding.component &&
+            (!node.componentId || graph.getNode(node.componentId)?.type !== 'COMPONENT')
+          )
             throw new Error('Broken component reference');
           elements.push({
             ...binding,
@@ -216,6 +298,7 @@ export async function decode(bytes: Buffer): Promise<FigScreen[]> {
             height: node.height,
             radius: node.cornerRadius,
             fill: color(node),
+            ...(node.strokes[0] ? { border: color(node, true), borderWidth: node.strokes[0].weight } : {}),
             text: label?.text ?? '',
             fontSize: label?.fontSize ?? 14,
             fontWeight: label?.fontWeight ?? 400,
@@ -236,7 +319,7 @@ export async function decode(bytes: Buffer): Promise<FigScreen[]> {
 }
 
 // Parse user-provided archives off the daemon's event loop. Only the validated
-// interaction projection is read on subsequent version requests.
+// binding metadata may survive a native save. Reopen the FIG on every read.
 if (parentPort && workerData?.job === 'read-loom-fig') {
   void decode(Buffer.from(workerData.bytes)).then(
     (screens) => parentPort!.postMessage(screens),

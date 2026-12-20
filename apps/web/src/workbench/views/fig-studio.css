@@ -257,3 +257,64 @@
     }
   }
 }
+
+.wb-fig-specs {
+  width: min(570px, 94vw);
+  max-height: 80vh;
+  padding: 20px;
+  background: var(--fig-surface);
+  color: var(--fig-text);
+  border: 1px solid var(--fig-border);
+  border-radius: 14px;
+  font:
+    13px/1.6 system-ui,
+    sans-serif;
+  color-scheme: dark;
+  &[open] {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  &::backdrop {
+    background: var(--fig-overlay);
+  }
+  & > div {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  & strong {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & button,
+  & input {
+    color: inherit;
+    background: var(--fig-canvas);
+    padding: 6px 10px;
+    border: 1px solid var(--fig-border);
+    border-radius: 6px;
+  }
+  & section {
+    overflow: auto;
+  }
+  & details {
+    border-top: 1px solid var(--fig-border);
+    padding: 10px 0;
+  }
+  & summary {
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+  & b {
+    color: var(--fig-accent);
+  }
+  & pre {
+    background: var(--fig-canvas);
+    padding: 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}

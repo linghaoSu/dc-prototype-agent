@@ -10,10 +10,18 @@ export interface FigAppearance {
   fontSize: number;
   fontWeight: number;
   color: string;
+  border?: string;
+  borderWidth?: number;
 }
 
 export interface FigElement extends FigAppearance {
   parent?: string;
+  /** Preview input is untrusted. The daemon resolves library bindings. */
+  designKey?: string;
+  hints?: Record<string, string | boolean | number>;
+  iconPng?: string;
+  clip?: boolean;
+  shadow?: boolean;
   id: string;
   kind: 'text' | 'button' | 'input' | 'select' | 'panel';
   name: string;
@@ -33,7 +41,19 @@ export interface FigScreen {
   elements: FigElement[];
 }
 
+export interface FigComponentSpec {
+  designKey: string;
+  package: string;
+  component: string;
+  props: NonNullable<FigElement['props']>;
+  attrs?: Record<string, string>;
+  events?: string[];
+  slots?: Record<string, string>;
+  bindings?: string[];
+}
+
 export interface FigPrototype {
+  handoff?: FigComponentSpec[];
   revision: number;
   createdAt: number;
   source: 'feishu' | 'draft';
@@ -47,8 +67,11 @@ export interface FigPrototype {
 }
 
 export interface FigChange {
+  /** Present on the first layer of a page projection. */
+  screen?: { file: string; width: number };
   id: string;
   attributes: Partial<FigAppearance>;
+  parent?: string;
   /** Optional project-local button component. */
   variant?: string;
 }

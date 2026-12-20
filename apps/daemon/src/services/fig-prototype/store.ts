@@ -1,6 +1,8 @@
+import { isDeepStrictEqual } from 'node:util';
+import { bindDce6, handoff } from './dce6.js';
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import type { FigChange, FigMutation, FigPrototype, FigScreen } from '@open-design/contracts';
+import type { FigElement, FigChange, FigMutation, FigPrototype, FigScreen } from '@open-design/contracts';
 import { composeScreens } from './compose.js';
 import { decode, encode, readNative } from './codec.js';
 
@@ -28,6 +30,7 @@ const limits = {
   fontSize: [8, 72],
   fontWeight: [100, 900],
   radius: [0, 200],
+  borderWidth: [0, 16],
 } as const;
 function validate(change: FigChange, measured = false) {
   if (
@@ -41,7 +44,7 @@ function validate(change: FigChange, measured = false) {
   if (change.variant !== undefined && (typeof change.variant !== 'string' || change.variant.length > 64))
     refuse('Invalid variant');
   for (const [key, value] of Object.entries(change.attributes)) {
-    if (key === 'fill' || key === 'color') {
+    if (key === 'fill' || key === 'color' || (measured && key === 'border')) {
       if (measured && value === 'transparent') continue;
       if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)) refuse('Invalid color');
     } else if (key === 'text') {
@@ -84,10 +87,68 @@ function apply(screens: FigScreen[], edits: FigChange[], regenerating: boolean) 
   return conflicts;
 }
 
-type Stored = { edits: FigChange[]; projection?: FigScreen[] };
+// Regeneration history is a journal of requested edits only. Reading a
+// revision always derives its design, preview and handoff from the archive.
+type Stored = { edits: FigChange[]; native?: boolean };
 function state(r: Row): Stored {
   const stored = JSON.parse(r.overrides);
-  return Array.isArray(stored) ? { edits: stored } : stored;
+  return Array.isArray(stored) ? { edits: stored } : { edits: stored.edits, native: true };
+}
+
+function bindingOf(e: FigElement) {
+  const {
+    name,
+    x,
+    y,
+    width,
+    height,
+    radius,
+    fill,
+    text,
+    fontSize,
+    fontWeight,
+    color,
+    border,
+    borderWidth,
+    ...binding
+  } = e;
+  return binding;
+}
+
+function sceneChanges(screen: FigScreen): FigChange[] {
+  return screen.elements.map((e, i) => {
+    const {
+      id,
+      parent,
+      x,
+      y,
+      width,
+      height,
+      radius,
+      fill,
+      text,
+      fontSize,
+      fontWeight,
+      color,
+      border,
+      borderWidth,
+    } = e;
+    return {
+      id,
+      ...(i === 0 ? { screen: { file: screen.id, width: screen.width } } : {}),
+      ...(parent ? { parent } : {}),
+      attributes: {
+        x,
+        y,
+        width,
+        height,
+        radius,
+        fill,
+        ...(border && borderWidth ? { border, borderWidth } : {}),
+        ...(text ? { text, fontSize, fontWeight, color } : {}),
+      },
+    };
+  });
 }
 
 // Never accept component, event, target or code bindings from an uploaded
@@ -105,10 +166,22 @@ function differences(original: FigScreen[], incoming: FigScreen[]) {
     )
       refuse('请保留原型画板尺寸和绑定图层');
     const elements = new Map(frame.elements.map((e) => [e.id, e]));
+    if (elements.size !== frame.elements.length) refuse('Duplicate layer');
     for (const el of screen.elements) {
       const updated = elements.get(el.id);
       if (!updated || el.kind !== updated.kind || el.component !== updated.component)
         refuse('请保留原型图层和组件关联');
+      if (
+        typeof updated.name !== 'string' ||
+        updated.name.length > 256 ||
+        !isDeepStrictEqual(bindingOf(el), bindingOf(updated))
+      )
+        refuse('请保留组件属性与图层绑定');
+      if (updated.borderWidth !== undefined)
+        validate(
+          { id: el.id, attributes: { border: updated.border!, borderWidth: updated.borderWidth } },
+          true,
+        );
       const attributes: FigChange['attributes'] = {};
       for (const key of ['x', 'y', 'width', 'height', 'radius', 'fontSize', 'fontWeight'] as const) {
         const value = Math.round(updated[key]);
@@ -153,17 +226,27 @@ function measuredPage(screen: FigScreen, file: string): FigScreen {
     if (depth > 48 || (e.kind === 'panel' && e.text)) refuse('Invalid prototype nesting');
     seen.add(e.id);
     if (e.kind === 'panel') parents.set(e.id, depth);
-    const { id, name, kind, x, y, width, height, radius, fill, color, fontSize, fontWeight, text, parent } = e;
+    const { id, name, kind, x, y, width, height, radius, fill, color, fontSize, fontWeight, text, parent } =
+      e;
     const attrs = { x, y, width, height, radius, fill, color, fontSize, fontWeight };
     validate({ id, attributes: attrs }, true);
-    const component =
-      kind === 'button'
-        ? 'dao-button'
-        : kind === 'input'
-          ? 'dao-input'
-          : kind === 'select'
-            ? 'dao-select'
-            : undefined;
+    if (e.iconPng !== undefined) {
+      if (
+        typeof e.iconPng !== 'string' ||
+        e.iconPng.length > 65536 ||
+        !e.iconPng.startsWith('iVBORw0KGgoAAAANSUhEUg')
+      )
+        refuse('Invalid glyph');
+      const bytes = Buffer.from(e.iconPng, 'base64');
+      if (
+        bytes.length < 33 ||
+        !valid(bytes.readUInt32BE(16), 1, 256) ||
+        !valid(bytes.readUInt32BE(20), 1, 256)
+      )
+        refuse('Invalid glyph size');
+    }
+    if (e.borderWidth !== undefined)
+      validate({ id, attributes: { border: e.border!, borderWidth: e.borderWidth } }, true);
     return {
       id,
       name,
@@ -171,7 +254,11 @@ function measuredPage(screen: FigScreen, file: string): FigScreen {
       ...attrs,
       text,
       ...(parent ? { parent } : {}),
-      ...(component ? { component, props: { size: 'md' } } : {}),
+      ...bindDce6(e),
+      ...(e.shadow === true ? { shadow: true } : {}),
+      ...(e.clip === true ? { clip: true } : {}),
+      ...(e.iconPng ? { iconPng: e.iconPng } : {}),
+      ...(e.borderWidth ? { border: e.border, borderWidth: e.borderWidth } : {}),
     };
   });
   return { id: file, name: file, width: screen.width, height: screen.height, elements };
@@ -198,7 +285,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
       .pluck()
       .all(project, req) as number[];
     const stored = state(r);
-    const screens = stored.projection ?? (await decode(r.document));
+    const screens = await (file || stored.native ? readNative : decode)(r.document);
     const ids = new Set(screens.flatMap((s) => s.elements.map((e) => e.id)));
     const conflicts = stored.edits.map((c) => c.id).filter((id) => !ids.has(id));
     return {
@@ -211,11 +298,12 @@ export function figStore(db: Database.Database, project: string, requirement: st
       screens,
       history,
       conflicts,
-      ...(file ? { previewChanges: stored.edits } : {}),
+      ...(file ? { handoff: handoff(screens[0]!), previewChanges: sceneChanges(screens[0]!) } : {}),
     };
   }
   async function read(revision?: number) {
-    if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1)) refuse('Invalid revision');
+    if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1))
+      refuse('Invalid revision');
     const r = row(revision);
     if (!r && revision !== undefined) refuse('Version not found', 404);
     return r ? view(r) : null;
@@ -229,7 +317,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
     check(prev);
     const revision = input.expected + 1;
     let next: Row;
-    const { edits, projection }: Stored = prev ? state(prev) : { edits: [] };
+    const { edits, native }: Stored = prev ? state(prev) : { edits: [] };
     if (file && input.action !== 'capture' && input.action !== 'native' && input.action !== 'restore')
       refuse('Use the live prototype page');
     if (input.action === 'capture' && typeof file === 'string' && !prev) {
@@ -243,7 +331,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
         source: 'draft',
         source_digest: createHash('sha256').update(JSON.stringify(screen)).digest('hex'),
         document,
-        overrides: JSON.stringify({ edits, projection: await decode(document) }),
+        overrides: '[]',
       };
     } else if (input.action === 'generate') {
       if (input.source !== 'draft' && input.source !== 'feishu') refuse('Choose Feishu or draft');
@@ -269,7 +357,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
       if (!old) refuse('Version not found', 404);
       next = { ...old, revision, created_at: Date.now() };
     } else if ((input.action === 'edit' || input.action === 'native') && prev) {
-      const screens = projection ?? (await decode(prev.document));
+      const screens = await (file || native ? readNative : decode)(prev.document);
       let document: Buffer | undefined;
       let changes: FigChange[];
       if (input.action === 'native') {
@@ -283,7 +371,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
         const incoming = await readNative(document).catch(() => refuse('无法解析 OpenPencil FIG 文件'));
         changes = differences(screens, incoming);
       } else {
-        if (projection) refuse('请在 OpenPencil 中编辑此版本');
+        if (native) refuse('请在 OpenPencil 中编辑此版本');
         changes = input.changes;
         if (!Array.isArray(changes) || !changes.length || changes.length > 500)
           refuse('Expected 1–500 layer changes');
@@ -303,7 +391,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
         revision,
         created_at: Date.now(),
         document: document ?? (await encode(screens)),
-        overrides: JSON.stringify(document ? { edits, projection: screens } : edits),
+        overrides: file ? '[]' : JSON.stringify(document ? { edits, native: true } : edits),
       };
     } else return refuse('Invalid operation or missing document');
     // Read the new archive before the CAS. Do not publish a broken generation.

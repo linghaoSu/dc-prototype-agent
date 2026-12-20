@@ -909,3 +909,52 @@ it('keeps measured FIG revisions scoped to the selected prototype page', async (
   expect((await reqJson('GET',url)).body.document).toBeNull();
   expect((await reqJson('GET',url+'?screen=other.html')).body.document).toBeNull();
 });
+
+it('derives the DCE handoff and preview from the selected native FIG revision', async () => {
+  const { projectId, requirementsDoc, reqJson } = await setupHarness();
+  await requirementsDoc.create(
+    { projectId, metadata: null, actor: null, workspace: null },
+    { id: 'tasks', title: 'Tasks', content: '# Tasks' },
+  );
+  const url = '/api/projects/' + projectId + '/requirements/tasks/fig?screen=tasks.html';
+  const base = {
+    name: 'Action', x: 4, y: 8, width: 120, height: 30, fontSize: 14, fontWeight: 400,
+    radius: 4, fill: '#226bdb', color: '#ffffff',
+  };
+  const elements = [
+    { ...base, id: 'dom/bar', kind: 'panel', text: '', designKey: 'core/toolbar' },
+    { ...base, id: 'dom/action', parent: 'dom/bar', kind: 'button', text: 'New task',
+      designKey: 'core/button', component: 'other', props: { unsafe: true },
+      hints: { type: 'primary', disabled: true, size: 'sm', nativeType: 'invalid' } },
+    { ...base, id: 'dom/field', kind: 'input', text: 'Filter', designKey: 'core/input',
+      hints: { type: 'search', value: 'private' } },
+    { ...base, id: 'dom/status', kind: 'panel', text: '', designKey: 'extend/state-icon', hints: { type: 'success' } },
+  ];
+  const created = await reqJson('POST', url, { action: 'capture', expected: 0, screen: { width: 900, height: 600, elements } });
+  expect(created.status).toBe(200);
+  const { encode, decode } = await import('../../src/services/fig-prototype/codec.js');
+  const screens = await decode(Buffer.from(created.body.document.fileBase64, 'base64'));
+  const button = screens[0]!.elements.find(e => e.id === 'dom/action')!;
+  expect(button.props).toEqual({ type: 'primary', disabled: true, size: 'sm', nativeType: 'button' });
+  const save = async () => reqJson('POST', url, {
+    action: 'native', expected: 1, fileBase64: (await encode(screens)).toString('base64'),
+  });
+  button.props!.type = 'danger';
+  expect((await save()).status).toBe(400);
+  button.props!.type = 'primary';
+  button.text = 'Add task';
+  expect((await save()).status).toBe(200);
+  const { document } = (await reqJson('GET', url)).body;
+  expect(document.screens).toEqual(await decode(Buffer.from(document.fileBase64, 'base64')));
+  expect(document.handoff).toContainEqual(expect.objectContaining({
+    package: '@dao-style/core', component: 'dao-button', slots: { default: 'Add task' }, events: ['click'],
+  }));
+  expect(document.handoff).toContainEqual(expect.objectContaining({
+    package: '@dao-style/extend', component: 'dao-state-icon', props: { type: 'success' },
+  }));
+  expect(JSON.stringify(document.handoff)).not.toMatch(/dom\/|private|unsafe/);
+  expect(document.previewChanges).toHaveLength(elements.length);
+  expect(document.previewChanges.find((e: { id: string }) => e.id === button.id).attributes.text).toBe('Add task');
+  const restored = await reqJson('POST', url, { action: 'restore', expected: 2, revision: 1 });
+  expect(restored.body.document.handoff).toEqual(created.body.document.handoff);
+});

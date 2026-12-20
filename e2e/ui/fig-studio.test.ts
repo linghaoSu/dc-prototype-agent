@@ -88,7 +88,7 @@ test('design mode uses the rendered page from Compare and returns to its live co
     data: {
       name: 'queue.html',
       content: `<!doctype html><html><body>
-    <button id="task">Open task</button><main></main><script>
+    <button id="task" data-od-component="core/button" class="btn btn--primary">Open task</button><main></main><script>
     document.querySelector('main').textContent='Task 17';
     document.querySelector('button').onclick=()=>document.querySelector('main').textContent='Details';
     </script></body></html>`,
@@ -111,6 +111,12 @@ test('design mode uses the rendered page from Compare and returns to its live co
     await expect(save).toBeEnabled({ timeout: T.long });
     await save.click();
     await expect(save).toHaveCount(0, { timeout: T.long });
+    await page.getByRole('button', { name: /组件属性|Component props/ }).click();
+    const panel = page.getByRole('dialog');
+    await expect(panel).toContainText('dao-button');
+    await expect(panel).toContainText('primary');
+    await expect(panel).toContainText('Open task');
+    await panel.getByRole('button', { name: /关闭|Close/ }).click();
   } else {
     await design.click();
     await expect(page.getByRole('alert')).toContainText('未配置自托管 OpenPencil');
