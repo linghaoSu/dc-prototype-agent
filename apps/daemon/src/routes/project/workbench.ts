@@ -191,7 +191,7 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
       if (!info) throw new RequirementsDocError('REQ_NOT_FOUND', 404, 'Source not available on your line');
       if (source === 'draft') return { title: info.title, markdown: info.working ?? '' };
       if (info.binding && !ctx.multiUser && ctx.requirementsDoc.readLocalFeishu) {
-        const {markdown} = await ctx.requirementsDoc.readLocalFeishu(context.projectId, String(req.params.reqId), info.binding);
+        const {markdown} = await ctx.requirementsDoc.readLocalFeishu(context.projectId, String(req.params.reqId), info.binding, req.method === 'GET');
         return { title: info.title, markdown };
       }
       if (!info.binding || !ctx.figFeishu) throw new RequirementsDocError('BAD_REQUEST', 400, 'Feishu document is not connected');

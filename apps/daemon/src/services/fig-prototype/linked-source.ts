@@ -1,7 +1,13 @@
+import { createHash } from 'node:crypto';
 import { isValidRequirementId, type FeishuRequirementDocResponse } from '@open-design/contracts';
 import { decorateFetchWithDaemonSession, resolveCliSessionCookie } from '../../cli-auth.js';
 import { readCliSessionFile } from '../../cli/session-file.js';
 import { RequirementsDocError } from '../requirements-doc/index.js';
+
+// The workspace can request document drift and a prototype source at once.
+// Only share concurrent reads in the same local session. Generation and
+// confirmation must fetch again, even while a preview is loading.
+const previews = new WeakMap<typeof fetch, Map<string, Promise<FeishuRequirementDocResponse>>>();
 
 // Opt-in local development bridge. Neither the request nor imported project
 // content can select the server, account, or target project.
@@ -11,6 +17,7 @@ export async function readLinkedDocument(
   binding: { docToken: string; nodeToken: string | null },
   env: NodeJS.ProcessEnv,
   request: typeof fetch = fetch,
+  preview = false,
 ): Promise<FeishuRequirementDocResponse> {
   const remote = env.OD_FIG_REMOTE_PROJECT;
   if (
@@ -31,14 +38,49 @@ export async function readLinkedDocument(
     throw new RequirementsDocError('BAD_REQUEST', 403, '请使用指定服务器的设备登录会话。');
   const origin = session.daemonOrigin;
   const read = decorateFetchWithDaemonSession(request, origin, session);
+  const load = () => fetchDocument(origin, remote, reqId, binding, read);
+  if (!preview) return load();
+  const key = createHash('sha256')
+    .update(
+      JSON.stringify([
+        origin,
+        projectId,
+        remote,
+        reqId,
+        binding.docToken,
+        binding.nodeToken,
+        session.cookieName,
+        session.cookieValue,
+      ]),
+    )
+    .digest('hex');
+  const inFlight = previews.get(request) ?? new Map<string, Promise<FeishuRequirementDocResponse>>();
+  const active = inFlight.get(key);
+  if (active) return active;
+  previews.set(request, inFlight);
+  const loading = load().finally(() => inFlight.delete(key));
+  inFlight.set(key, loading);
+  return loading;
+}
+
+async function fetchDocument(
+  origin: string,
+  remote: string,
+  reqId: string,
+  binding: { docToken: string; nodeToken: string | null },
+  read: typeof fetch,
+) {
+  const signal = AbortSignal.timeout(90_000);
   const response = await read(
     origin + '/api/projects/' + remote + '/requirements/' + encodeURIComponent(reqId) + '/feishu/doc',
     {
       method: 'GET',
       headers: { 'cache-control': 'no-store' },
-      signal: AbortSignal.timeout(30000),
+      signal,
     },
-  ).catch(() => {
+  ).catch((err: unknown) => {
+    if (signal.aborted || (err instanceof Error && err.name === 'TimeoutError'))
+      throw new RequirementsDocError('BAD_REQUEST', 504, '读取飞书文档超时，请稍后重试。');
     throw new RequirementsDocError('BAD_REQUEST', 502, '连接需求服务器失败，请检查网络并重试。');
   });
   if (!response.ok)

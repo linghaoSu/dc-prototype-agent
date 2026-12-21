@@ -3063,7 +3063,10 @@ function WorkbenchSurface({
       selectedDeptId={selectedDeptId}
       activeProjectId={activeProject.id}
       breadcrumbs={breadcrumbs}
-      linkedRequirement={!!(requirementRoute&&fig.data?.linked)}
+      linkedRequirement={!!(requirementRoute && fig.data?.linked)}
+      pairedFeishu={requirementRoute && currentDetail?.status.localConfirmationOnly
+        ? (fig.sourceError ? 'failed' : 'readonly')
+        : undefined}
       feishuGate={feishuGate}
       connectedAgentsCount={connectedAgentsCount}
       unverifiedAgentsCount={agents.filter((agent) => agent.authUnverified).length}

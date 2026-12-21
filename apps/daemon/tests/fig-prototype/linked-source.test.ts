@@ -44,7 +44,33 @@ it('restricts local FIG generation to an explicitly paired project, origin and F
     await expect(
       readLinkedDocument('local', 'models', { ...binding, docToken: 'different' }, env, fetchDoc),
     ).rejects.toMatchObject({ status: 409 });
-    await expect(readLinkedDocument('local', 'models', binding, env, fetchDoc)).resolves.toMatchObject({markdown:'## 模型服务列表'});
+    await expect(readLinkedDocument('local', 'models', binding, env, fetchDoc)).resolves.toMatchObject({
+      markdown: '## 模型服务列表',
+    });
+    fetchDoc.mockClear();
+    const preview = () => readLinkedDocument('local', 'models', binding, env, fetchDoc, true);
+    const simultaneous = [
+      preview(),
+      preview(),
+      readLinkedDocument('local', 'models', binding, env, fetchDoc),
+    ];
+    writeFileSync(
+      file,
+      JSON.stringify({ schemaVersion: 1, daemonOrigin: origin, cookieValue: 'y'.repeat(43) }),
+    );
+    await Promise.all([...simultaneous, preview()]);
+    expect(fetchDoc).toHaveBeenCalledTimes(3);
+    await preview();
+    expect(fetchDoc).toHaveBeenCalledTimes(4);
+    const interrupted = vi.fn(async () => {
+      throw new DOMException('slow origin', 'TimeoutError');
+    });
+    for (let i = 0; i < 2; i++) {
+      await expect(
+        readLinkedDocument('local', 'models', binding, env, interrupted, true),
+      ).rejects.toMatchObject({ status: 504 });
+    }
+    expect(interrupted).toHaveBeenCalledTimes(2);
     await expect(
       readLinkedDocument('local', 'models', binding, env, async () => new Response(null, { status: 403 })),
     ).rejects.toMatchObject({ status: 403 });

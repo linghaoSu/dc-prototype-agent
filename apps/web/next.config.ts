@@ -188,6 +188,9 @@ const nextConfig: NextConfig = {
       }
       : !isProd
       ? {
+        // A live Feishu read can span several requests. Let the daemon return
+        // its own timeout before ending a development proxy request.
+        experimental: { proxyTimeout: 120_000 },
         async rewrites() {
           // In dev we run the daemon on a sibling port; proxy the app API
           // proxy so the SPA can hit /api, /artifacts, and /frames without

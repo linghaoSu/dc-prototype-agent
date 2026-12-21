@@ -29,6 +29,7 @@ export interface WorkbenchShellProps {
   unverifiedAgentsCount?: number;
   projectFeishuConfigured?: boolean;
   linkedRequirement?: boolean;
+  pairedFeishu?: 'readonly' | 'failed' | undefined;
   legacyHref?: string;
   notices?: WorkbenchNotice[];
   onNavigate: (route: WorkbenchRoute) => void;
@@ -114,6 +115,7 @@ export function WorkbenchShell({
   unverifiedAgentsCount = 0,
   projectFeishuConfigured,
   linkedRequirement,
+  pairedFeishu,
   legacyHref = '?legacy=1',
   notices,
   onNavigate,
@@ -136,13 +138,19 @@ export function WorkbenchShell({
   const feishuReady = feishuGate.configured && feishuGate.allowedWrite;
   const aiPlatformAvailable = connectedAgentsCount > 0 || unverifiedAgentsCount > 0;
   const readinessClass =
-    feishuReady && aiPlatformAvailable
+    pairedFeishu === 'readonly' && aiPlatformAvailable
+      ? ''
+      : !pairedFeishu && feishuReady && aiPlatformAvailable
       ? 'is-ready'
-      : !feishuGate.configured || !aiPlatformAvailable
+      : pairedFeishu === 'failed' || !feishuGate.configured || !aiPlatformAvailable
         ? 'is-warn'
         : '';
 
-  const feishuLabel = linkedRequirement&&!feishuReady
+  const feishuLabel = pairedFeishu === 'failed'
+    ? isZh ? '飞书读取失败 · 请重试' : 'Feishu read failed · Retry'
+    : pairedFeishu === 'readonly'
+    ? isZh ? '飞书只读 · 仅本地确认' : 'Feishu read-only · Local confirmation'
+    : linkedRequirement && !feishuReady
     ? isZh ? '文档已关联 · 本机账号未授权' : 'Document linked · Local account not authorized'
     : feishuReady
     ? projectFeishuConfigured === false

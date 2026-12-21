@@ -556,7 +556,7 @@ export function registerFeishuRequirementsRoutes(app: Express, deps: RegisterFei
         throw makeCodedError(404, 'FEISHU_DOC_NOT_FOUND', `requirement ${info.reqId} is not linked to a Feishu document`);
       }
 
-      const docRead = local ? await local(context.projectId, info.reqId, info.binding) : await callHubFeishu<FeishuDocRead>(req, res, deps, {
+      const docRead = local ? await local(context.projectId, info.reqId, info.binding, true) : await callHubFeishu<FeishuDocRead>(req, res, deps, {
         method: 'POST',
         path: '/docs/read',
         body: { doc: info.binding.nodeToken || info.binding.docToken },

@@ -142,7 +142,7 @@ export interface RequirementsFeishuDeps {
 export interface RequirementsDocServiceDeps {
   /** A paired single-user daemon may read only its configured project through the operator's session. */
   localFeishuProject?: string;
-  readLocalFeishu?: (project: string, reqId: string, binding: RequirementFeishuBinding) => Promise<FeishuDocRead>;
+  readLocalFeishu?: (project: string, reqId: string, binding: RequirementFeishuBinding, preview?: boolean) => Promise<FeishuDocRead>;
   projectsRoot: string;
   multiUser: boolean;
   readProjectFile: (root: string, id: string, name: string, metadata?: unknown, opts?: unknown) => Promise<{ buffer: Buffer }>;

@@ -238,9 +238,9 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
     projectsRoot: host.PROJECTS_DIR,
     ...(!host.multiUser && process.env.OD_FIG_LOCAL_PROJECT ? {
       localFeishuProject: process.env.OD_FIG_LOCAL_PROJECT,
-      readLocalFeishu: async (project, reqId, binding) => {
+      readLocalFeishu: async (project, reqId, binding, preview) => {
         const { readLinkedDocument } = await import('../services/fig-prototype/linked-source.js');
-        return readLinkedDocument(project, reqId, binding, process.env);
+        return readLinkedDocument(project, reqId, binding, process.env, fetch, preview);
       },
     } : {}),
     multiUser: host.multiUser,
