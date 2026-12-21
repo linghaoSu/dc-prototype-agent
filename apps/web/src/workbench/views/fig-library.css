@@ -1,0 +1,432 @@
+.fig-library {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  color-scheme: dark;
+  color: var(--fig-text);
+  background: var(--fig-canvas);
+  border: 0;
+  font:
+    13px/1.55 system-ui,
+    sans-serif;
+
+  & * {
+    box-sizing: border-box;
+  }
+  & .fl-shell,
+  & .fl-editor {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+  & button,
+  & input {
+    border: 0;
+    font: inherit;
+    color: inherit;
+    border-radius: 6px;
+  }
+  & a {
+    color: var(--fig-code);
+  }
+  & button,
+  & summary {
+    cursor: pointer;
+  }
+  & button {
+    display: inline-flex;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 10px;
+    background: transparent;
+    text-align: left;
+    line-height: 1.4;
+  }
+  & button:hover:not(:disabled),
+  & button[aria-pressed='true'] {
+    background: var(--fig-hover);
+  }
+  & button:disabled {
+    opacity: 0.48;
+    cursor: default;
+  }
+  & svg {
+    flex: none;
+  }
+  & button.fl-primary,
+  & button.fl-primary:hover:not(:disabled) {
+    color: var(--fig-ink);
+    background: var(--fig-accent);
+    padding-inline: 14px;
+    font-weight: 600;
+  }
+  & button.fl-primary:hover:not(:disabled) {
+    filter: brightness(0.93);
+  }
+  & .fl-grow {
+    flex: 1;
+  }
+  & .fl-editor .fl-bar strong {
+    max-width: 45vw;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  & .fl-bar,
+  & nav,
+  & .fl-row,
+  & label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  & .fl-bar {
+    min-height: 54px;
+    padding: 9px 16px;
+    border-bottom: 1px solid var(--fig-border);
+    background: var(--fig-surface);
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  & .fl-bar strong {
+    font-size: 14px;
+    margin-right: 6px;
+  }
+  & .fl-bar nav {
+    margin-left: 12px;
+  }
+  & h3,
+  & h4 {
+    margin: 0;
+  }
+  & h3 {
+    font-size: 15px;
+  }
+  & p,
+  & .fl-mute,
+  & small,
+  & .fl-count {
+    color: var(--fig-muted);
+    font-size: 12px;
+  }
+  & p {
+    margin: 6px 0;
+  }
+  & [role='alert'] {
+    color: var(--fig-deleted);
+  }
+  & input[type='search'],
+  & .fl-filter {
+    background: var(--fig-field);
+    border-radius: 7px;
+    padding: 8px 10px;
+    width: 100%;
+    min-width: 0;
+  }
+  & input[type='checkbox'] {
+    flex: 0 0 15px;
+    width: 15px;
+    height: 15px;
+    padding: 0;
+    margin: 0 2px 0 0;
+    accent-color: var(--fig-accent);
+  }
+  & .fl-filter input {
+    padding: 0;
+  }
+  & .fl-status {
+    padding: 6px 20px;
+    background: var(--fig-field);
+    font-size: 12px;
+  }
+  & .fl-status button {
+    margin-left: 10px;
+    padding: 3px 7px;
+    color: var(--fig-text);
+  }
+  & .fl-editor iframe {
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    border: 0;
+  }
+  & .fl-catalog,
+  & .fl-review {
+    display: grid;
+    flex: 1;
+    min-height: 0;
+    grid-template-columns: 284px minmax(0, 1fr) 274px;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  & .fl-review {
+    grid-template-columns: minmax(0, 1fr) minmax(315px, 26%);
+  }
+  & aside {
+    background: var(--fig-surface);
+    padding: 18px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    border-left: 1px solid var(--fig-border);
+  }
+  & .fl-list {
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--fig-border);
+    padding: 14px 10px 0;
+  }
+  & .fl-list nav {
+    gap: 1px;
+    margin: 12px 0 2px;
+    flex-wrap: wrap;
+  }
+  & .fl-list nav button {
+    font-size: 12px;
+    padding: 6px 8px;
+  }
+  & .fl-count {
+    padding: 10px 9px;
+  }
+  & .fl-items {
+    flex: 1;
+    overflow-y: auto;
+  }
+  & .fl-items button {
+    white-space: nowrap;
+    width: 100%;
+    font-size: 12px;
+    gap: 9px;
+    padding-block: 9px;
+  }
+  & .fl-items button span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & .fl-items button svg {
+    color: var(--fig-code);
+  }
+  & .fl-items button[aria-pressed='true'] {
+    background: var(--fig-selection);
+    color: var(--fig-selection-ink);
+  }
+  & .fl-canvas {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    padding: 32px 28px 72px;
+    background: radial-gradient(var(--fig-grid) 1px, transparent 1px) 0 0 / 17px 17px;
+    align-items: center;
+    justify-content: center;
+    min-height: 0;
+  }
+  & figure {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-height: 0;
+    flex: 1;
+    justify-content: center;
+    align-items: center;
+    gap: 10px;
+  }
+  & figure div {
+    display: flex;
+    overflow: auto;
+    width: 100%;
+    min-height: 0;
+  }
+  & figure img {
+    max-width: 100%;
+    max-height: 100%;
+    margin: auto;
+    object-fit: contain;
+    background: var(--fig-paper);
+  }
+  & .fl-zoom figure img {
+    max-width: none;
+    max-height: none;
+    flex-shrink: 0;
+  }
+  & figcaption {
+    font-size: 12px;
+    color: var(--fig-muted);
+  }
+  & .fl-canvas button {
+    position: absolute;
+    bottom: 22px;
+    padding: 8px 14px;
+    background: var(--fig-surface);
+    border: 1px solid var(--fig-border);
+    border-radius: 12px;
+    box-shadow: 0 3px 16px var(--fig-shadow);
+  }
+
+  & .fl-inspector section,
+  & .fl-release,
+  & .fl-project {
+    border-top: 1px solid var(--fig-border);
+    margin-top: 16px;
+    padding-top: 16px;
+  }
+  & .fl-inspector h4 {
+    margin: 0 0 8px;
+  }
+  & .fl-inspector section > button,
+  & .fl-inspector details > button {
+    width: 100%;
+    font-size: 12px;
+    margin-top: 3px;
+  }
+  & code {
+    color: var(--fig-code);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    background: transparent;
+    padding: 0;
+  }
+  & .fl-inspector button {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  & .fl-inspector h3 {
+    word-break: break-word;
+  }
+  & .fl-center {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 28px;
+  }
+  & .fl-center > section {
+    max-width: 780px;
+    margin: 0 auto;
+  }
+  & .fl-center h2 {
+    font-size: 19px;
+    margin: 0;
+  }
+  & .fl-release {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  & .fl-release button {
+    flex-shrink: 0;
+  }
+  & .fl-change {
+    margin-block: 10px;
+    display: flex;
+    flex-direction: column;
+    padding: 9px 12px;
+    background: var(--fig-field);
+    border-radius: 7px;
+  }
+  & .fl-change small {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  & .fl-projects {
+    margin-top: 18px;
+  }
+  & .fl-row button {
+    white-space: nowrap;
+  }
+  & .fl-project-list {
+    max-height: 215px;
+    overflow: auto;
+    padding: 8px 0;
+  }
+  & .fl-projects label {
+    margin: 8px 0;
+    cursor: pointer;
+  }
+  & .fl-projects label strong {
+    overflow-wrap: anywhere;
+  }
+  & .fl-projects label small {
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  & details {
+    margin: 8px 0;
+    font-size: 12px;
+  }
+  & summary {
+    padding-block: 5px;
+  }
+  & .fl-project > div {
+    margin: 8px 0;
+    background: var(--fig-field);
+    padding: 3px 12px 6px;
+    border-radius: 8px;
+  }
+  & .fl-projects .fl-summary {
+    color: var(--fig-accent);
+  }
+  & .fl-projects button.fl-primary {
+    margin: 12px 0;
+  }
+  @media (max-width: 1080px) {
+    & .fl-catalog {
+      grid-template-columns: 218px minmax(0, 1fr) 225px;
+    }
+    & .fl-mute {
+      display: none;
+    }
+    & .fl-canvas {
+      padding-inline: 12px;
+    }
+    & .fl-bar {
+      gap: 3px;
+      padding-inline: 10px;
+    }
+    & .fl-bar button,
+    & .fl-list nav button {
+      padding: 7px;
+      font-size: 12px;
+    }
+  }
+  @media (max-width: 730px) {
+    & .fl-catalog,
+    & .fl-review {
+      display: flex;
+      flex-wrap: wrap;
+      overflow: auto;
+    }
+    & .fl-list {
+      width: 43%;
+      height: 48%;
+      min-height: 280px;
+    }
+    & .fl-canvas {
+      width: 57%;
+      min-height: 280px;
+      height: 48%;
+      padding-bottom: 46px;
+    }
+    & .fl-review .fl-canvas,
+    & .fl-inspector {
+      width: 100%;
+    }
+    & .fl-canvas button {
+      bottom: 6px;
+      padding: 4px 12px;
+    }
+    & .fl-bar nav {
+      margin-left: 0;
+    }
+  }
+}

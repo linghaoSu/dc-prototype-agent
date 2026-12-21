@@ -59,7 +59,7 @@ export async function requestFig(
   headers: HeadersInit,
   mutation?: FigMutation,
   signal?: AbortSignal,
-  known?: number,
+  known?: number | string,
 ): Promise<FigResponse | undefined> {
   const res = await fetch(url, {
     method: mutation ? 'POST' : 'GET',
@@ -194,7 +194,8 @@ export function useWorkbenchFig(input: {
     async (signal?: AbortSignal) => {
       if (!url) return;
       const ticket = ++seq.current;
-      const known = ref.current?.key === key ? ref.current.data?.document?.revision : undefined;
+      const cached = ref.current?.key === key ? ref.current.data?.document : undefined;
+      const known = cached?.library ? cached.revision + '-' + cached.library.available : cached?.revision;
       try {
         const next = await requestFig(url, headers, undefined, signal, draft ? known : undefined);
         if (signal?.aborted || ticket !== seq.current) return;

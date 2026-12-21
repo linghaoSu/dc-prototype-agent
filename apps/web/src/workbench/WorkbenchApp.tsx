@@ -3533,7 +3533,7 @@ function WorkbenchSurface({
                 <AccountSection />
               </Suspense>
             ),
-            liveDesignSystemSettings: <LiveWorkbenchDesignSystems locale={locale} />,
+            liveDesignSystemSettings: <LiveWorkbenchDesignSystems locale={locale} projects={liveProjects} />,
           } : {})}
           botSettings={skipRemoteHydration ? botSettings : currentBot?.config ?? {
             notifyOnReviewReady: false, notifyOnPrototypeOutdated: false, notifyOnCommentMention: false, enableBotChatCommand: false,

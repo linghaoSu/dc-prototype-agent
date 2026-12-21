@@ -156,6 +156,15 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
       throw error;
     }
   };
+  app.post('/api/projects/:id/fig-library/impact', handle('writeFiles', async (req,res,context) => {
+    const { libraryImpact } = await import('../../services/fig-prototype/library-impact.js');
+    return res.json(await libraryImpact(ctx.db,context.projectId,req.body));
+  }));
+  app.post('/api/projects/:id/fig-library/sync', handle('writeFiles', async (req,res,context) => {
+    const { syncProjectLibrary } = await import('../../services/fig-prototype/library-impact.js');
+    const author=ctx.callerDisplayName?.(req)??ctx.callerUserId?.(req);
+    return res.json(await syncProjectLibrary(ctx.db,context.projectId,req.body,author));
+  }));
   const figPath = '/api/projects/:id/requirements/:reqId/fig';
   app.get(figPath, handle('read', async (req, res, context) => {
     const { figStore } = await import('../../services/fig-prototype/store.js');
@@ -163,7 +172,7 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     res.set('Cache-Control','private, no-store');
     if (req.query.revision === undefined && req.query.sourceHash === undefined && req.query.screen === undefined) {
       const current = store.currentRevision();
-      if (current && req.get('If-None-Match') === 'W/"fig-' + current + '"') return res.status(304).end();
+      if (current && req.get('If-None-Match') === store.etag(current)) return res.status(304).end();
     }
     const document = await store.read(
       req.query.revision === undefined ? undefined : Number(req.query.revision),
@@ -171,7 +180,7 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     );
     const info = req.query.revision === undefined ? await figSource(context) : null;
     if (!document && !info) throw new RequirementsDocError('REQ_NOT_FOUND', 404, 'Requirement not found');
-    if (document) res.set('ETag','W/"fig-'+document.revision+'"');
+    if (document) res.set('ETag',store.etag(document.revision));
     return res.json({ document, linked: Boolean(info?.binding), editorUrl: openPencilEndpoint() });
   }, { reqScoped: true }));
 

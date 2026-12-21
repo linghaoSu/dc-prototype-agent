@@ -9,7 +9,7 @@ import { useProjectWorkspaceScope, projectWorkspaceContext } from '../../collab/
 import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
 import { useWorkspaceContext } from '../../collab/useWorkspaceContext';
 import { workspaceIdentityCacheKey, workspaceProjectHeaders } from '../../collab/workspace-identity';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   DESIGN_LOOM_PRODUCT,
   type FigScreen,
@@ -47,6 +47,8 @@ function download(href: string, name: string) {
   a.download = name;
   a.click();
 }
+const FigLibrary = lazy(() => import('./FigLibrary'));
+
 export default function FigStudio(props: Props) {
   const workspace = useWorkspaceContext();
   const scope = useProjectWorkspaceScope(props.project);
@@ -179,6 +181,7 @@ function Studio({
     [error, setError] = useState('');
   const data=embed?.data??remoteData;
   const doc = data?.document;
+  const [libraryOpen,showLibrary]=useState(false);
   const sharing=useRef<HTMLDetailsElement>(null);
   const tools=useRef<HTMLElement>(null);
   useEffect(()=>{
@@ -486,6 +489,11 @@ function Studio({
     );
   return (
     <div className={'fig-studio'+(compact?' fs-embedded':'')+(showLinks?' fs-with-links':'')} data-fig-revision={doc?.revision} data-fig-screen={screen?.id}>
+      {libraryOpen&&!readOnly&&!publicView&&doc&&<Suspense fallback={<div role="status">正在打开共享组件库…</div>}>
+        <FigLibrary headers={headers} projects={[{id:project,name:doc.title+' 所在项目'}]}
+          defaultSource={parent?.librarySource?.symbolId??parent?.librarySource?.groupId}
+          onClose={changed=>{showLibrary(false);if(changed)void request()}}/>
+      </Suspense>}
       <header ref={tools}>
         {!embedded && review === null && (
           <a href={'/projects/' + encodeURIComponent(project)} aria-label="返回项目">
@@ -523,6 +531,10 @@ function Studio({
                 <details>
                   <summary>文件</summary>
                   <nav>
+                    {doc.library&&<button type="button" onClick={e=>{
+                      const menu=e.currentTarget.closest('details');if(menu)menu.open=false;
+                      showLibrary(true);
+                    }}>DCE6 共享组件库</button>}
                     {doc.library?.impact && (
                       <details className="fs-impact">
                         <summary>组件库影响范围 · {doc.library.impact.length} 页</summary>

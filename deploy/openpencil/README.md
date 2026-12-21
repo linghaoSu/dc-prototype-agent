@@ -95,3 +95,61 @@ or configure `OD_FIG_PREVIEW_FILE` or `OD_FIG_PREVIEW_URL` explicitly when using
 a mirror. These samples are used for the extended catalogue and imported
 page controls. A wholly native draft needs only the approved library and
 the original Sketch.
+
+## Shared DCE6 releases
+
+Keep the digest-pinned seed and Preview samples available even after the
+first release. Point the seed settings above at an immutable copy. A moving
+GitLab branch can change after the first style publication.
+
+In Workbench, open **Settings → Design System → DCE6 shared components**.
+In a writable FIG prototype use **文件 → DCE6 共享组件库**. Search by name,
+Sketch ID, scene or Vue component. **编辑母版** opens the existing component
+in the self-hosted OpenPencil editor. Review the original and modified
+appearance, changed properties, inherited changes and selected project
+impact. Closing a review without publishing leaves the shared library and
+all projects unchanged. Use project design mode for a local instance override
+or a project-specific component.
+
+For publishing, configure the multi-user daemon with the hub's exact GitLab
+base URL in `OD_FIG_LIBRARY_ORIGIN`, the numeric repository ID in
+`OD_FIG_LIBRARY_PROJECT_ID`, its namespace and name in
+`OD_FIG_LIBRARY_PROJECT_PATH`, and optionally a branch in
+`OD_FIG_LIBRARY_REF` (default `main`). Use a private or internal repository.
+The branch must already contain the checked seed under `dce6/library.fig`,
+`dce6/preview.json` and `dce6/manifest.json`. The schema 1 manifest must
+identify library `dce6`, file `library.fig`, its `sha256` and `bytes`, the
+original `baseSha256`, `sketchSha256` and a `preview` object with `file`,
+`sha256` and `bytes`. Keep the branch restricted to trusted publishers.
+
+Publication uses the signed-in maintainer's GitLab lease. A single commit
+updates the FIG and manifest with both previous file versions checked.
+The daemon reads back that commit, verifies both files and the unchanged
+samples, then records the release in its database. See the
+[daemon data directory contract](../../AGENTS.md#daemon-data-directory-contract).
+Do not configure an operator token for publishing. An unconfigured or
+single-user service can inspect and preview a draft. Retrying the same
+review after an interrupted acknowledgment reuses a matching commit.
+A different GitLab edit stops the publish. A fresh database starts from
+the configured seed. Preserve the database and release history in a
+deployment migration.
+
+New drafts use the active library. **同步项目** applies reviewed changes
+to selected writable project drafts with individual revision checks.
+Already aligned documents keep their revision. Resolve a stale edit or
+incompatible mapping before retrying. **版本 → 预览回退** publishes an exact
+previous archive as a new release. Synchronize affected drafts separately.
+Past FIG revisions, locked review links and pinned deliveries keep their
+original content.
+
+The same operations are available via `od workbench library` with `--json`.
+Use `list` to get `current.id`, then `master <id> --revision <current.id>`.
+Pass JSON to `open`, `preview`, `publish`, `impact` or `sync` with
+`--request-file <path|->`. The expected value is always the release record
+ID from the review. Use `fileBase64` for a modified file or `restore` for a
+historical release ID. Confirm a reviewed candidate by supplying the
+returned `sha256` as `approvedSha256`. Both `impact` and `sync` require
+`--project`. Review the affected masters with `{expected, affected}`
+before publishing, check `{expected}` again after publication, then
+apply `{expected, items: [{requirement, revision}]}`. Inspect every row's
+result before marking a batch complete.

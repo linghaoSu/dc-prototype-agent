@@ -163,5 +163,6 @@ export * from './api/project-spec.js';
 export * from './runtime/project-spec.js';
 export * from './runtime/project-spec-render.js';
 export * from './api/fig-prototype.js';
+export * from './api/fig-library.js';
 export * from './prompts/fig-plan.js';
 export * from './api/requirement-blocks.js';

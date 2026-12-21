@@ -125,6 +125,14 @@ function migrate(db: SqliteDb): void {
       PRIMARY KEY (project_id, req_id, revision)
     );
 
+    CREATE TABLE IF NOT EXISTS workbench_fig_library_releases (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      summary TEXT NOT NULL,
+      affected TEXT NOT NULL,
+      document BLOB NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS workbench_fig_deliveries (
       project_id TEXT NOT NULL,
       req_id TEXT NOT NULL,

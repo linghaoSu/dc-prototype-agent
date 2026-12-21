@@ -1067,6 +1067,7 @@ import { registerFeishuLinkRoutes } from './routes/feishu-link.js';
 import { registerFeishuSpacesRoutes } from './routes/feishu-spaces.js';
 import { registerProjectFeishuBotRoutes } from './routes/project/feishu-bot.js';
 import { registerProjectDevTicketRoutes } from './routes/project/dev-tickets.js';
+import { registerFigLibraryRoutes } from './routes/fig-library.js';
 import { registerFeishuGateRoutes } from './routes/feishu-gate.js';
 import { feishuCommentsBodyParser, registerFeishuCommentsRoutes } from './routes/project/feishu-comments.js';
 import { feishuRequirementBodyParser, registerFeishuRequirementsRoutes } from './routes/project/feishu-requirements.js';
@@ -6235,6 +6236,10 @@ export async function startServer({
     emitProjectEvent,
   };
   registerProjectFeishuBotRoutes(app, projectIntegrationDeps);
+  registerFigLibraryRoutes(app, {
+    db, multiUser, runActorForRequest, gitlabLease, gitlabApi,
+    requireGitLabScope: requireGitLabScopeGate, gitlabUrl: lastKnownGitLabUrl,
+  });
   registerProjectDevTicketRoutes(app, {
     ...projectIntegrationDeps,
     requireGitLabScope: requireGitLabScopeGate,

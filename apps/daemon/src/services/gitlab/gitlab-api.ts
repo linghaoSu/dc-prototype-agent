@@ -58,6 +58,12 @@ export interface GitLabProject {
   merge_requests_access_level?: string;
 }
 export interface GitLabRepositoryTreeEntry { id: string; name: string; path: string; type: 'blob' | 'tree' | 'commit'; mode: string }
+/** Fixed DCE6 files, updated together with per-file last_commit_id preconditions. */
+export type LibraryPath = 'library.fig' | 'manifest.json' | 'preview.json';
+export interface GitLabLibraryApi {
+  libraryFile(token: string, project: number, ref: string, file: LibraryPath, retry?: RetrySignal | null): Promise<{ encoding: string; content: string; last_commit_id: string; content_sha256: string }>;
+  updateLibrary(token: string, project: number, branch: string, sha256: string, files: Record<Exclude<LibraryPath,'preview.json'>,{content:string; previous:string}>, retry?: RetrySignal | null): Promise<{ id: string }>;
+}
 export interface GitLabRepositoryApi {
   repositories(token: string, search: string, page: number, retry?: RetrySignal | null): Promise<GitLabProject[]>;
   projectMember(token: string, projectId: number, userId: number, retry?: RetrySignal | null): Promise<GitLabMember | null>;
@@ -411,7 +417,7 @@ export function createGitLabTransport(deps: GitLabApiDeps, opts: { getOnly: bool
   return { fetchImpl, timeoutMs, apiUrl, call, callRaw, readBoundedBody };
 }
 
-export function createGitLabApi(deps: GitLabApiDeps): GitLabApi & GitLabRepositoryApi {
+export function createGitLabApi(deps: GitLabApiDeps): GitLabApi & GitLabRepositoryApi & GitLabLibraryApi {
   const { fetchImpl, timeoutMs, apiUrl, call, readBoundedBody } = createGitLabTransport(deps, { getOnly: false, defaultTimeoutMs: DEFAULT_TIMEOUT_MS });
   type Resp = TransportResp;
 
@@ -497,6 +503,22 @@ export function createGitLabApi(deps: GitLabApiDeps): GitLabApi & GitLabReposito
           return { bytes, contentType: response.headers.get('content-type') };
         },
       );
+    },
+    async libraryFile(token, project, ref, file, retry) {
+      const query = new URLSearchParams({ ref });
+      const path = 'projects/' + project + '/repository/files/' + enc('dce6/' + file) + '?' + query;
+      return expectOk<Awaited<ReturnType<GitLabLibraryApi['libraryFile']>>>(await call(token, 'GET', path, undefined, retry), token, 'library file');
+    },
+    async updateLibrary(token, project, branch, sha256, files, retry) {
+      const actions = (['library.fig', 'manifest.json'] as const).map(name => ({
+        action: 'update', file_path: 'dce6/' + name, encoding: 'base64',
+        content: files[name].content, last_commit_id: files[name].previous,
+      }));
+      const result = await call(token, 'POST', 'projects/' + project + '/repository/commits', {
+        branch, commit_message: 'Publish DCE6 library ' + sha256.slice(0,12), actions,
+      }, retry);
+      if (result.status === 400 || result.status === 409) throw new GitLabApiError('GITLAB_PUSH_REJECTED',409,'GitLab 拒绝了组件库更新，请刷新后核对文件版本和分支权限。',result.status);
+      return expectOk<{id:string}>(result, token, 'library update');
     },
     async repositories(token, search, page, retry) {
       const query = new URLSearchParams({ membership: 'true', min_access_level: '40', archived: 'false', per_page: '100', page: String(page), search });

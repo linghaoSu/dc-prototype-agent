@@ -18,7 +18,8 @@ import type { FigElement, FigChange, FigMutation, FigPrototype, FigScreen } from
 import { openSketchSource } from './sketch-source.js';
 import { assembleFromSource } from './sketch-assembly.js';
 import { composeScreens } from './compose.js';
-import { decode, encode, readNative, libraryRevision, prepareDraft } from './codec.js';
+import { decode, encode, readNative, prepareDraft } from './codec.js';
+import { activeLibraryAsset, currentLibrary } from './library-store.js';
 
 type Row = {
   revision: number;
@@ -347,7 +348,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
     const { changes, incompatible, impact } = planUpgrade(screens);
     return {
       current: screens[0]?.libraryRevision ?? 'unversioned',
-      available: libraryRevision,
+      available: currentLibrary(db).revision,
       impact,
       incompatible,
       ...(changes.length ? { changes } : {}),
@@ -425,6 +426,10 @@ export function figStore(db: Database.Database, project: string, requirement: st
     };
     if (!input || !Number.isSafeInteger(input.expected)) refuse('Expected revision required');
     check(prev);
+    const release = currentLibrary(db);
+    const libraryRevision = release.revision;
+    let selected: ReturnType<typeof activeLibraryAsset>;
+    const asset = () => (selected ??= activeLibraryAsset(db, release));
     // The planner never receives a file handle or writes this store. Re-check
     // its untrusted output against the persisted revision before applying it.
     const assistant = input.action === 'assistant';
@@ -461,7 +466,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
       // Then replay the instance associations and original FIG fields.
       if (!isSketch(screens)) {
         apply(screens, edits, true);
-        return encode(screens);
+        return encode(screens, asset());
       }
       const baseline = screens.map((s) => ({
         ...s,
@@ -470,7 +475,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
           return base;
         }),
       }));
-      const bytes = await encode(baseline);
+      const bytes = await encode(baseline, asset());
       if (!prev || (!edits.length && !touched.length)) return bytes;
       apply(screens, edits, true);
       return updateNativeDocument(bytes, screens, edits, { previous: prev.document, changes: touched }).catch(
@@ -482,7 +487,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
     if (input.action === 'capture' && typeof file === 'string' && !prev) {
       await load('draft');
       const screen = measuredPage(input.screen, file);
-      const document = await encode([screen]);
+      const document = await encode([screen], asset());
       next = {
         revision,
         created_at: Date.now(),
@@ -493,6 +498,11 @@ export function figStore(db: Database.Database, project: string, requirement: st
         overrides: '[]',
       };
     } else if (input.action === 'generate') {
+      if (
+        prev &&
+        (await projectScreens(prev.document, !!native)).some((s) => s.libraryRevision !== libraryRevision)
+      )
+        refuse('请先确认组件库升级，再重新生成。', 409);
       if (input.source !== 'draft' && input.source !== 'feishu') refuse('Choose Feishu or draft');
       if (input.onlyScreen !== undefined) {
         if (!prev || typeof input.onlyScreen !== 'string' || !input.onlyScreen) refuse('请选择已有画板');
@@ -515,7 +525,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
         const original = await openSketchSource();
         screens = composeScreens(markdown, title);
         await assembleFromSource(original, screens);
-        await prepareDraft(screens);
+        await prepareDraft(screens, asset());
       } catch (error) {
         refuse(error instanceof Error ? error.message : '无法解析组件库', 422);
       }
@@ -561,7 +571,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
           else if (s.scene?.state) migrated.push(s);
           else throw Error('找不到对应的原稿页面');
         }
-        if (!native) await prepareDraft(migrated);
+        if (!native) await prepareDraft(migrated, asset());
       } catch (error) {
         refuse(error instanceof Error ? error.message : '无法核对原稿', 422);
       }
@@ -686,7 +696,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
         ...prev,
         revision,
         created_at: Date.now(),
-        document: document ?? (await encode(screens)),
+        document: document ?? (await encode(screens, asset())),
         overrides: file
           ? '[]'
           : JSON.stringify({
@@ -760,6 +770,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
     }
     db.transaction(() => {
       check(row());
+      if (!file && currentLibrary(db).id !== release.id) refuse('组件库已更新，请重新加载后再保存。', 409);
       db.prepare(
         'INSERT INTO workbench_fig_versions(project_id,req_id,revision,created_at,source,source_digest,title,document,overrides) VALUES(?,?,?,?,?,?,?,?,?)',
       ).run(
@@ -776,5 +787,8 @@ export function figStore(db: Database.Database, project: string, requirement: st
     })();
     return { ...result, history: [revision, ...result.history].slice(0, 50) };
   }
-  return { read, save, currentRevision };
+  function etag(revision: number) {
+    return 'W/"fig-' + revision + '-' + currentLibrary(db).revision + '"';
+  }
+  return { read, save, currentRevision, etag };
 }

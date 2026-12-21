@@ -87,30 +87,35 @@ function bundledFace(fontFamily?: string) {
   return { fontFamily: 'Noto Sans SC', fontWeight: sketchWeights[fontFamily]! };
 }
 
-export const libraryRevision = createHash('sha256')
-  .update(frames.librarySha256)
-  .update(
-    JSON.stringify([
-      tableParts,
-      stepParts,
-      frames.previewSha256,
-      tags,
-      scenes,
-      frames,
-      aliases,
-      sketchWeights,
-      'Noto Sans SC',
-      'library-instances-v3',
-    ]),
-  )
-  .digest('hex')
-  .slice(0, 12);
-export async function createDce6Library(nativeSymbolsOnly = false) {
+export const libraryFingerprint = (sha256: string) =>
+  createHash('sha256')
+    .update(sha256)
+    .update(
+      JSON.stringify([
+        tableParts,
+        stepParts,
+        frames.previewSha256,
+        tags,
+        scenes,
+        frames,
+        aliases,
+        sketchWeights,
+        'Noto Sans SC',
+        'library-instances-v3',
+      ]),
+    )
+    .digest('hex')
+    .slice(0, 12);
+export const libraryRevision = libraryFingerprint(frames.librarySha256);
+export type FigLibraryAsset = { revision: string; bytes: Buffer };
+export async function createDce6Library(nativeSymbolsOnly = false, asset?: FigLibraryAsset) {
   await initCodec();
   // The projection worker only reads a saved document. Resolve the private
   // library lazily on the generation path, never during CLI startup or playback.
   const { loadFigLibrary, loadPreviewSamples } = await import('./sketch-source.js');
-  const graph = await parseFigFile(await loadFigLibrary(frames.librarySha256));
+  const graph = await parseFigFile(
+    asset ? Uint8Array.from(asset.bytes).buffer : await loadFigLibrary(frames.librarySha256),
+  );
   // The native seed includes the authored FIG glyphs, line boxes, backgrounds
   // and overrides. A master can also carry signatures for a different label
   // placed by an instance. Only matching contours can replace a bundled face.
@@ -124,7 +129,7 @@ export async function createDce6Library(nativeSymbolsOnly = false) {
       })),
     });
   }
-  const revision = libraryRevision;
+  const revision = asset?.revision ?? libraryRevision;
   const library = graph.getPages()[0]!;
   graph.updateNode(library.id, { name: 'DCE6 · ' + revision });
   const heights = [0, 0, 0, 0];
@@ -305,8 +310,11 @@ function libraryPicker(graph: SceneGraph) {
 
 // Resolve design-system defaults before applying the designer's edit journal.
 // Dimensions and text belong to the page, control styling belongs to its master.
-export async function prepareDraft(screens: FigScreen[]) {
-  const graph = await createDce6Library(screens.every((s) => s.elements.every((e) => nativeKind(e))));
+export async function prepareDraft(screens: FigScreen[], asset?: FigLibraryAsset) {
+  const graph = await createDce6Library(
+    screens.every((s) => s.elements.every((e) => nativeKind(e))),
+    asset,
+  );
   const select = libraryPicker(graph);
   for (const screen of screens)
     for (const e of screen.elements) {
@@ -343,8 +351,11 @@ export async function prepareDraft(screens: FigScreen[]) {
     }
 }
 
-export async function encode(screens: FigScreen[]): Promise<Buffer> {
-  const graph = await createDce6Library(screens.every((s) => s.elements.every((e) => nativeKind(e))));
+export async function encode(screens: FigScreen[], asset?: FigLibraryAsset): Promise<Buffer> {
+  const graph = await createDce6Library(
+    screens.every((s) => s.elements.every((e) => nativeKind(e))),
+    asset,
+  );
   const selectMaster = libraryPicker(graph);
   const variants = new Map<string, SceneNode>();
   // The imported first page already uses the lowest order key. Regenerate

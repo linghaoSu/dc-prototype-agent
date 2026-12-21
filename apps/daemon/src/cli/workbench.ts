@@ -4,6 +4,12 @@ import { DESIGN_LOOM_PRODUCT } from '@open-design/release';
 const CLI = DESIGN_LOOM_PRODUCT.cliName;
 
 const HELP = `Usage
+  ${CLI} workbench library list
+  ${CLI} workbench library master <id> --revision <releaseId>
+  ${CLI} workbench library open|preview|publish --request-file <path|->
+    Pass {expected,master?} for the library FIG. Preview a fileBase64 or restore release id and publish the reviewed body with approvedSha256.
+  ${CLI} workbench library impact|sync --project <id> --request-file <path|->
+    Review {expected,affected?} and sync {expected,items:[{requirement,revision}]} against the same release.
   ${CLI} workbench fig ai --project <id> --requirement <reqId> --prompt-file <path|-> [--source feishu|draft] [--screen <id>] [--node <id>] [--agent codex|claude]
   ${CLI} workbench fig deliveries --project <id> --requirement <reqId>
   ${CLI} workbench fig freeze --project <id> --requirement <reqId> --request-file <path|->
@@ -96,6 +102,13 @@ const TICKETS = `${PROJECT}/dev-tickets`;
 const FEISHU_BOT = `${PROJECT}/feishu-bot`;
 
 const OPERATIONS = new Map<string, Operation>([
+  ['library list', { method:'GET',path:'/api/fig-library' }],
+  ['library master', { method:'GET',path:'/api/fig-library/master/:id',query:{revision:'expected'} }],
+  ['library open', { method:'POST',path:'/api/fig-library/open',body:'required' }],
+  ['library preview', { method:'POST',path:'/api/fig-library/preview',body:'required' }],
+  ['library publish', { method:'POST',path:'/api/fig-library/publish',body:'required' }],
+  ['library impact', { method:'POST',path:PROJECT+'/fig-library/impact',body:'required' }],
+  ['library sync', { method:'POST',path:PROJECT+'/fig-library/sync',body:'required' }],
   ['fig ai', { method: 'POST', path: `${PROJECT}/requirements/:requirement/fig`, query:{screen:'screen',source:'source'} }],
   ['fig deliveries', { method:'GET',path:`${PROJECT}/requirements/:requirement/fig/deliveries` }],
   ['fig freeze', { method:'POST',path:`${PROJECT}/requirements/:requirement/fig/deliveries`,body:'required' }],

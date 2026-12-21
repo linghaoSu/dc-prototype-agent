@@ -34,6 +34,18 @@ function harness(responseBody: unknown = { ok: true }, status = 200, requestBody
 
 describe('od workbench', () => {
   it.each([
+    { args:['list'],method:'GET',path:'' },
+    { args:['master','1:2','--revision','record'],method:'GET',path:'/master/1%3A2?expected=record' },
+    ...['open','preview','publish'].map(name=>({args:[name,'--request-file','-'],method:'POST',path:'/'+name})),
+  ])('routes the shared library $args through the daemon without project scope',async({args,method,path})=>{
+    const h=harness();
+    expect(await h.run(['library',...args,'--json'])).toBe(0);
+    expect(h.calls[0]).toMatchObject({path:'/api/fig-library'+path,method});
+    expect(JSON.parse(h.stdout.join(''))).toEqual({ok:true});
+  });
+  it.each([
+    { args:['library','impact'],method:'POST',path:'/fig-library/impact',body:true },
+    { args:['library','sync'],method:'POST',path:'/fig-library/sync',body:true },
     { args: ['fig','deliveries','--requirement','orders'],method:'GET',path:'/requirements/orders/fig/deliveries' },
     { args: ['fig','delivery','pinned','--requirement','orders','--include','fig'],method:'GET',path:'/requirements/orders/fig/deliveries/pinned?include=fig' },
     { args: ['fig','freeze','--requirement','orders'],method:'POST',path:'/requirements/orders/fig/deliveries',body:true },
