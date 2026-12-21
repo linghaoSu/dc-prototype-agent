@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WorkbenchHomeView } from '../../src/workbench/views/WorkbenchHomeView';
 import { ContextPanel } from '../../src/workbench/components/ContextPanel';
 import { PrototypeStage } from '../../src/workbench/components/PrototypeStage';
 import {
@@ -23,6 +24,26 @@ import type {
 } from '../../src/workbench/types';
 
 afterEach(cleanup);
+
+it('creates an empty project with only a name and no intake submission', async () => {
+  const create = vi.fn().mockResolvedValue(undefined);
+  const intake = vi.fn();
+  render(<WorkbenchHomeView locale="zh" selectedDeptId="" departments={[]} projects={[]} pendingJobs={[]}
+    onCreateEmptyProject={create} onOpenJob={vi.fn()} onOpenProject={vi.fn()} onSubmitPrompt={intake} />);
+  const dialog = document.querySelector('dialog')!;
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+  fireEvent.click(screen.getByRole('button', { name: '新建空项目' }));
+  const field = screen.getByLabelText('项目名称');
+  const submit = screen.getByRole('button', { name: '创建项目' });
+  fireEvent.change(field, { target: { value: '  ' } });
+  expect(submit.hasAttribute('disabled')).toBe(true);
+  fireEvent.change(field, { target: { value: '  器材登记  ' } });
+  fireEvent.click(submit);
+  await waitFor(() => expect(dialog.open).toBe(false));
+  expect(create).toHaveBeenCalledWith('器材登记');
+  expect(intake).not.toHaveBeenCalled();
+});
 
 const mockScreen: PrototypeScreen = {
   id: 'approval-flow',

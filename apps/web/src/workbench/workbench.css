@@ -1002,6 +1002,13 @@
 }
 
 /* -------- Workbench Home View -------------------------------- */
+.wb-empty-project-form,
+.wb-empty-project-form .wb-modal-body {
+  display: grid;
+  gap: 16px;
+  text-align: start;
+}
+.wb-empty-project-form .wb-modal-body { gap: 8px; }
 .wb-home {
   width: 100%;
   max-width: 920px;

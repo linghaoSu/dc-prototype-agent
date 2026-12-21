@@ -2494,12 +2494,12 @@ function WorkbenchSurface({
     try {
       const { reqId, sync, generationPrompt, attachmentPaths = [] } = await saveDraft(projectId);
       pushNotice('success', isZh ? '需求草稿已保存' : 'Requirement draft saved');
-      if (sync) await syncLiveDraftToFeishu(projectId, reqId);
+      const ready = !sync || await syncLiveDraftToFeishu(projectId, reqId) === 'synced';
       if (window.location.href !== intakeUrl) return;
-      if (generationPrompt) intakeGeneration.current = { projectId, reqId, prompt: generationPrompt, attachmentPaths };
+      if (ready && generationPrompt) intakeGeneration.current = { projectId, reqId, prompt: generationPrompt, attachmentPaths };
       navigate({
         page: 'requirement', projectId, reqId, version: 'draft', contextTab: 'ai',
-        mode: generationPrompt ? 'prototype' : 'document',
+        mode: ready && generationPrompt ? 'prototype' : 'document',
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -2565,7 +2565,7 @@ function WorkbenchSurface({
           const references = payload.proposal.references
             .filter((reference) => payload.selectedReferenceIds.includes(reference.id))
             .map((reference) => `${reference.title[locale]}: ${reference.layoutHint}`);
-          const generationPrompt = canGenerateIntakePrototype ? [
+          const generationPrompt = canGenerateIntakePrototype && !payload.discussFirst ? [
             isZh ? '根据已保存的需求草稿生成交互原型。' : 'Generate an interactive prototype from the saved requirement draft.',
             payload.proposal.prompt,
             ...references,
@@ -3071,6 +3071,20 @@ function WorkbenchSurface({
   ) : null;
   const canOpenProject = skipRemoteHydration || liveWorkbenchProjectId !== null;
 
+  async function createWorkbenchProject(name: string) {
+    if (requiresWorkspace && !workspaceContext) {
+      throw new Error(isZh ? '请先连接工作区再新建项目。' : 'Connect to a workspace before creating a project.');
+    }
+    const created = await createProject({
+      name, skillId: null,
+      ...(requiresWorkspace ? { workspaceContext } : {}),
+    });
+    const mapped = mapDaemonProjectsToWorkbench([created.project], projects)[0]!;
+    setDaemonProjectIds(prev => prev.includes(mapped.id) ? prev : [mapped.id, ...prev]);
+    setProjects(prev => prev.some(p => p.id === mapped.id) ? prev : [mapped, ...prev]);
+    return mapped.id;
+  }
+
   return (
     <WorkbenchShell
       locale={locale}
@@ -3107,6 +3121,10 @@ function WorkbenchSurface({
           defaultProjectId={activeProject.id}
           pendingJobs={pendingJobs}
           showProjectMetrics={skipRemoteHydration}
+          onCreateEmptyProject={!skipRemoteHydration && backendMode === 'live' ? async (name) => {
+            const projectId = await createWorkbenchProject(name);
+            navigate({ page: 'project', projectId });
+          } : undefined}
           onSubmitPrompt={async (projectId: string, prompt: string, attachments: WorkbenchComposerAttachment[]) => {
             const initialFiles = attachments.map(({ file }) => file);
             if (
@@ -3114,18 +3132,8 @@ function WorkbenchSurface({
               !skipRemoteHydration &&
               (projectId === '__new__' || !daemonProjectIds.includes(projectId))
             ) {
-              if (requiresWorkspace && !workspaceContext) {
-                throw new Error(isZh ? '请先连接工作区再新建项目。' : 'Connect to a workspace before creating a project.');
-              }
-              const created = await createProject({
-                name: prompt.trim().slice(0, 32) || (isZh ? '新建需求项目' : 'New Project'),
-                skillId: null,
-                ...(requiresWorkspace ? { workspaceContext } : {}),
-              });
-              const mapped = mapDaemonProjectsToWorkbench([created.project], projects)[0]!;
-              setDaemonProjectIds((prev) => (prev.includes(mapped.id) ? prev : [mapped.id, ...prev]));
-              setProjects((prev) => (prev.some((p) => p.id === mapped.id) ? prev : [mapped, ...prev]));
-              navigate({ page: 'intake', projectId: mapped.id, initialPrompt: prompt, initialFiles });
+              const id = await createWorkbenchProject(prompt.trim().slice(0, 32) || (isZh ? '新建需求项目' : 'New Project'));
+              navigate({ page: 'intake', projectId: id, initialPrompt: prompt, initialFiles });
               return;
             }
             navigate({ page: 'intake', projectId, initialPrompt: prompt, initialFiles });

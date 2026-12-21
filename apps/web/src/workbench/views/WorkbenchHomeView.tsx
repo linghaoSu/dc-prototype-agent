@@ -26,6 +26,7 @@ export interface WorkbenchHomeViewProps {
     attachments: WorkbenchComposerAttachment[],
   ) => void | Promise<void>;
   onOpenProject: (projectId: string) => void;
+  onCreateEmptyProject?: (name: string) => Promise<void>;
   onOpenJob: (job: PendingJobItem) => void;
 }
 
@@ -39,6 +40,7 @@ export function WorkbenchHomeView({
   showProjectMetrics = true,
   onSubmitPrompt,
   onOpenProject,
+  onCreateEmptyProject,
   onOpenJob,
 }: WorkbenchHomeViewProps) {
   const isZh = locale === 'zh';
@@ -87,6 +89,25 @@ export function WorkbenchHomeView({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const pendingSubmit = useRef(false);
+  const newProject = useRef<HTMLDialogElement>(null);
+  const [name, setName] = useState('');
+  const [createError, setCreateError] = useState('');
+  async function createEmpty() {
+    if (!onCreateEmptyProject || pendingSubmit.current || !name.trim()) return;
+    pendingSubmit.current = true;
+    setSubmitting(true);
+    setCreateError('');
+    try {
+      await onCreateEmptyProject(name.trim());
+      newProject.current?.close();
+      setName('');
+    } catch (error) {
+      setCreateError(error instanceof Error ? error.message : String(error));
+    } finally {
+      pendingSubmit.current = false;
+      setSubmitting(false);
+    }
+  }
 
   const handleAddAttachment = (file: File) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -126,9 +147,39 @@ export function WorkbenchHomeView({
     <div className="wb-home">
       <section className="wb-home-hero">
         <div>
-          <h1 className="wb-home-title">
-            {isZh ? '需求工作台' : 'Requirement Workbench'}
-          </h1>
+          <div className="wb-section-head">
+            <h1 className="wb-home-title">{isZh ? '需求工作台' : 'Requirement Workbench'}</h1>
+            {onCreateEmptyProject && <button className="wb-btn" type="button" disabled={submitting}
+              onClick={() => { setCreateError(''); newProject.current?.showModal(); }}>
+              {isZh ? '新建空项目' : 'New empty project'}
+            </button>}
+          </div>
+          {onCreateEmptyProject && (
+            <dialog className="wb-modal wb-modal--share" ref={newProject} aria-labelledby="wb-empty-project-title"
+              onCancel={event => { if (submitting) event.preventDefault(); }}>
+              <form className="wb-empty-project-form" onSubmit={event => { event.preventDefault(); void createEmpty(); }}>
+                <header className="wb-modal-header">
+                  <h3 id="wb-empty-project-title" className="wb-modal-title">{isZh ? '新建空项目' : 'New empty project'}</h3>
+                </header>
+                <div className="wb-modal-body">
+                  <label className="wb-modal-field">
+                    <span>{isZh ? '项目名称' : 'Project name'}</span>
+                    <input required autoFocus className="wb-input" type="text" maxLength={100} value={name}
+                      onChange={event => setName(event.target.value)} disabled={submitting} />
+                  </label>
+                  <p className="wb-modal-hint">{isZh ? '创建后可在项目概览中选择飞书目录、关联研发仓库，再添加第一条需求。'
+                    : 'Choose a Feishu folder and link repositories from the overview before adding the first requirement.'}</p>
+                  {createError && <p role="alert">{createError}</p>}
+                </div>
+                <div className="wb-modal-footer">
+                  <button type="button" className="wb-btn" disabled={submitting} onClick={() => newProject.current?.close()}>{isZh ? '取消' : 'Cancel'}</button>
+                  <button type="submit" className="wb-btn wb-btn-primary" disabled={submitting || !name.trim()}>
+                    {submitting ? (isZh ? '正在创建…' : 'Creating…') : (isZh ? '创建项目' : 'Create project')}
+                  </button>
+                </div>
+              </form>
+            </dialog>
+          )}
           <p className="wb-home-subtitle">
             {isZh
               ? '描述需求以获得分组建议。可以附上文件，供后续生成原型时参考。'

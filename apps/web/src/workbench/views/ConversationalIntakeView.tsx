@@ -22,6 +22,7 @@ import type {
 
 export interface ConversationalIntakeConfirmPayload {
   proposal: IntakeProposal;
+  discussFirst?: boolean;
   strategy: IntakePlacementStrategy;
   targetGroupId: string;
   targetReqId?: string;
@@ -327,7 +328,7 @@ export function ConversationalIntakeView({
     ...(liveActions?.canGenerate ? [isZh ? '生成原型' : 'Generate Prototype'] : []),
   ].join(isZh ? '、' : ' · ');
 
-  const handleConfirm = async () => {
+  const handleConfirm = async (discussFirst = false) => {
     if (!activeProposal || saveBusy || liveActions?.ready === false) return;
 
     let resolvedAttachmentPaths = attachmentPaths;
@@ -382,6 +383,7 @@ export function ConversationalIntakeView({
 
     onConfirmPlacement({
       proposal: activeProposal,
+      ...(discussFirst ? { discussFirst } : {}),
       strategy,
       targetGroupId: targetGroupId || activeProposal.targetGroupId,
       targetReqId: strategy === 'merge_existing' ? targetReqId || activeProposal.targetReqId : undefined,
@@ -1092,12 +1094,21 @@ export function ConversationalIntakeView({
                 </div>
               ) : null}
 
+              {liveActions?.canGenerate && (
+                <button type="button" className="wb-btn wb-btn-primary" style={{ width: '100%' }}
+                  disabled={saveBusy || !liveActions.ready || (strategy === 'merge_existing' && !targetReqId)}
+                  onClick={() => void handleConfirm(true)}>
+                  {liveActions.saving ? (isZh ? '正在保存需求…' : 'Saving requirement…') :
+                    canWriteFeishu ? (isZh ? '保存并同步飞书，进入研讨' : 'Save, sync to Feishu and discuss')
+                      : (isZh ? '保存需求，进入研讨' : 'Save and discuss')}
+                </button>
+              )}
               <button
                 type="button"
-                className="wb-btn-primary"
+                className={liveActions?.canGenerate ? 'wb-btn' : 'wb-btn-primary'}
                 style={{ width: '100%' }}
                 disabled={saveBusy || liveActions?.ready === false || (strategy === 'merge_existing' && !targetReqId)}
-                onClick={handleConfirm}
+                onClick={() => void handleConfirm()}
               >
                 {liveActions ? liveActions.saving ? (isZh ? '正在保存需求…' : 'Saving requirement…') : placementActions
                   : (isZh ? '确认归位、直写飞书并同步生成原型' : 'Confirm Placement, Write to Feishu & Sync Prototype')}
