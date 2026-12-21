@@ -87,25 +87,22 @@ function bundledFace(fontFamily?: string) {
   return { fontFamily: 'Noto Sans SC', fontWeight: sketchWeights[fontFamily]! };
 }
 
+// A projection depends on both the FIG and the installed catalogue. Only
+// the former is an immutable property of a publication.
+const catalogue = JSON.stringify([
+  tableParts,
+  stepParts,
+  frames.previewSha256,
+  tags,
+  scenes,
+  frames,
+  aliases,
+  sketchWeights,
+  'Noto Sans SC',
+  'library-instances-v3',
+]);
 export const libraryFingerprint = (sha256: string) =>
-  createHash('sha256')
-    .update(sha256)
-    .update(
-      JSON.stringify([
-        tableParts,
-        stepParts,
-        frames.previewSha256,
-        tags,
-        scenes,
-        frames,
-        aliases,
-        sketchWeights,
-        'Noto Sans SC',
-        'library-instances-v3',
-      ]),
-    )
-    .digest('hex')
-    .slice(0, 12);
+  createHash('sha256').update(sha256).update(catalogue).digest('hex').slice(0, 12);
 export const libraryRevision = libraryFingerprint(frames.librarySha256);
 export type FigLibraryAsset = { revision: string; bytes: Buffer };
 export async function createDce6Library(nativeSymbolsOnly = false, asset?: FigLibraryAsset) {

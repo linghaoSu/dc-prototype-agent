@@ -7,7 +7,11 @@ import { exportFigFile } from '@open-pencil/core/io/formats/fig';
 import { initCodec } from '@open-pencil/kiwi/fig/codec';
 import { openDatabase, closeDatabase } from '../../src/db.js';
 import * as assets from '../../src/services/fig-prototype/sketch-source.js';
-import { currentLibrary, figLibrary } from '../../src/services/fig-prototype/library-store.js';
+import {
+  activeLibraryAsset,
+  currentLibrary,
+  figLibrary,
+} from '../../src/services/fig-prototype/library-store.js';
 import {
   openLibrary,
   reviewLibrary,
@@ -16,9 +20,50 @@ import {
   catalogue,
 } from '../../src/services/fig-prototype/library-graph.js';
 import { syncProjectLibrary } from '../../src/services/fig-prototype/library-impact.js';
-import { paints } from '../../src/services/fig-prototype/codec.js';
+import { libraryFingerprint, paints } from '../../src/services/fig-prototype/codec.js';
 
 const archive = async (graph: SceneGraph) => Buffer.from(await exportFigFile(graph));
+
+it('reopens a verified publication after a catalogue change without rewriting its audit record', async () => {
+  const { bytes } = await createFixture();
+  const dir = mkdtempSync(join(tmpdir(), 'loom-library-revision-'));
+  const db = openDatabase(dir, { dataDir: dir });
+  try {
+    const sha256 = librarySha(bytes);
+    const revision = libraryFingerprint(sha256);
+    const published = {
+      id: 'published',
+      revision: '001122334455',
+      sha256,
+      createdAt: 1234,
+      repositoryCommit: 'b'.repeat(40),
+    };
+    const summary = JSON.stringify(published);
+    db.prepare(
+      'INSERT INTO workbench_fig_library_releases(id,summary,affected,document) VALUES(?,?,?,?)',
+    ).run(published.id, summary, '[]', bytes);
+    const current = currentLibrary(db);
+    expect(current).toEqual({ ...published, revision });
+    expect(activeLibraryAsset(db, current)).toEqual({ bytes, revision });
+    const store = figLibrary(db);
+    const list = await store.list();
+    expect(list.current).toEqual(current);
+    expect(list.releases[0]).toEqual(current);
+    expect(list.masters.length).toBeGreaterThan(0);
+    expect(db.prepare('SELECT summary FROM workbench_fig_library_releases').pluck().get()).toBe(summary);
+    db.prepare('UPDATE workbench_fig_library_releases SET document=?').run(Buffer.from('damaged'));
+    await expect(store.open({ expected: current.id })).rejects.toMatchObject({ status: 503 });
+    expect(() => activeLibraryAsset(db, current)).toThrow(/library\.fig/);
+    db.prepare('UPDATE workbench_fig_library_releases SET document=?,summary=?').run(
+      bytes,
+      JSON.stringify({ ...published, id: 'mismatched' }),
+    );
+    expect(() => currentLibrary(db)).toThrow(/发布记录/);
+  } finally {
+    closeDatabase();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 async function createFixture() {
   await initCodec();

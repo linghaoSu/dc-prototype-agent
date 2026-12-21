@@ -235,7 +235,7 @@ export interface FigRecordFlow {
   search?: string;
   filters?: string[];
   defaults?: Record<string, string>;
-  transition?: { from: string; to: string };
+  transition?: { from: string; to: string; success?: string; repeat?: string };
 }
 export interface FigScreen {
   background?: string;

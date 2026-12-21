@@ -23,12 +23,13 @@ interface LibraryRoutes {
 }
 type Store = ReturnType<typeof import('../services/fig-prototype/library-store.js').figLibrary>;
 function explain(err: unknown) {
-  const e = err as { code?: string; message?: string; status?: number };
+  const e = err as { code?: string; message?: string; status?: number; libraryIntegrity?: boolean };
   if (e.code?.startsWith('GITLAB_'))
     return e.status === 403
       ? '请检查 GitLab 授权和资源仓库维护权限。'
       : 'GitLab 同步未完成，请检查分支、文件版本和仓库连接后重试。';
   if (e.status && e.status < 500 && e.message) return e.message;
+  if (e.status === 503 && e.libraryIntegrity && e.message) return e.message;
   return '共享组件库暂不可用，请检查组件库配置和连接后重试。';
 }
 

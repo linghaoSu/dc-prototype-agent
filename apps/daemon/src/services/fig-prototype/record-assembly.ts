@@ -58,7 +58,16 @@ function screenFor(
     view,
     key: fieldKey(0),
     ...(status ? { status: key(status) } : {}),
-    ...(plan.transition ? { transition: { from: plan.transition.from, to: plan.transition.to } } : {}),
+    ...(plan.transition
+      ? {
+          transition: {
+            from: plan.transition.from,
+            to: plan.transition.to,
+            ...(plan.transition.success ? { success: plan.transition.success } : {}),
+            ...(plan.transition.repeat ? { repeat: plan.transition.repeat } : {}),
+          },
+        }
+      : {}),
     ...(view === 'list'
       ? {
           ...(plan.search ? { search: key(plan.search) } : {}),

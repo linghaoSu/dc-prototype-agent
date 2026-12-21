@@ -26,7 +26,7 @@ export interface RecordPlan {
   empty: boolean;
   defaults: Record<string, string>;
   submit?: string;
-  transition?: { action: string; from: string; to: string };
+  transition?: { action: string; from: string; to: string; success?: string; repeat?: string };
   issues: string[];
 }
 export function sections(markdown: string) {
@@ -36,6 +36,34 @@ export function sections(markdown: string) {
     return title?.trim() ? [{ name: title.trim(), body: body.join('\n') }] : [];
   });
 }
+
+// Product documents include context, acceptance checks and implementation
+// notes alongside screens. Only classify these for planning. The journal and
+// source digest always use the complete, unchanged requirement.
+const contextHeading =
+  /^(?:需求描述|需求背景|概述|背景(?:与目标)?|目标|业务背景|需求概述|用户故事|使用场景|导航与入口|项目说明|页面说明|范围)$/;
+const checksHeading =
+  /^(?:验收(?:条件|标准|用例|场景|规则|清单)|测试用例|非功能需求|变更记录|待确认(?:问题|事项)?|附录)(?:[（(：: ].*)?$/;
+const cleanHeading = (s: string) =>
+  s
+    .replace(/\*\*/g, '')
+    .replace(/^(?:\d+(?:\.\d+)*[.、 ]+|[一二三四五六七八九十]+、)\s*/, '')
+    .trim();
+function recordSections(markdown: string) {
+  const intro = [markdown.split(/^##[ \t]+/m)[0]!];
+  const pages: Section[] = [];
+  for (const section of sections(markdown)) {
+    const name = cleanHeading(section.name);
+    if (checksHeading.test(name)) continue;
+    const body = section.body
+      .split(/^#{3,6}[ \t]+(?:\d+[.、 ]+)?验收(?:条件|标准|用例|场景|规则|清单)/m)[0]!
+      .replace(/\*\*/g, '')
+      .replace(/`([^`\n]+)`/g, '$1');
+    if (contextHeading.test(name) && !tabular({ name, body })) intro.push(body);
+    else pages.push({ name, body });
+  }
+  return { intro: intro.join('\n'), pages };
+}
 function tabular(section: Section) {
   const lines = section.body.split(/\r?\n/).map((s) => s.trim());
   const split = (line: string) =>
@@ -43,7 +71,7 @@ function tabular(section: Section) {
       .replace(/^\||\|$/g, '')
       .split('|')
       .map((s) => s.trim().replace(/\*\*/g, ''));
-  const divider = lines.findIndex((s) => s.includes('|') && split(s).every((c) => /^:?-{3,}:?$/.test(c)));
+  const divider = lines.findIndex((s) => s.includes('|') && split(s).every((c) => /^:?-+:?$/.test(c)));
   if (divider <= 0) return;
   const columns = split(lines[divider - 1]!);
   const rows: string[][] = [];
@@ -63,7 +91,9 @@ const inputLines = (section: Section) =>
         .replace(/\*\*/g, ''),
     )
     .flatMap((s) => {
-      const match = /^([^，,。；：:\n]{1,32}?)[：:\s（(]*(必填|必选|选填|可选填)[）)]?(.*)/.exec(s);
+      const match = /^([^|#，,。；：:\n]{1,32}?)[：:\s（(，,]*(必填|必选|选填|可选填)(?!项)[）)]?(.*)/.exec(
+        s,
+      );
       return match
         ? [
             {
@@ -76,15 +106,16 @@ const inputLines = (section: Section) =>
         : [];
     });
 const clicked = (s: string) =>
-  Array.from(s.matchAll(/(?:点击|单击|选择|按下)\s*[「“【]([^」”】\n]{1,32})[」”】]/g), (m) => m[1]!);
+  Array.from(s.matchAll(/(?:点击|单击|选择|按下)\s*[「“【"]([^」”】"\n]{1,32})[」”】"]/g), (m) => m[1]!);
 function choices(text: string) {
-  const values = /(?:从|可选|选项(?:为|是)?[：:]?)\s*([^，。；\n]{1,240}?)(?:中选择|中选取|[，；。]|$)/.exec(
-    text,
-  )?.[1];
+  const values =
+    /(?:从|可选(?:择|值(?:为|是)?)?|选项(?:为|是)?)[：:]?\s*([^，。；\n]{1,240}?)(?:中选择|中选取|[，；。]|$)/.exec(
+      text,
+    )?.[1];
   if (!values) return;
   return values
     .split(/、|或|\s*\/\s*/)
-    .map((v) => v.replace(/[「」“”]/g, '').trim())
+    .map((v) => v.replace(/[「」“”【】"]/g, '').trim())
     .filter(Boolean);
 }
 function actionFor(section: Section, label: string) {
@@ -92,7 +123,7 @@ function actionFor(section: Section, label: string) {
 }
 export const fieldKey = (index: number) => 'field' + index;
 export function recordPlan(markdown: string): RecordPlan | undefined {
-  const pages = sections(markdown);
+  const { pages, intro } = recordSections(markdown);
   const lists = pages.filter(
     (p) => tabular(p) && /搜索|筛选|查看详情|进入详情|列表|查询/.test(p.name + p.body),
   );
@@ -118,16 +149,23 @@ export function recordPlan(markdown: string): RecordPlan | undefined {
     new Set(rows.map((r) => r[0])).size !== rows.length
   )
     issues.push('请提供列数一致且首列可区分的示例记录');
-  const intro = markdown.split(/^##[ \t]+/m)[0]!;
-  const workspace = /工作空间\s*[「“【]([^」”】\n]+)[」”】]/.exec(intro)?.[1];
+  const shell = intro + '\n' + list.body.split('|')[0];
+  const workspace = /工作空间(?:为|是|[：:])?\s*[「“【"]([^」”】"\n]+)[」”】"]/.exec(shell)?.[1];
   const navigation =
-    /左侧导航(?:包含|显示|为|入口为)?\s*[「“【]([^」”】\n]+)[」”】]/.exec(intro)?.[1] ??
+    /左侧导航(?:包含|显示|为|入口为|[：:])?\s*[「“【"]([^」”】"\n]+)[」”】"]/.exec(shell)?.[1] ??
     list.name.replace(/列表$/, '');
   const product = /^#\s+(.+)$/m.exec(intro)?.[1]?.trim() ?? navigation;
   const labels = [...columns];
-  const search = columns.find((c) => list.body.includes(c + '搜索') || list.body.includes('搜索' + c));
+  const controls = list.body.replace(/[「」“”【】"]/g, '');
+  const search = columns.find(
+    (c) =>
+      controls.includes(c + '搜索') ||
+      controls.includes('搜索' + c) ||
+      controls.includes(c + '模糊搜索') ||
+      controls.includes(c + '进行搜索'),
+  );
   const filters = columns.filter((c) =>
-    list.body.split(/[，。；\n]/).some((phrase) => {
+    controls.split(/[，。；\n]/).some((phrase) => {
       if (!phrase.includes('筛选')) return false;
       const normalized = phrase
         .replace(/^(?:可以|支持|可)?(?:按|根据)?(?:筛选)?/, '')
@@ -136,7 +174,9 @@ export function recordPlan(markdown: string): RecordPlan | undefined {
         normalized
           .split(/[、与和及]/)
           .map((s) => s.trim())
-          .includes(c) || phrase.includes('筛选' + c)
+          .includes(c) ||
+        phrase.includes('筛选' + c) ||
+        phrase.includes('按' + c + '筛选')
       );
     }),
   );
@@ -147,7 +187,7 @@ export function recordPlan(markdown: string): RecordPlan | undefined {
   if (list.body.includes('筛选') && !filters.length) issues.push('请指明筛选对应的列');
   if (!detail && /查看详情|进入详情/.test(list.body)) issues.push('缺少详情段落');
   if (!create && /点击[「“【]?(?:新建|创建|添加)/.test(list.body)) issues.push('缺少录入字段与提交说明');
-  if (/管理员(?:入口|视图)|底部(?:入口|切换)|管理视图/.test(intro))
+  if (/管理员(?:入口|视图)|底部(?:入口|切换)|管理视图/.test(shell))
     issues.push('请先核验带管理员入口的整栏导航');
   if (/批量(?:选|操作|删除)|拖拽|树形表格|可编辑表格|合并单元格/.test(list.body))
     issues.push('标准表格不支持此处的复杂行操作');
@@ -201,17 +241,32 @@ export function recordPlan(markdown: string): RecordPlan | undefined {
   }
   let transition: RecordPlan['transition'];
   if (detail && /二次确认|再次确认|弹出确认/.test(detail.body)) {
-    const action = clicked(detail.body)[0];
+    const action = clicked(detail.body).find((l) => !['返回', '取消', '确认', '确定'].includes(l));
     const allowed = detail.body
       .split(/[。；\n]/)
-      .find((s) => s.includes('只允许') || s.includes('仅限') || s.includes('仅允许'));
+      .find((s) => /只允许|仅限|仅允许|仅(?:当|在|有|对)|仅[「“【]/.test(s));
     const states = new Set(rows.map((row) => row[columns.indexOf(status ?? '')]).filter(Boolean));
     if (status) states.add(defaults[fieldKey(columns.indexOf(status))]);
     const from = [...states].filter((v) => v && allowed?.includes(v));
     const to = /(?:变为|更改为|改为|更新为)\s*[「“【]([^」”】]+)[」”】]/.exec(detail.body)?.[1];
     if (!status || !action || !to || from.length !== 1 || action.length > 8)
       issues.push('确认操作需要明确的按钮、允许状态和目标状态');
-    else transition = { action, from: from[0]!, to };
+    else {
+      const success =
+        /(?:确认成功|操作成功|成功后?|成功时)\s*[，,]?\s*(?:显示|提示|提示为)\s*[「“【]([^」”】\n]{1,80})[」”】]/.exec(
+          detail.body,
+        )?.[1];
+      const repeat = /重复(?:提交|操作)[^。；\n]{0,12}提示\s*[「“【]([^」”】\n]{1,80})[」”】]/.exec(
+        detail.body,
+      )?.[1];
+      transition = {
+        action,
+        from: from[0]!,
+        to,
+        ...(success ? { success } : {}),
+        ...(repeat ? { repeat } : {}),
+      };
+    }
   }
   if (detail && labels.length > 6) issues.push('摘要卡片最多有 6 个原始属性位');
   if (fields.length > 9) issues.push('当前单组表单可布置的字段不足');

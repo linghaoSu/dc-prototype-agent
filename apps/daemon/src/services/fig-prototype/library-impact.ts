@@ -6,7 +6,7 @@ import {
   type FigLibrarySync,
 } from '@open-design/contracts';
 import type Database from 'better-sqlite3';
-import { currentLibrary, figLibrary } from './library-store.js';
+import { currentLibrary, figLibrary, libraryHistory } from './library-store.js';
 import { figStore } from './store.js';
 import { libraryRevision } from './codec.js';
 
@@ -38,11 +38,7 @@ export async function libraryImpact(db: Database.Database, project: string, plan
   const catalog = await figLibrary(db).masters(now);
   const ids = new Map(catalog.map((row) => [row.id, row.sourceId]));
   if (plan.affected?.some((id) => !ids.has(id))) refuse('请核对变更的母版。');
-  const history = db
-    .prepare(
-      "SELECT affected,json_extract(summary,'$.revision') AS revision FROM workbench_fig_library_releases ORDER BY sequence DESC",
-    )
-    .all() as { affected: string; revision: string }[];
+  const history = libraryHistory(db);
   const rows: FigLibraryImpact[] = [];
   for (const requirement of requirements) {
     const doc = await figStore(db, project, requirement).read();
@@ -51,7 +47,7 @@ export async function libraryImpact(db: Database.Database, project: string, plan
     const affected = new Set(plan.affected ?? []);
     let known = current === libraryRevision;
     for (const row of history) {
-      if (row.revision === current) {
+      if (row.release.revision === current) {
         known = true;
         break;
       }

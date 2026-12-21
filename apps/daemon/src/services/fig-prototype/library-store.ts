@@ -26,15 +26,48 @@ function fail(message: string, status = 409): never {
   throw Object.assign(Error(message), {
     status,
     code: status === 409 ? 'CONFLICT' : status >= 500 ? 'INTERNAL_ERROR' : 'BAD_REQUEST',
+    ...(status === 503 ? { libraryIntegrity: true } : {}),
   });
 }
 
+type Publication = { id: string; summary: string };
+
+// Keep the recorded fingerprint for audit. Readers must project every
+// publication with the same catalogue as the installed generator, including
+// when the last publication restored the original file under a fresh ID.
+function resolvePublication(row: Publication): FigLibraryRelease {
+  const invalid = () => fail('组件库发布记录不完整，请核对版本编号和文件摘要。', 503);
+  let record: FigLibraryRelease;
+  try {
+    record = JSON.parse(row.summary);
+  } catch {
+    return invalid();
+  }
+  if (
+    !record ||
+    !row.id ||
+    row.id === original.id ||
+    record.id !== row.id ||
+    typeof record.sha256 !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(record.sha256) ||
+    typeof record.revision !== 'string' ||
+    !/^[0-9a-f]{12}$/.test(record.revision)
+  )
+    return invalid();
+  return { ...record, revision: libraryFingerprint(record.sha256) };
+}
+
 export function currentLibrary(db: Database.Database): FigLibraryRelease {
-  const value = db
-    .prepare('SELECT summary FROM workbench_fig_library_releases ORDER BY sequence DESC LIMIT 1')
-    .pluck()
-    .get();
-  return typeof value === 'string' ? (JSON.parse(value) as FigLibraryRelease) : original;
+  const row = db
+    .prepare('SELECT id,summary FROM workbench_fig_library_releases ORDER BY sequence DESC LIMIT 1')
+    .get() as Publication | undefined;
+  return row ? resolvePublication(row) : original;
+}
+export function libraryHistory(db: Database.Database) {
+  const entries = db
+    .prepare('SELECT id,summary,affected FROM workbench_fig_library_releases ORDER BY sequence DESC')
+    .all() as (Publication & { affected: string })[];
+  return entries.map((row) => ({ release: resolvePublication(row), affected: row.affected }));
 }
 function requireCurrent(db: Database.Database, expected: string) {
   const release = currentLibrary(db);
@@ -46,9 +79,9 @@ function releaseAsset(db: Database.Database, id: string): FigLibraryAsset {
     | { summary: string; document: Buffer }
     | undefined;
   if (!row) fail('找不到此组件库版本。', 404);
-  const version: FigLibraryRelease = JSON.parse(row.summary);
-  if (digest(row.document) !== version.sha256 || version.revision !== libraryFingerprint(version.sha256))
-    fail('组件库文件校验失败，请核对发布记录。', 503);
+  const version = resolvePublication({ id, summary: row.summary });
+  if (!Buffer.isBuffer(row.document) || digest(row.document) !== version.sha256)
+    fail('组件库 library.fig 的 SHA-256 与发布记录不符，请从已核验的版本恢复。', 503);
   return { revision: version.revision, bytes: row.document };
 }
 export function activeLibraryAsset(db: Database.Database, current: FigLibraryRelease) {
@@ -73,11 +106,7 @@ export interface PublishLibrary {
 }
 export function figLibrary(db: Database.Database) {
   function releases() {
-    const entries = db
-      .prepare('SELECT summary FROM workbench_fig_library_releases ORDER BY sequence DESC')
-      .pluck()
-      .all() as string[];
-    return [...entries.map((value) => JSON.parse(value) as FigLibraryRelease), original];
+    return [...libraryHistory(db).map(({ release }) => release), original];
   }
   async function masters(current: FigLibraryRelease) {
     const hit = cache.get(db);

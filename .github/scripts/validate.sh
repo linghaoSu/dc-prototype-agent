@@ -19,6 +19,9 @@ case "$1" in
     pnpm --filter @open-design/daemon exec vitest run -c vitest.config.ts \
       tests/routes/requirements-rich-draft.test.ts \
       tests/routes/workbench-routes.test.ts \
+      tests/fig-prototype/shared-library.test.ts \
+      tests/fig-prototype/library-repository.test.ts \
+      tests/fig-prototype/samples.test.ts \
       tests/transcript-export.test.ts \
       tests/cli/workbench.test.ts \
       tests/gitlab/gitlab-api-issues.test.ts \
@@ -182,6 +185,7 @@ case "$1" in
       tests/router.test.ts \
       tests/components/WorkspaceHome.test.tsx \
       tests/workbench/checkpoint-and-api.test.ts \
+      tests/workbench/fig-records.test.ts \
       tests/workbench/w1-3-stages.test.tsx \
       tests/workbench/w1-4-components.test.tsx \
       tests/workbench/WorkbenchApp.test.tsx \

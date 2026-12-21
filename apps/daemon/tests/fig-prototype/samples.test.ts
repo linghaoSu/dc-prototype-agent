@@ -77,6 +77,30 @@ it('compiles only stated fields, defaults and transitions, independent of the ca
   expect(recordPlan('## 列表说明\n|字段|类型|\n|---|---|\n|编号|文本|')).toBeUndefined();
 });
 
+it('recognizes record pages inside a discussion document and keeps acceptance tables out of the data', () => {
+  const markdown =
+    note
+      .replace('工作空间', '## 需求描述\n工作空间')
+      .replaceAll('新建借用', '登记借用')
+      .replace('## 登记借用', '## 登记借用\n### 表单字段')
+      .replace('仅允许', '点击「返回」回到列表。仅允许') +
+    '\n## 验收标准\n|场景|预期结果|\n|---|---|\n|搜索|列表过滤|\n|空值|编号必填|';
+  const plan = recordPlan(markdown);
+  expect(plan).toMatchObject({
+    product: '物品借用',
+    navigation: '借用',
+    workspace: '北楼',
+    create: { name: '登记借用' },
+    detail: { name: '借用详情' },
+    issues: [],
+    transition: { action: '归还', from: '使用中', to: '已归还' },
+  });
+  const pages = suggestSamples(catalogue, markdown, '物品借用');
+  expect(pages).toHaveLength(5);
+  expect(pages.every((p) => p.selections.length && !p.blockers.length)).toBe(true);
+  expect(recordPlan(markdown + '\n## 另一列表\n按编号搜索\n|编号|名称|\n|---|---|\n|X|Y|')).toBeUndefined();
+});
+
 it('composes by slot capacity and workspace scope, never by a product title', () => {
   const propose = (markdown: string) =>
     suggestSamples(

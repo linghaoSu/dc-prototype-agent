@@ -1279,7 +1279,9 @@ export function useFigPlayback(
       if (changed) {
         setTables({ ...tables, [listPage.id]: changed.records });
         select({ row: changed.updated, table: listPage.id });
-        message('状态已更新');
+        message(flow.transition?.success ?? '状态已更新');
+      } else {
+        message(flow.transition?.repeat ?? '该记录已变更，请重新选择');
       }
       open(undefined);
       return;
