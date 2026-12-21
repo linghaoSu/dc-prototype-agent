@@ -26,6 +26,13 @@ interface LiveShareLinkModalProps {
 }
 
 const ALL_PAGES = '__all_pages__';
+const DOCUMENT_ONLY = '__document_only__';
+
+function scopeLabel(link: ShareLinkDto, zh: boolean) {
+  if (link.overviewOnly) return zh ? '仅项目概览' : 'Project overview only';
+  if (link.documentOnly) return zh ? '仅已锁定需求正文' : 'Confirmed document only';
+  return link.screenId || (zh ? '全部页面' : 'All pages');
+}
 const CURRENT_SNAPSHOT = '__current__';
 
 function formatLinkVersionMode(link: ShareLinkDto, isZh: boolean): string {
@@ -80,12 +87,20 @@ export function LiveShareLinkModal({
     && Boolean(reqId)
     && (versionMode === 'locked' || publishPreview)
     && confirmedVersions.length === 0;
-  const scopeSelected = screenStatus === 'ready' && (screens.length === 0 ? Boolean(reqId)
-    : selectedScreen === ALL_PAGES || screens.some((screen) => screen.id === selectedScreen));
+  const publicPreview = access === 'public' && (versionMode === 'locked' || publishPreview);
+  const documentOnly = publicPreview && (screens.length === 0 || selectedScreen === DOCUMENT_ONLY);
+  const scopeSelected = (access === 'public' && (!publicPreview || documentOnly) && !!reqId)
+    || (screenStatus === 'ready' && (screens.length === 0 ? Boolean(reqId)
+      : selectedScreen === ALL_PAGES || screens.some((screen) => screen.id === selectedScreen)));
+  useEffect(() => {
+    setError('');
+    setCopied(false);
+  }, [versionMode, selectedScreen, lockedTarget, publishPreview, days, access]);
 
   function handleAccessChange(nextValue: string) {
     const nextAccess: ShareLinkAccess = nextValue === 'public' ? 'public' : 'team';
     setAccess(nextAccess);
+    if (nextAccess === 'team' && selectedScreen === DOCUMENT_ONLY) setSelectedScreen('');
     if (nextAccess === 'public') {
       setPublishPreview(true);
       if (lockedTarget === CURRENT_SNAPSHOT && latestConfirmedVersion !== undefined) {
@@ -108,7 +123,7 @@ export function LiveShareLinkModal({
     const controller = new AbortController();
     const { signal } = controller;
     void listWorkbenchShareLinks(projectId, signal).then(({ shareLinks }) => {
-      if (!signal.aborted) setLinks(shareLinks.filter((link) => link.reqId === reqId && Date.parse(link.expiresAt) > Date.now()));
+      if (!signal.aborted) setLinks(shareLinks.filter((link) => !link.fig && link.reqId === reqId && Date.parse(link.expiresAt) > Date.now()));
     }, (failure: Error) => {
       if (!signal.aborted) setError(failure.message);
     });
@@ -133,14 +148,13 @@ export function LiveShareLinkModal({
 
   function createLink() {
     if (!scopeSelected || missingConfirmedForPublic) return;
-    const previewPage = selectedScreen && selectedScreen !== ALL_PAGES ? selectedScreen : undefined;
+    const previewPage = (access === 'team' || publicPreview) && !documentOnly && selectedScreen && selectedScreen !== ALL_PAGES ? selectedScreen : undefined;
     const rawTarget = access === 'public' && lockedTarget === CURRENT_SNAPSHOT && latestConfirmedVersion !== undefined
       ? String(latestConfirmedVersion)
       : lockedTarget;
     const resolvedLockedVersion = versionMode === 'locked' && reqId && rawTarget !== CURRENT_SNAPSHOT
       ? Number(rawTarget)
       : undefined;
-    const shouldPublishPreview = access === 'public' && (versionMode === 'locked' || publishPreview);
     void mutate(async () => {
       const { shareLink } = await createWorkbenchShareLink(projectId, {
         ...(reqId ? { reqId } : {}),
@@ -151,7 +165,8 @@ export function LiveShareLinkModal({
           ? { lockedVersion: resolvedLockedVersion }
           : {}),
         ttlHours: days * 24,
-        ...(shouldPublishPreview ? { publishPreview: true } : {}),
+        ...(publicPreview ? { publishPreview: true } : {}),
+        ...(documentOnly ? { documentOnly: true } : {}),
       });
       setLinks((existing) => [shareLink, ...(existing ?? []).filter((item) => item.id !== shareLink.id)]);
       setActiveId(shareLink.id);
@@ -179,17 +194,18 @@ export function LiveShareLinkModal({
           </div>
           <button type="button" className="wb-btn wb-btn--ghost" onClick={onClose}>{isZh ? '关闭' : 'Close'}</button>
         </header>
-        {screenStatus !== 'ready' && <p role="status" className="wb-modal-hint">
+        {screenStatus !== 'ready' && access !== 'public' && <p role="status" className="wb-modal-hint">
           {screenStatus === 'loading'
             ? isZh ? '正在读取原型页面…' : 'Loading prototype pages…'
             : isZh ? '无法核对分享范围，请刷新重试。' : 'Could not verify the share scope. Reload to retry.'}
         </p>}
-        {screenStatus === 'ready' && screens.length > 0 && (
+        {screenStatus === 'ready' && screens.length > 0 && (access === 'team' || publicPreview) && (
           <div className="wb-modal-field">
             <span>{screenLabel}</span>
             <WorkbenchDropdown ariaLabel={screenLabel} value={selectedScreen} onChange={setSelectedScreen} disabled={pending}
               options={[
                 { value: '', label: isZh ? '请选择分享范围' : 'Select pages to share', disabled: true },
+                ...(publicPreview ? [{ value: DOCUMENT_ONLY, label: isZh ? '仅已锁定需求正文' : 'Confirmed document only' }] : []),
                 { value: ALL_PAGES, label: isZh ? '全部业务原型页面' : 'All business prototype pages' },
                 ...screens.map((screen) => ({ value: screen.id, label: screen.name[locale] })),
               ]} />
@@ -216,7 +232,7 @@ export function LiveShareLinkModal({
                 <span className="wb-chip wb-chip--live">{isZh ? '实时' : 'Live'}</span>
               </span>
               <span className="wb-share-mode-desc">
-                {access === 'public'
+                {documentOnly ? (isZh ? '只展示最新锁定需求' : 'Show only the latest confirmed document') : access === 'public'
                   ? (isZh ? '自动同步最新发布确认版本与原型' : 'Follows newest confirmed requirement & prototype')
                   : (isZh ? '打开时自动展示最新草稿与最新原型' : 'Always resolves latest requirement & prototype')}
               </span>
@@ -272,7 +288,7 @@ export function LiveShareLinkModal({
                 checked={versionMode === 'locked' ? true : publishPreview}
                 disabled={pending || versionMode === 'locked'}
                 onChange={(event) => setPublishPreview(event.target.checked)} />{' '}
-              {isZh ? '附上公开预览（仅已确认需求与原型资源）' : 'Include public preview (confirmed requirement & prototype assets)'}
+              {documentOnly || !screens.length ? (isZh ? '附上已锁定需求正文' : 'Include the confirmed document') : isZh ? '附上公开预览（仅已确认需求与原型资源）' : 'Include public preview (confirmed requirement & prototype assets)'}
             </label>
             {missingConfirmedForPublic ? (
               <div className="wb-share-guidance">
@@ -292,7 +308,10 @@ export function LiveShareLinkModal({
               </div>
             ) : (
             <p className="wb-modal-hint">
-              {versionMode === 'locked'
+              {documentOnly
+                ? (isZh ? '仅公开已锁定的正文。项目文件、原型和之后新增的页面均不会公开。'
+                  : 'Only the confirmed text is shared. Files, prototypes and future pages stay private.')
+                : versionMode === 'locked'
                 ? (isZh ? '锁定模式下将凝固所选已确认版本及原型静态资源，持有链接的人都能查看。'
                   : 'Anyone with the link can view this frozen confirmed requirement and prototype snapshot.')
                 : publishPreview
@@ -321,7 +340,7 @@ export function LiveShareLinkModal({
                   label: [
                     link.access === 'team' ? (isZh ? '团队' : 'Team') : (isZh ? '公开' : 'Public'),
                     formatLinkVersionMode(link, isZh),
-                    link.screenId,
+                    scopeLabel(link, isZh),
                     new Date(link.expiresAt).toLocaleString(locale),
                   ].filter(Boolean).join(' · '),
                 }))} />
@@ -341,7 +360,7 @@ export function LiveShareLinkModal({
                 {activeLink.access === 'team' ? (isZh ? '团队成员' : 'Team') : (isZh ? '公开链接' : 'Public')}
               </span>
               <span className="wb-chip wb-chip--subtle">
-                {activeLink.screenId || (isZh ? '全部页面' : 'All pages')}
+                {scopeLabel(activeLink, isZh)}
               </span>
             </div>
           </>

@@ -352,7 +352,7 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
       ? req.principal.hubUserId
       : host.projectActorForRequest(req)?.hubUserId ?? null,
     awaitGitLabCloneReady: (req, project) => host.gitlabWarm.ready(req, project),
-    captureShareSnapshot: async (context, project, access, page, lockedVersion) => {
+    captureShareSnapshot: async (context, project, access, page, lockedVersion, documentOnly) => {
       const status = context.reqId ? await requirementsDocService.status(context) : null;
       if (!status?.team || access === 'team') await host.projectHistory.flushEdits(project.id, context.actor);
       return captureWorkbenchShareSnapshot({
@@ -363,6 +363,7 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
         access,
         ...(page ? { page } : {}),
         ...(lockedVersion !== undefined ? { lockedVersion } : {}),
+        ...(documentOnly ? { documentOnly } : {}),
         openWorkingRevision: async () => ({
           files: await listFiles(host.PROJECTS_DIR, project.id, { metadata: context.metadata, actor: context.actor }),
           blob: async (name) => {
@@ -408,6 +409,7 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
     project: { id: string; metadata?: Record<string, unknown> | null },
     reqId: string,
     page?: string,
+    documentOnly?: boolean,
   ) => {
     const context = {
       projectId: project.id,
@@ -424,6 +426,7 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
       project,
       status,
       access: 'public',
+      ...(documentOnly ? { documentOnly } : {}),
       ...(page ? { page } : {}),
       openWorkingRevision: async () => ({
         files: await listFiles(host.PROJECTS_DIR, project.id, { metadata: project.metadata, actor: null }),

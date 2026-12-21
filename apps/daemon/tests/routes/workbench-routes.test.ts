@@ -199,10 +199,11 @@ async function setupHarness(opts: {
       return p?.hubUserId ?? (opts.multiUser ? null : 'member-1');
     },
     ...(opts.enableShareSnapshots ? {
-      captureShareSnapshot: async (context, project, access, page, lockedVersion) => {
+      captureShareSnapshot: async (context, project, access, page, lockedVersion, documentOnly) => {
         const status = context.reqId ? await requirementsDoc.status(context) : null;
         return captureWorkbenchShareSnapshot({
           history: noopHistory,
+          ...(documentOnly ? { documentOnly } : {}),
           context,
           project,
           status,
@@ -221,11 +222,12 @@ async function setupHarness(opts: {
     listProjectPages: async () => opts.sharePages ?? ['pages/orders.html'],
     mintPreviewUrl: async (_req, project, page) => `/api/projects/${project.id}/preview/scope1/${page}`,
     ...(opts.enableShareSnapshots ? {
-      resolveLivePublicSnapshot: async (project, reqId, page) => {
+      resolveLivePublicSnapshot: async (project, reqId, page, documentOnly) => {
         const context = { projectId: project.id, metadata: project.metadata ?? null, actor: null, workspace: null, reqId };
         const status = await requirementsDoc.status(context);
         return captureWorkbenchShareSnapshot({
           history: noopHistory,
+          ...(documentOnly ? { documentOnly } : {}),
           context,
           project,
           status,
@@ -838,6 +840,43 @@ describe('workbench routes & persistence', () => {
     expect(resolvedPublicLocked.body.publicRequirement?.markdown).toContain('v1 confirmed baseline.');
     const lockedPubProto = await fetch(`${baseUrl}${resolvedPublicLocked.body.previewUrl}`);
     expect(await lockedPubProto.text()).toContain('Prototype V2');
+  });
+
+  it('shares just the confirmed text before a FIG exists, keeps later pages private and honors revocation', async () => {
+    const { projectId, projectDir, requirementsDoc, reqJson } = await setupHarness({ enableShareSnapshots: true });
+    const ctx = { projectId, metadata: null, actor: null, workspace: null, reqId: 'orders' };
+    await rm(path.join(projectDir, 'pages', 'orders.html'));
+    await requirementsDoc.create(ctx, { id: 'orders', title: 'Orders', content: '# Orders\n\n## Scope\nVersion one' });
+    const links = '/api/projects/' + projectId + '/share-links';
+    const body = { reqId: 'orders', access: 'public', publishPreview: true, documentOnly: true };
+    const lock = async () => {
+      const { contentSha256 } = await requirementsDoc.status(ctx);
+      await requirementsDoc.confirm(ctx, { mode: 'direct', expectedContentSha256: contentSha256! }, null);
+    };
+    expect((await reqJson('POST', links, { ...body, versionMode: 'latest' })).status).toBe(409);
+    await lock();
+    expect((await reqJson('POST', links, { ...body, screenId: 'index.html' })).status).toBe(400);
+    const fixed = await reqJson('POST', links, { ...body, versionMode: 'locked', lockedVersion: 1 });
+    const live = await reqJson('POST', links, { ...body, versionMode: 'latest' });
+    expect(fixed.status).toBe(201);
+    expect(live.status).toBe(201);
+    const frozenPath = '/api/share/' + fixed.body.shareLink.token;
+    const latestPath = '/api/share/' + live.body.shareLink.token;
+    await requirementsDoc.saveDraft(ctx, { content: '# Orders\n\n## Scope\nVersion two' });
+    await lock();
+    await requirementsDoc.saveDraft(ctx, { content: '# Orders\n\nDraft secret' });
+    await writeFile(path.join(projectDir, 'pages', 'orders.html'), '<html>Private prototype</html>');
+    const frozen = (await reqJson('GET', frozenPath)).body;
+    const latest = (await reqJson('GET', latestPath)).body;
+    expect(frozen.publicRequirement.markdown).toContain('Version one');
+    expect(latest.publicRequirement.markdown).toContain('Version two');
+    for (const result of [frozen, latest]) {
+      expect(result).toMatchObject({ pages: [], previewUrl: null, shareLink: { documentOnly: true } });
+      expect(JSON.stringify(result)).not.toMatch(/Draft secret|Private prototype/);
+    }
+    expect((await reqJson('GET', latestPath + '/files/pages/orders.html')).status).toBe(404);
+    await reqJson('DELETE', links + '/' + live.body.shareLink.id);
+    expect((await reqJson('GET', latestPath)).status).toBe(404);
   });
 });
 

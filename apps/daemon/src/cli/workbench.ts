@@ -39,6 +39,7 @@ const HELP = `Usage
   ${CLI} workbench pins create --project <id>
   ${CLI} workbench pins update|reply|delete <pinId> --project <id>
   ${CLI} workbench share-links list|create --project <id>
+    Document only: {"reqId":"<id>","access":"public","versionMode":"locked","documentOnly":true,"publishPreview":true}
   ${CLI} workbench share-links revoke <linkId> --project <id>
   ${CLI} workbench share-links resolve <token> [--screen <file>]
   ${CLI} workbench memory list|add --project <id>

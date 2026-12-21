@@ -41,6 +41,7 @@ export async function captureWorkbenchShareSnapshot(input: {
   status: RequirementsStatusResponse | null;
   access: ShareLinkAccess;
   page?: string;
+  documentOnly?: boolean;
   lockedVersion?: number | null;
   openWorkingRevision?: () => Promise<SavedProjectRevision>;
 }): Promise<WorkbenchShareSnapshot> {
@@ -102,12 +103,21 @@ export async function captureWorkbenchShareSnapshot(input: {
     if (useDraft && contentSha !== status.contentSha256) {
       throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'The current draft does not match the saved work line. Save the project version and retry.');
     }
-    version = confirmed && (!useDraft || contentSha === confirmed.contentSha256) ? confirmed.version : null;
+    if (!useDraft && (!confirmed?.confirmed || contentSha !== confirmed.contentSha256)) {
+      throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'The saved requirement differs from the confirmed version.');
+    }
+    version = confirmed && contentSha === confirmed.contentSha256 ? confirmed.version : null;
     if (!markdown || (access === 'public' && version === null)) {
       throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'The saved requirement content is unavailable for this preview link.');
     }
   }
 
+  if (input.documentOnly) {
+    if (!status || page !== undefined || access !== 'public' || !version) {
+      throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'Choose a confirmed requirement without a page.');
+    }
+    return { version, title: requirementTitleFromDraft(status.reqId, markdown), markdown, pages: [], files: [] };
+  }
   const pages = [...entries.keys()].filter((name) => {
     const kind = outline.get(name)?.kind;
     return (kind === 'page' || kind === 'variant') && PAGE_EXT.test(name) && (page === undefined || name === page)

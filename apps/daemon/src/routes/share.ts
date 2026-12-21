@@ -43,6 +43,7 @@ export interface RegisterShareRoutesDeps extends RouteDeps<'db' | 'http' | 'proj
     project: { id: string; metadata?: Record<string, unknown> | null },
     reqId: string,
     page?: string,
+    documentOnly?: boolean,
   ) => Promise<WorkbenchShareSnapshot | null>;
 }
 
@@ -93,6 +94,7 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
   async function sendSnapshotFile(req: Request, res: Response) {
     const link = activeLink(req, res);
     if (!link) return;
+    if (link.shareLink.documentOnly) return sendApiError(res, 404, 'FILE_NOT_FOUND', 'No files were shared.');
     const parameter = req.params.file;
     const name = Array.isArray(parameter) ? parameter.join('/') : String(parameter ?? '');
     const scopeId = req.params.scope === undefined ? undefined : String(req.params.scope);
@@ -212,7 +214,7 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
     let liveSnapshot: Omit<WorkbenchShareSnapshot, 'files'> | null = null;
     if (!snapshot && link.livePreview && !isTeamLink && shareLink.reqId && ctx.resolveLivePublicSnapshot) {
       try {
-        const resolved = await ctx.resolveLivePublicSnapshot(project, shareLink.reqId, shareLink.screenId);
+        const resolved = await ctx.resolveLivePublicSnapshot(project, shareLink.reqId, shareLink.screenId, shareLink.documentOnly);
         if (resolved) {
           const { files: _ignored, ...rest } = resolved;
           liveSnapshot = rest;
@@ -223,6 +225,9 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
     }
 
     const activeSnapshot = snapshot ?? liveSnapshot;
+    if (shareLink.documentOnly && (!activeSnapshot?.version || activeSnapshot.pages.length)) {
+      return sendApiError(res, 409, 'CONFLICT', 'The confirmed document is unavailable.');
+    }
     if (activeSnapshot) {
       const { pages, ...document } = activeSnapshot;
       const requested = req.query.screen;

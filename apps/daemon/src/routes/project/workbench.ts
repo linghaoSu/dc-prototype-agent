@@ -72,6 +72,7 @@ export interface RegisterProjectWorkbenchRoutesDeps extends ProjectCaptureRouteA
     access: 'team' | 'public',
     page?: string,
     lockedVersion?: number | null,
+    documentOnly?: boolean,
   ) => Promise<WorkbenchShareSnapshot>;
 }
 
@@ -775,6 +776,10 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
       || (body.publishPreview === true && body.access !== 'public')) {
       return sendApiError(res, 400, 'BAD_REQUEST', 'publishPreview is available on public links');
     }
+    if (body.documentOnly !== undefined && (typeof body.documentOnly !== 'boolean' || (body.documentOnly &&
+        (body.access !== 'public' || body.fig || body.screenId !== undefined || (!body.publishPreview && body.versionMode !== 'locked'))))) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'Choose a public requirement preview without a prototype.');
+    }
     if (body.versionMode !== undefined && body.versionMode !== 'latest' && body.versionMode !== 'locked') {
       return sendApiError(res, 400, 'BAD_REQUEST', 'versionMode must be latest or locked');
     }
@@ -858,12 +863,13 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
         body.access,
         body.screenId || undefined,
         body.lockedVersion ?? null,
+        body.documentOnly,
       );
     } else if (livePublicPreview) {
       if (!ctx.captureShareSnapshot) {
         return sendApiError(res, 503, 'HISTORY_UNAVAILABLE', 'saved project versions are unavailable');
       }
-      await ctx.captureShareSnapshot(captureContext, project, 'public', body.screenId || undefined, null);
+      await ctx.captureShareSnapshot(captureContext, project, 'public', body.screenId || undefined, null, body.documentOnly);
     }
     const shareLink = createShareLink(ctx.db, context.projectId, {
       ...(body.reqId ? { reqId: body.reqId } : {}),
@@ -872,6 +878,7 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
       ...(body.versionMode ? { versionMode: body.versionMode } : {}),
       ...(body.lockedVersion !== undefined ? { lockedVersion: body.lockedVersion } : {}),
       ...(livePublicPreview ? { livePreview: true } : {}),
+      ...(body.documentOnly ? { documentOnly: true } : {}),
       ...(body.ttlHours !== undefined ? { ttlHours: body.ttlHours } : {}),
       ...(body.expiresAt !== undefined ? { expiresAt: body.expiresAt } : {}),
       ...(snapshot ? { snapshot } : {}),
