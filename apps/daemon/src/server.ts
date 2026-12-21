@@ -29,6 +29,7 @@ import type {
   DesktopRenderSlidesResult,
 } from '@open-design/sidecar-proto';
 import express from 'express';
+import { registerOpenPencilAssets } from './server/openpencil-static.js';
 import multer from 'multer';
 import JSZip from 'jszip';
 import { execFile } from 'node:child_process';
@@ -3647,6 +3648,7 @@ export async function startServer({
     console.warn('[od] Failed to recover stale live artifact refreshes:', error);
   });
 
+  registerOpenPencilAssets(app, principalAuth?.publicOrigin);
   if (fs.existsSync(staticDir)) {
     app.use(express.static(staticDir));
   }

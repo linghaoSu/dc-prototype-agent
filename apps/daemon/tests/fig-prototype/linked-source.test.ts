@@ -62,6 +62,17 @@ it('restricts local FIG generation to an explicitly paired project, origin and F
     expect(fetchDoc).toHaveBeenCalledTimes(3);
     await preview();
     expect(fetchDoc).toHaveBeenCalledTimes(4);
+    const dropped = new TypeError('fetch failed', { cause: { code: 'UND_ERR_SOCKET' } });
+    fetchDoc.mockClear().mockRejectedValueOnce(dropped);
+    await expect(preview()).resolves.toMatchObject({ markdown: '## 模型服务列表' });
+    expect(fetchDoc).toHaveBeenCalledTimes(2);
+    expect(fetchDoc.mock.calls[1]?.[1]?.signal).toBe(fetchDoc.mock.calls[0]?.[1]?.signal);
+    fetchDoc.mockClear().mockRejectedValueOnce(dropped).mockRejectedValueOnce(dropped);
+    await expect(preview()).rejects.toMatchObject({ status: 502 });
+    expect(fetchDoc).toHaveBeenCalledTimes(2);
+    fetchDoc.mockClear().mockResolvedValueOnce(new Response(null, { status: 403 }));
+    await expect(preview()).rejects.toMatchObject({ status: 403 });
+    expect(fetchDoc).toHaveBeenCalledTimes(1);
     const interrupted = vi.fn(async () => {
       throw new DOMException('slow origin', 'TimeoutError');
     });

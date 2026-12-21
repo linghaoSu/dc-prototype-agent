@@ -1,0 +1,212 @@
+--- a/packages/core/src/kiwi/fig/node-change/font/digests.ts
++++ b/packages/core/src/kiwi/fig/node-change/font/digests.ts
+@@ -6,11 +6,13 @@
+ const fontDigestCache = new Map<string, Uint8Array>()
+
+ async function computeFontDigest(data: ArrayBuffer): Promise<Uint8Array> {
+-  if (typeof crypto !== 'undefined') {
++  if (globalThis.crypto?.subtle) {
+     const hash = await crypto.subtle.digest('SHA-1', data)
+     return new Uint8Array(hash)
+   }
+-  return new Uint8Array(20)
++  // The FIG font metadata must be identical for the same TTF over HTTP.
++  const { sha1 } = await import('@noble/hashes/legacy.js')
++  return sha1(new Uint8Array(data))
+ }
+
+ async function getFontDigest(family: string, style: string): Promise<Uint8Array | null> {
+--- a/packages/core/src/runtime-assets/install.ts
++++ b/packages/core/src/runtime-assets/install.ts
+@@ -32,4 +32,4 @@
+ setCanvasKitLocator(() => canvasKit)
+ // The HTML engine applies SVG stylesheets, so it loads where SVG is imported (`loadSVGStyles`).
+ setHTMLEngineLocator(() => htmlEngine)
+-fontManager.setBundledFontLocator((file) => FONT_URLS[file] ?? `/${file}`)
++fontManager.setBundledFontLocator((file) => FONT_URLS[file] ?? new URL(file, document.baseURI).href)
+--- a/packages/core/src/text/font/bundled.ts
++++ b/packages/core/src/text/font/bundled.ts
+@@ -20,6 +20,13 @@
+ /** The font files bundled in `@open-pencil/core/assets`, by family and style key. */
+ const BUNDLED_FONTS: Record<string, string> = {
+   'DaoCloudIconFont|Regular': '/DaoCloudIconFont.ttf',
++  // Sketch overrides can use a PostScript face name with the Regular
++  // style. Keep that spelling for a lossless round trip through FIG.
++  'Nunito-Regular|Regular': '/Nunito-Regular.ttf',
++  'Nunito-Medium|Regular': '/Nunito-Medium.ttf',
++  'Nunito-SemiBold|Regular': '/Nunito-SemiBold.ttf',
++  'Nunito-Bold|Regular': '/Nunito-Bold.ttf',
++  'Nunito-Black|Regular': '/Nunito-Black.ttf',
+   ...Object.fromEntries(INTER_WEIGHTS.slice(1).map((weight) => [`Nunito|${weight}`, ['Regular', 'Medium', 'SemiBold', 'Bold'].includes(weight) ? `/Nunito-${weight}.ttf` : '/Nunito.ttf'])),
+   ...Object.fromEntries(INTER_WEIGHTS.map((weight) => [`Noto Sans SC|${weight}`, '/NotoSansSC.ttf'])),
+   ...Object.fromEntries(INTER_WEIGHTS.map((weight) => [`Inter|${weight}`, '/InterVariable.ttf'])),
+--- a/packages/core/src/text/font/manager.ts
++++ b/packages/core/src/text/font/manager.ts
+@@ -574,7 +574,12 @@
+     if (shared) return this.withRemoteCoverage(family, style, shared, characters, signal)
+
+     // Never query a hosted font catalog for the system-only family.
+-    if (family === 'PingFang SC' || family === 'PingFangSC-Regular' || family === 'Helvetica') {
++    if (
++      family === 'PingFang SC' ||
++      family === 'PingFangSC-Regular' ||
++      family === 'PingFangSC-Semibold' ||
++      family === 'Helvetica'
++    ) {
+       return this.loadStandIn(family, style)
+     }
+     if (family === 'DaoCloudIconFont') return this.loadBundledFont(family, style)
+--- a/packages/core/src/text/font/stand-in.ts
++++ b/packages/core/src/text/font/stand-in.ts
+@@ -36,6 +36,13 @@
+   'PingFangSC-Regular': {
+     family: 'Noto Sans SC',
+     file: '/NotoSansSC.ttf',
++    scale: 1,
++    ascent: 1.06,
++    descent: 0.34
++  },
++  'PingFangSC-Semibold': {
++    family: 'Noto Sans SC',
++    file: '/NotoSansSC-SemiBold.ttf',
+     scale: 1,
+     ascent: 1.06,
+     descent: 0.34
+--- a/src/app/editor/fonts/index.ts
++++ b/src/app/editor/fonts/index.ts
+@@ -64,7 +64,7 @@
+   [onlineFontsEnabled, fontProviderSettings],
+   () => {
+     fontManager.setOnlineFontProviders(
+-      onlineFontsEnabled.value
++      onlineFontsEnabled.value && !(IS_BROWSER && window.parent !== window)
+         ? Object.fromEntries(
+             WEB_FONT_PROVIDER_IDS.map((provider) => [
+               provider,
+--- a/src/app/shell/support/render.ts
++++ b/src/app/shell/support/render.ts
+@@ -40,7 +40,7 @@
+   container.setAttribute('role', 'alert')
+
+   const icon = doc.createElement('img')
+-  icon.src = '/brand/app-icon.svg'
++  icon.src = import.meta.env.BASE_URL + 'brand/app-icon.svg'
+   icon.alt = ''
+   icon.width = 40
+   icon.height = 40
+--- a/src/components/brand/BrandMark.vue
++++ b/src/components/brand/BrandMark.vue
+@@ -24,7 +24,7 @@
+ const source = computed(() => {
+   // The ivory tile owns its background and always uses the light palette.
+   const suffix = variant !== 'app-icon' && appearance === 'dark' ? '-dark' : ''
+-  return `/brand/${sources[variant]}${suffix}.svg`
++  return `${import.meta.env.BASE_URL}brand/${sources[variant]}${suffix}.svg`
+ })
+ </script>
+
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -10,6 +10,17 @@
+       const { enterCloudSite } = await import('@/app/cloud-portal/site')
+       if (!(await enterCloudSite())) return
+     }
++    // Intranet HTTP exposes getRandomValues, but omits randomUUID. The upstream
++    // tab, selection and clipboard services require v4 IDs in the embedded app.
++    if (window.parent !== window && typeof crypto.randomUUID !== 'function') {
++      crypto.randomUUID = () => {
++        const bytes = crypto.getRandomValues(new Uint8Array(16))
++        bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40
++        bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80
++        const id = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
++        return `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}` as ReturnType<Crypto['randomUUID']>
++      }
++    }
+     const { boot } = await import('./boot')
+     await boot()
+   } catch (error) {
+--- a/src/router.ts
++++ b/src/router.ts
+@@ -18,7 +18,7 @@
+ const EmbedView = () => import('./views/embed/EmbedView.vue')
+
+ const router = createRouter({
+-  history: createWebHistory(),
++  history: createWebHistory(import.meta.env.BASE_URL),
+   routes: [
+     // A Cloud document inside another site's page, read-only, without the editor around it. A
+     // build without Cloud has none, and bundles none of the embed.
+--- a/src/views/WorkspaceView.vue
++++ b/src/views/WorkspaceView.vue
+@@ -267,9 +267,19 @@
+
+ let stopWebMCP: (() => void) | undefined
+ let stopEmbedderBridge: (() => void) | undefined
+-let unmounted = false
++
++const parentOrigin = IS_BROWSER && window.parent !== window ? readEmbedderOrigin(window.location.search) : null
+
+ onMounted(async () => {
++  // Embedded documents arrive over the native bridge. No desktop service
++  // discovery, deep links, or workspace automation should run in the frame.
++  if (parentOrigin) {
++    stopEmbedderBridge = startEmbedderBridge(parentOrigin, window, {
++      open: openFileInNewTab,
++      isOpen: (store) => getTabForStore(store) !== undefined
++    })
++    return
++  }
+   stopWebMCP = startWebMCP(getActiveStore)
+   await startMCPRuntime(getActiveStore)
+
+@@ -298,18 +308,10 @@
+     } catch (error) {
+       console.error('[Web link]', error)
+     }
+-    const embedder = readEmbedderOrigin(window.location.search)
+-    if (embedder && window.parent !== window && !unmounted) {
+-      stopEmbedderBridge = startEmbedderBridge(embedder, window, {
+-        open: openFileInNewTab,
+-        isOpen: (store) => getTabForStore(store) !== undefined
+-      })
+-    }
+   }
+ })
+
+ onUnmounted(() => {
+-  unmounted = true
+   stopEmbedderBridge?.()
+   stopWebMCP?.()
+   void stopMCPRuntime()
+@@ -323,7 +325,7 @@
+     <!-- First, because on the desktop it can be the window's title bar (`src/app/shell/title-bar`). -->
+     <TabBar />
+     <CloudMovingBanner />
+-    <FileApiBanner />
++    <FileApiBanner v-if="!parentOrigin" />
+     <ColorSpaceBanner />
+     <CloudCreditsBanner />
+     <CloudEditorUpdateBanner />
+--- a/vite/boot-splash/index.ts
++++ b/vite/boot-splash/index.ts
+@@ -50,7 +50,8 @@
+   const script = chunk.code.trim()
+   // Inlined as is in development, the script must not close its own tag.
+   if (script.includes('</script')) throw new Error('The boot splash script cannot be inlined')
+-  return { script, style: String(style.source).trim(), sources: chunk.moduleIds }
++  const css = String(style.source).trim().replaceAll('/brand/app-icon.svg', config.base + 'brand/app-icon.svg')
++  return { script, style: css, sources: chunk.moduleIds }
+ }
+
+ /** Where a build puts the script, named by its content so a deploy never serves a stale one. */
+--- a/vite/modes.ts
++++ b/vite/modes.ts
+@@ -54,7 +54,7 @@
+     sourcemaps: true,
+     automation: true,
+     cloudSite: false,
+-    plugins: () => [openPencilPwaPlugin()]
++    plugins: () => [openPencilPwaPlugin({ disable: true })]
+   },
+   // `--mode cloud`: what a Cloud server serves on its own address, the editor and the server's
+   // own pages (`pages/cloud.html`).

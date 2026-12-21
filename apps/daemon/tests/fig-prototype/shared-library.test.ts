@@ -51,6 +51,7 @@ async function createFixture() {
   });
   const table = graph.createNode('COMPONENT', page.id, { name: 'Table', width: 300, height: 150, x: 300 });
   const header = graph.createInstance(master.id, table.id);
+  if (!header) throw Error('Failed to create the original table header');
   graph.updateNode(header.id, { clipsContent: false, fills: paints('#ffffff') });
   const bytes = await archive(graph);
   return { bytes, master: master.id, table: table.id, label: label.id, header: header.id };
@@ -89,6 +90,7 @@ it('matches re-expanded nested slots by instance path after focusing a composite
     x: 750,
   });
   const second = lib.createInstance(initial.master, other.id);
+  if (!second) throw Error('Failed to instantiate the reused header');
   const source = await archive(lib);
   const before = await openLibrary(source);
   const previousChild = before.getChildren(second.id)[0]!;

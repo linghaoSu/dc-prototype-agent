@@ -71,18 +71,24 @@ async function fetchDocument(
   read: typeof fetch,
 ) {
   const signal = AbortSignal.timeout(90_000);
-  const response = await read(
-    origin + '/api/projects/' + remote + '/requirements/' + encodeURIComponent(reqId) + '/feishu/doc',
-    {
-      method: 'GET',
-      headers: { 'cache-control': 'no-store' },
-      signal,
-    },
-  ).catch((err: unknown) => {
-    if (signal.aborted || (err instanceof Error && err.name === 'TimeoutError'))
-      throw new RequirementsDocError('BAD_REQUEST', 504, '读取飞书文档超时，请稍后重试。');
-    throw new RequirementsDocError('BAD_REQUEST', 502, '连接需求服务器失败，请检查网络并重试。');
-  });
+  const endpoint =
+    origin + '/api/projects/' + remote + '/requirements/' + encodeURIComponent(reqId) + '/feishu/doc';
+  // The paired server can close a long-lived upstream connection before
+  // sending headers. Retry only that read, under the original time limit.
+  // A returned status, a redirect or a binding mismatch is always final.
+  const get = () => read(endpoint, { method: 'GET', headers: { 'cache-control': 'no-store' }, signal });
+  const response = await get()
+    .catch((error: unknown) => {
+      const cause = error instanceof Error ? error.cause : undefined;
+      const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
+      if (!signal.aborted && (code === 'ECONNRESET' || code === 'UND_ERR_SOCKET')) return get();
+      throw error;
+    })
+    .catch((err: unknown) => {
+      if (signal.aborted || (err instanceof Error && err.name === 'TimeoutError'))
+        throw new RequirementsDocError('BAD_REQUEST', 504, '读取飞书文档超时，请稍后重试。');
+      throw new RequirementsDocError('BAD_REQUEST', 502, '连接需求服务器失败，请检查网络并重试。');
+    });
   if (!response.ok)
     throw new RequirementsDocError(
       'BAD_REQUEST',

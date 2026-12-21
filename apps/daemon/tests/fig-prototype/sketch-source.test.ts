@@ -9,9 +9,9 @@ function layer(name: string, props: Partial<SketchLayer> = {}): SketchLayer {
     frame: { x: 0, y: 0, width: 300, height: 40 }, ...props,
   };
 }
-const master = (name: string, layers?: SketchLayer[]) =>
-  layer(name, { _class: 'symbolMaster', symbolID: name, layers });
-const instance = (id: string, m: SketchLayer, x = 0, y = 0) =>
+const master = (name: string, layers: SketchLayer[] = []) =>
+  ({ ...layer(name, { _class: 'symbolMaster', layers }), symbolID: name });
+const instance = (id: string, m: ReturnType<typeof master>, x = 0, y = 0) =>
   layer(id, { _class: 'symbolInstance', symbolID: m.symbolID, frame: { ...m.frame, x, y } });
 const sheet = (layers: SketchLayer[]) => layer('sheet', {
   frame: { x: 1000, y: 1200, width: 1280, height: 800 }, layers,
@@ -28,7 +28,7 @@ it('reads an operator-provided Sketch anew, resolves the embedded icon face and 
   ]}));
   const face = Buffer.from([0,1,0,0,0,1,0,0,0,0,0,0]);
   zip.file('fonts/icon',face);
-  const request = vi.fn(async (target: URL|RequestInfo, options?: RequestInit) => {
+  const request = vi.fn(async (target: Parameters<typeof fetch>[0], options?: RequestInit) => {
     expect(options?.redirect).toBe('error');
     if (String(target) === 'https://example.invalid/api/login') {
       expect(options?.method).toBe('POST');

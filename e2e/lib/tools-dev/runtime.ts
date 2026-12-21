@@ -83,7 +83,12 @@ export function createToolsDevSuite(
       currentPortAllocation = await allocatePorts();
       // Port-derived env is resolved per attempt so a retried allocation never
       // boots a daemon with the previous attempt's OD_PUBLIC_ORIGIN.
-      const env = typeof envInput === 'function' ? envInput(currentPortAllocation) : envInput;
+      const input = typeof envInput === 'function' ? envInput(currentPortAllocation) : envInput;
+      // A private editor mount belongs to the current worker (including
+      // separate Hub runtimes), never to a previous port allocation.
+      const env = process.env.OD_OPENPENCIL_DIR
+        ? { OD_OPENPENCIL_URL: `http://127.0.0.1:${currentPortAllocation.webPort}/api/fig-editor/`, ...input }
+        : input;
       lastStartEnv = env;
       try {
         // Keep both ports reserved until immediately before tools-dev starts so

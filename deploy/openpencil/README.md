@@ -1,8 +1,8 @@
 # OpenPencil editor for FIG projects
 
-Host the upstream browser build at the root of a dedicated trusted origin.
-Set `OD_OPENPENCIL_URL` in the daemon deployment to the editor's absolute
-URL. Existing web bundles can use the runtime setting without a rebuild.
+Use a separate trusted origin for an independently hosted editor, or mount a
+verified release of the editor on the workbench origin. Set
+`OD_OPENPENCIL_URL` in the daemon deployment to its absolute URL. Existing web bundles can use the runtime setting without a rebuild.
 If it is absent, `NEXT_PUBLIC_OPENPENCIL_URL` at web build time or when
 starting `pnpm tools-dev` supplies a fallback. The source Docker build accepts
 that build argument. An invalid runtime setting blocks the editor. Never put
@@ -38,12 +38,25 @@ as well so CanvasKit can load them without a third-party request.
 
 ```sh
 git apply "$LOOM/deploy/openpencil/loom.patch"
+git apply "$LOOM/deploy/openpencil/mounted.patch"
 cp "$LOOM/apps/daemon/src/services/fig-prototype/symbol-text.ts" packages/core/src/canvas/text/
 bun install --frozen-lockfile
 bun run build:packages
-VITE_OPENPENCIL_CLOUD=off bunx vite build --outDir dist-loom --emptyOutDir
+bun run generate:mcp-catalog
+# Use / for a separate editor origin.
+BASE=/api/fig-editor/
+VITE_OPENPENCIL_CLOUD=off bunx vite build --base="$BASE" --outDir dist-loom --emptyOutDir
 FONT_DIR="$LOOM/apps/web/public/fonts"
-cp "$FONT_DIR/NotoSansSC.ttf" "$FONT_DIR"/Nunito*.ttf "$FONT_DIR/NotoSansSC-OFL.txt" "$FONT_DIR/Nunito-OFL.txt" LICENSE dist-loom/
+cp "$FONT_DIR/NotoSansSC.ttf" "$FONT_DIR"/Nunito*.ttf "$FONT_DIR/NotoSansSC-OFL.txt" "$FONT_DIR/Nunito-OFL.txt" LICENSE LICENSES/*.txt dist/THIRD-PARTY-NOTICES.md dist-loom/
+# Run with fontTools 4.69.1. These two Sketch face names request a static weight.
+python3 - <<'PY'
+from fontTools.ttLib import TTFont
+from fontTools.varLib.instancer import instantiateVariableFont
+for family, weight, face in [('Nunito', 900, 'Black'), ('NotoSansSC', 600, 'SemiBold')]:
+    font = TTFont('dist-loom/' + family + '.ttf', recalcTimestamp=False)
+    instantiateVariableFont(font, {'wght': weight}, inplace=True, updateFontNames=True)
+    font.save(f'dist-loom/{family}-{face}.ttf')
+PY
 OPENPENCIL_DIST="$PWD/dist-loom"
 (cd "$LOOM" && corepack pnpm --filter @open-design/daemon exec tsx scripts/prepare-openpencil-icon-font.ts "$OPENPENCIL_DIST")
 ```
@@ -60,10 +73,37 @@ fonts, focuses the active artboard on open and enables the native shape shadow
 for unpainted rectangles tagged by the Sketch importer. Imported single-line
 labels carry their baseline with the font and layout settings that produced it.
 Changing those settings or wrapping the text restores native alignment.
-Use a clean build output
-directory before copying fonts so the service worker does not attempt to precache
-the full Chinese font on a subsequent build.
-The unpatched editor can open and save but ignores those rendering hints.
+The second patch supports subpaths and local font aliases, disables service
+worker installation and external font discovery in the embedded editor,
+and uses the upstream hash library for FIG font metadata when an HTTP test
+environment lacks Web Crypto's digest API. The embedded tab uses the
+browser's random byte generator where the UUID helper is absent.
+
+## Workbench-hosted editor
+
+Only use this option for a reviewed build trusted as first-party code.
+Keep the release separate from the public source and all writable project
+trees. From the source root, package the editor to a new private directory.
+
+```sh
+corepack pnpm --filter @open-design/daemon exec tsx scripts/package-openpencil.ts "$OPENPENCIL_DIST" "$PRIVATE_OUTPUT"
+```
+
+Publish `editor.tar.gz` and `manifest.json` together to the private resource
+repository. Pin the archive's SHA-256 in the deployment repository. Verify
+it before extraction and mount the editor directory read-only. Set
+`OD_OPENPENCIL_DIR` to its absolute path and `OD_OPENPENCIL_URL` to
+`OD_PUBLIC_ORIGIN` followed by `/api/fig-editor/`. The existing API session
+gate covers the iframe, scripts, WASM and fonts. The entry page requires
+the workbench's exact embedder origin. Neither a direct navigation nor a
+shared review link starts the editor.
+
+To exercise this mount in the Playwright workbench suite, provide the build
+directory in `OD_OPENPENCIL_DIR` alongside the private Sketch and library
+inputs. Each worker derives its own URL from its allocated port. Verify
+that the original Chinese layer survives a save and that a second editor
+can recover a conflicting file. Check the editor's request log for
+same-origin fonts and WASM without CSP violations.
 
 The native save request also works with `od workbench fig save` using
 `{"action":"native","expected":1,"fileBase64":"…"}` in the request file.

@@ -7,7 +7,8 @@ import { test, expect } from '@/playwright/suite';
 import { T } from '@/timeouts';
 import { board, button, layer, figBrief, figProject, hasSketch } from '@/playwright/fig-project';
 
-const hasEditor = Boolean(process.env.OD_OPENPENCIL_URL || process.env.NEXT_PUBLIC_OPENPENCIL_URL);
+const mounted = Boolean(process.env.OD_OPENPENCIL_DIR);
+const hasEditor = mounted || Boolean(process.env.OD_OPENPENCIL_URL || process.env.NEXT_PUBLIC_OPENPENCIL_URL);
 
 test('refuses to draw a draft without a corresponding Sketch precedent', async ({ page }) => {
   test.setTimeout(T.xlong * 2);
@@ -474,7 +475,34 @@ test.describe('Original Sketch to interactive FIG', () => {
     try {
       await second.goto(new URL(url, page.url()).href);
       await board(second, 'templates');
+      const files = new Set<string>();
+      const violations: string[] = [];
+      const editor = new URL('/api/fig-editor/', page.url());
+      if (mounted) {
+        page.on('console', (message) => {
+          if (message.text().includes('Content Security Policy')) violations.push(message.text());
+        });
+        page.on('response', (response) => {
+          if (!response.url().startsWith(editor.href)) return;
+          const path = new URL(response.url()).pathname.slice(editor.pathname.length);
+          if (response.ok()) files.add(path);
+          else if (response.status() !== 304) violations.push(path + ' ' + response.status());
+        });
+      }
       await editPageHeading(page, '部署模板库', '部署模板中心');
+      if (mounted) {
+        const src = new URL((await page.locator('iframe[title=OpenPencil]').getAttribute('src'))!);
+        expect(src.searchParams.get('embedder')).toBe(editor.origin);
+        expect(src.origin + src.pathname).toBe(editor.href);
+        expect([...files]).toEqual(
+          expect.arrayContaining([
+            'NotoSansSC.ttf',
+            'Nunito-Regular.ttf',
+            expect.stringMatching(/canvaskit-.*\.wasm$/),
+          ]),
+        );
+        expect(violations).toEqual([]);
+      }
       await editPageHeading(second, '部署模板库', '模板管理清单');
       await button(page, '保存并预览').click();
       await expect(page.locator('.fig-studio header small').first()).toHaveText('v2', { timeout: T.xlong });
