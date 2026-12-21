@@ -190,6 +190,8 @@ export interface FeishuRequirementSnapshotDrift {
 
 /** `GET /api/projects/:id/requirements/:reqId/feishu/doc` */
 export interface FeishuRequirementDocResponse {
+  /** A paired development project can record a local version without any upstream write. */
+  localConfirmationOnly?: true;
   feishu: RequirementFeishuBinding;
   doc: FeishuDocRef;
   revision: number | null;

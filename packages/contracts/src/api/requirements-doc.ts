@@ -514,6 +514,8 @@ export interface RequirementsStatusResponse {
   permissions: RequirementsPermissions;
   /** Non-sensitive Feishu document binding when linked to Feishu. */
   feishu?: RequirementFeishuBinding;
+  /** Paired local projects have no upstream writes or comment subscription. */
+  localConfirmationOnly?: true;
   titleI18n?: LocalizedTextDto;
   groupId?: string | null;
   draftSections?: WorkbenchRequirementSectionDto[];

@@ -23,6 +23,7 @@ interface ConfirmationDocument {
   revision: number | null;
   source: 'draft' | 'feishu';
   alreadySubmitted: boolean;
+  localOnly?: boolean;
 }
 
 interface LiveRequirementConfirmProps {
@@ -59,8 +60,8 @@ export function LiveRequirementConfirm({ projectId, reqId, workspaceContext, mod
       const status = await fetchWorkbenchRequirementStatus(projectId, reqId, signal, workspaceContext);
       let document: Omit<ConfirmationDocument, 'alreadySubmitted'>;
       if (status.feishu) {
-        const { markdown, contentSha256, revision } = await fetchRequirementFeishuDoc(projectId, reqId, workspaceContext, signal);
-        document = { markdown, contentSha256, revision, source: 'feishu' };
+        const { markdown, contentSha256, revision, localConfirmationOnly } = await fetchRequirementFeishuDoc(projectId, reqId, workspaceContext, signal);
+        document = { markdown, contentSha256, revision, source: 'feishu', ...(localConfirmationOnly ? {localOnly:true} : {}) };
       } else {
         const draft = await readWorkbenchRequirementDraft(projectId, status, signal, workspaceContext);
         document = { markdown: draft.markdown, contentSha256: status.contentSha256, revision: null, source: 'draft' };
@@ -136,6 +137,7 @@ export function LiveRequirementConfirm({ projectId, reqId, workspaceContext, mod
           {review.preview.teamAhead !== null && <p role="status">{isZh
             ? `请先更新到团队版本 v${review.preview.teamAhead}。`
             : `Update from team version v${review.preview.teamAhead} first.`}</p>}
+          {review.document.localOnly && <p role="status">{isZh ? '仅在本地项目确认此版本。飞书原文、状态和子文档保持不变。' : 'Confirm in this local project only. The Feishu document, status and child pages will stay unchanged.'}</p>}
           {!review.preview.permissions.canConfirm && <p role="status">{isZh ? '当前无权确认需求。' : 'You do not have permission to confirm this requirement.'}</p>}
           <div>
             <strong>{review.document.source === 'feishu' ? (isZh ? '飞书文档正文' : 'Feishu document') : (isZh ? '需求草稿正文' : 'Requirement draft')}</strong>

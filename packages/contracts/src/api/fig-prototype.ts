@@ -364,3 +364,32 @@ export interface FigResponse {
   document: FigPrototype | null;
   linked: boolean;
 }
+
+/** A null requirementVersion explicitly freezes a working document.
+ * Only the server may attest a confirmed requirement against its stored digest. */
+export interface FigFreezeRequest {
+  revision: number;
+  requirementDigest: string;
+  requirementVersion: number | null;
+  libraryRevision: string;
+}
+export interface FigDeliverySummary extends FigFreezeRequest {
+  id: string;
+  title: string;
+  source: FigPrototype['source'];
+  createdAt: number;
+  author?: string;
+  figSha256: string;
+  mappingSha256: string;
+  componentCount: number;
+  unmapped: string[];
+}
+export interface FigDelivery extends FigDeliverySummary {
+  components: FigComponentSpec[];
+  /** Only on explicit request. Bytes from the pinned FIG, never a regenerated archive. */
+  fileBase64?: string;
+}
+export interface FigDeliveries {
+  deliveries: FigDeliverySummary[];
+  confirmed: {version: number; digest: string}[];
+}

@@ -53,6 +53,7 @@ afterEach(async () => {
 
 async function startHarness(opts: {
   multiUser?: boolean;
+  readLocalFeishu?: (project:string,reqId:string)=>Promise<FeishuDocRead>;
   signedIn?: boolean;
   projectRole?: 'writer' | 'reader' | 'denied';
   respond: (req: Omit<HubCall, 'key'>) => HubHttpResult | Promise<HubHttpResult>;
@@ -78,6 +79,7 @@ async function startHarness(opts: {
   const requirementsDoc = createRequirementsDocService({
     projectsRoot: tmpRoot,
     multiUser,
+    ...(opts.readLocalFeishu?{localFeishuProject:'p1',readLocalFeishu:opts.readLocalFeishu}:{}),
     readProjectFile: async (_root, _id, name) => ({ buffer: await readFile(path.join(projectDir, name)) }),
     writeProjectFile: async (_root, _id, name, body) => {
       const target = path.join(projectDir, name);
@@ -528,6 +530,31 @@ describe('Feishu Step 3: preview-before-write, write, confirm freeze + snapshot,
         feishu: { versions: [{ version: 2, nodeToken: 'wikcn_snap', docToken: 'doxcn_snap', url: null }] },
       },
     });
+  });
+
+  it('can confirm a paired local Feishu read without writing or snapshotting the remote document', async () => {
+    let markdown=DRAFT_MD;
+    const binding={spaceId:'sp_1',nodeToken:'wikcn_1',docToken:'doxcn_1',url:null,title:'订单审批'};
+    const readLocalFeishu=vi.fn(async(project:string,reqId:string)=>{
+      expect([project,reqId]).toEqual(['p1','orders']);
+      return {doc:{...binding,revision:2,hasChild:false},revision:2,markdown,sections:[],statusBlockId:null,blockCount:3};
+    });
+    const h=await startHarness({multiUser:false, readLocalFeishu,respond:()=>{throw Error('Unexpected Hub call')}});
+    const base='/api/projects/p1/requirements';
+    await h.call('POST',base,{id:'orders',title:'订单审批',content:'local text'});
+    await h.requirementsDoc.saveFeishuBinding({projectId:'p1',metadata:{},actor:null,workspace:null,reqId:'orders'},{...binding,versions:[]});
+    expect((await h.call('GET',base+'/orders')).body.localConfirmationOnly).toBe(true);
+    const read=await h.call('GET',base+'/orders/feishu/doc');
+    expect(read.body).toMatchObject({markdown:DRAFT_MD,localConfirmationOnly:true});
+    const payload={mode:'direct',expectedContentSha256:read.body.contentSha256};
+    markdown+=' changed';
+    expect((await h.call('POST',base+'/orders/confirm',payload)).status).toBe(409);
+    markdown=DRAFT_MD;
+    const result=await h.call('POST',base+'/orders/confirm',payload);
+    expect(result.body).toMatchObject({version:1,outcome:'confirmed'});
+    expect((await h.call('GET',base+'/orders/versions/1')).body.contentSha256).toEqual(payload.expectedContentSha256);
+    expect(readLocalFeishu).toHaveBeenCalledTimes(3);
+    expect(h.hubCalls).toEqual([]);
   });
 
   it('refuses local mode, insufficient project permissions, and non-user principals', async () => {

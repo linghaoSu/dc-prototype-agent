@@ -125,6 +125,19 @@ function migrate(db: SqliteDb): void {
       PRIMARY KEY (project_id, req_id, revision)
     );
 
+    CREATE TABLE IF NOT EXISTS workbench_fig_deliveries (
+      project_id TEXT NOT NULL,
+      req_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      summary TEXT NOT NULL,
+      components TEXT NOT NULL,
+      PRIMARY KEY (project_id, req_id, id),
+      FOREIGN KEY (project_id, req_id, revision)
+        REFERENCES workbench_fig_versions(project_id, req_id, revision) ON DELETE CASCADE
+    );
+
     -- A project belongs to exactly ONE workspace, so project_id is the key.
     -- See collab/workspace-project-home.ts for the ruling and the repair path.
     CREATE TABLE IF NOT EXISTS workspace_projects (

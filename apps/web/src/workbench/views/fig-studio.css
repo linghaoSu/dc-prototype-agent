@@ -661,3 +661,34 @@
 }
 .fig-studio .fs-diff:has([aria-expanded='false']:first-child):not(:has(.fs-diff-versions)) {width:auto}
 .fig-studio.fs-with-links .fs-diff {top:98px}
+
+.fig-studio .fs-delivery {
+  display: grid;
+  gap: 8px;
+  padding-bottom: 14px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  & .fs-delivery-line, & label {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    justify-content: space-between;
+  }
+  & details {
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--fig-field);
+  }
+  & summary {
+    cursor: pointer;
+    font-weight: 500;
+  }
+  & details small {display: block; margin: 5px 0;}
+  & .fs-delivery-line button {flex: auto; padding-inline: 6px;}
+  & p, & [role='alert'] {color: var(--fig-alert);margin: 0;}
+  & .wb-dropdown {max-width: 100%;}
+  & .fs-delivery-line > button {width: auto; border: 1px solid var(--border);}
+  & details > summary {display: list-item; padding: 2px;}
+}

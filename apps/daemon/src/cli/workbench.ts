@@ -5,6 +5,10 @@ const CLI = DESIGN_LOOM_PRODUCT.cliName;
 
 const HELP = `Usage
   ${CLI} workbench fig ai --project <id> --requirement <reqId> --prompt-file <path|-> [--source feishu|draft] [--screen <id>] [--node <id>] [--agent codex|claude]
+  ${CLI} workbench fig deliveries --project <id> --requirement <reqId>
+  ${CLI} workbench fig freeze --project <id> --requirement <reqId> --request-file <path|->
+    Use {revision, requirementDigest, requirementVersion, libraryRevision}. An explicit null version freezes a draft.
+  ${CLI} workbench fig delivery <id> --project <id> --requirement <reqId> [--include fig]
   ${CLI} workbench fig diff --project <id> --requirement <reqId> --from <revision> --to <revision>
   ${CLI} workbench fig source --project <id> --requirement <reqId> [--source feishu|draft]
   ${CLI} workbench fig show --project <id> --requirement <reqId> [--screen <file>] [--revision <n> | --source-hash <sha256>]
@@ -58,6 +62,7 @@ const OPTIONS = {
   agent: { type: 'string' },
   requirement: { type: 'string' },
   screen: { type: 'string' },
+  include: { type: 'string' },
   limit: { type: 'string' },
   workspace: { type: 'string' },
   'workspace-member': { type: 'string' },
@@ -72,7 +77,7 @@ const OPTIONS = {
   help: { type: 'boolean', short: 'h' },
 } as const;
 
-const QUERY_FLAGS = ['requirement', 'screen', 'limit', 'revision', 'source-hash', 'source','from','to'] as const;
+const QUERY_FLAGS = ['requirement', 'screen', 'include', 'limit', 'revision', 'source-hash', 'source','from','to'] as const;
 
 interface Operation {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -92,6 +97,9 @@ const FEISHU_BOT = `${PROJECT}/feishu-bot`;
 
 const OPERATIONS = new Map<string, Operation>([
   ['fig ai', { method: 'POST', path: `${PROJECT}/requirements/:requirement/fig`, query:{screen:'screen',source:'source'} }],
+  ['fig deliveries', { method:'GET',path:`${PROJECT}/requirements/:requirement/fig/deliveries` }],
+  ['fig freeze', { method:'POST',path:`${PROJECT}/requirements/:requirement/fig/deliveries`,body:'required' }],
+  ['fig delivery', { method:'GET',path:`${PROJECT}/requirements/:requirement/fig/deliveries/:id`,query:{include:'include'} }],
   ['fig diff', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig/diff`, query: {from:'from',to:'to'} }],
   ['fig source', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig/source`, query: { source: 'source' } }],
   ['fig show', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig`, query: { revision: 'revision', screen: 'screen', 'source-hash': 'sourceHash' } }],

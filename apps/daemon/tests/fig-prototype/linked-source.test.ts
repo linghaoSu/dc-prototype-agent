@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { it, expect, vi } from 'vitest';
-import { readLinkedSource } from '../../src/services/fig-prototype/linked-source.js';
+import { readLinkedDocument } from '../../src/services/fig-prototype/linked-source.js';
 
 it('restricts local FIG generation to an explicitly paired project, origin and Feishu binding', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'loom-linked-'));
@@ -26,13 +26,13 @@ it('restricts local FIG generation to an explicitly paired project, origin and F
       expect(init?.method).toBe('GET');
       expect(init?.redirect).toBe('error');
       expect(new Headers(init?.headers).has('cookie')).toBe(true);
-      return Response.json({ feishu: binding, doc: binding, markdown: '## 模型服务列表' });
+      return Response.json({ feishu: binding, doc: binding, sections: [], markdown: '## 模型服务列表' });
     });
-    await expect(readLinkedSource('other', 'models', binding, env, fetchDoc)).rejects.toMatchObject({
+    await expect(readLinkedDocument('other', 'models', binding, env, fetchDoc)).rejects.toMatchObject({
       status: 403,
     });
     await expect(
-      readLinkedSource(
+      readLinkedDocument(
         'local',
         'models',
         binding,
@@ -42,13 +42,11 @@ it('restricts local FIG generation to an explicitly paired project, origin and F
     ).rejects.toMatchObject({ status: 403 });
     expect(fetchDoc).not.toHaveBeenCalled();
     await expect(
-      readLinkedSource('local', 'models', { ...binding, docToken: 'different' }, env, fetchDoc),
+      readLinkedDocument('local', 'models', { ...binding, docToken: 'different' }, env, fetchDoc),
     ).rejects.toMatchObject({ status: 409 });
-    await expect(readLinkedSource('local', 'models', binding, env, fetchDoc)).resolves.toBe(
-      '## 模型服务列表',
-    );
+    await expect(readLinkedDocument('local', 'models', binding, env, fetchDoc)).resolves.toMatchObject({markdown:'## 模型服务列表'});
     await expect(
-      readLinkedSource('local', 'models', binding, env, async () => new Response(null, { status: 403 })),
+      readLinkedDocument('local', 'models', binding, env, async () => new Response(null, { status: 403 })),
     ).rejects.toMatchObject({ status: 403 });
   } finally {
     rmSync(dir, { recursive: true, force: true });

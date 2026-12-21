@@ -21,6 +21,7 @@ export type FigArrival = { target: NonNullable<FigElement['destination']>; paylo
 export type FigPane = {
   data: FigResponse;
   readonly: boolean;
+  baseline?: number;
   memory: JourneyMemory;
   intent?: FigIntent;
   selected?: FigFocus;

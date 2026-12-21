@@ -1,7 +1,7 @@
 import type { FigResponse } from '@open-design/contracts';
 import { checkVueHandoff } from '@/playwright/fig-handoff';
 import { editPageHeading } from '@/playwright/fig-editor';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '@/playwright/suite';
 import { T } from '@/timeouts';
@@ -327,8 +327,63 @@ test.describe('Original Sketch to interactive FIG', () => {
           props: expect.objectContaining({ activeOpened: expect.any(Array) }),
         }),
         expect.objectContaining({ component: 'dao-header' }),
+        expect.objectContaining({ component:'dao-state-icon',package:'@dao-style/extend',props:expect.objectContaining({type:'success'}) }),
       ]),
     );
+  });
+
+  test('freezes a confirmed requirement with its FIG and component contract and keeps it after a new revision',async({page})=>{
+    const project=await figProject(page,['tests']);
+    const doc=await project.generate('tests');
+    const url=project.endpoint('tests');
+    const confirmation=await page.request.post(url.replace(/\/fig$/,'/confirm'),{
+      data:{mode:'direct',expectedContentSha256:doc.requirement!.digest}
+    });
+    expect(confirmation.ok(),await confirmation.text()).toBeTruthy();
+    await page.goto(project.path('tests'));
+    await board(page,'tests');
+    await button(page,'交付').click();
+    const panel=page.locator('.fs-delivery');
+    await expect(button(panel,'交付需求版本')).toHaveText('已确认 v1');
+    await button(panel,'确认交付版本').click();
+    await expect(button(panel,'本版已固定')).toBeDisabled({timeout:T.long});
+    const download=async(name:string)=>{
+      const [file]=await Promise.all([page.waitForEvent('download'),button(panel,name).click()]);
+      return readFile(await file.path());
+    };
+    const pinned=await download('下载交付规格');
+    const bytes=await download('下载 FIG');
+    const data=JSON.parse(pinned.toString('utf8'));
+    expect(data).toMatchObject({
+      revision:1,requirementVersion:1,requirementDigest:doc.requirement!.digest,
+      libraryRevision:doc.library!.current,components:doc.handoff,
+      figSha256:createHash('sha256').update(bytes).digest('hex'),
+    });
+    expect(bytes.equals(Buffer.from(doc.fileBase64,'base64'))).toBe(true);
+    expect(pinned.toString()).not.toMatch(/handoffIndex|fileBase64|screenId|layerId|markdown/);
+    const save=await page.request.post(url,{data:{
+      action:'edit',expected:1,changes:[{id:'test-create/submit',attributes:{text:'提交回归测试'}}]
+    }});
+    expect(save.ok(),save.statusText()).toBeTruthy();
+    await page.goto('/projects/'+project.id+'/req/tests?mode=prototype');
+    await board(page,'tests');
+    await page.getByRole('button',{name:/^(Handoff|交付包)$/}).click();
+    await expect(panel).toContainText('FIG v2');
+    expect((await download('下载交付规格')).equals(pinned)).toBe(true);
+    await button(panel,'与当前设计对比').click();
+    await expect(page.locator('.fs-embedded')).toBeVisible();
+    await expect(page.getByText(/提交回归测试/).first()).toBeVisible({timeout:T.long});
+    await page.goto('/projects/'+project.id+'/req/tests?mode=compare&version=1');
+    await board(page,'tests');
+    await page.getByRole('button',{name:/^(Handoff|交付包)$/}).click();
+    await expect(button(panel,'交付需求版本')).toBeDisabled();
+    await expect(panel.getByText(/FIG v1 · 需求 v1/)).toBeVisible();
+    await button(page,'返回工作台').click();
+    await page.getByRole('button',{name:/^(Share|分享链接)$/}).click();
+    const share=page.getByRole('navigation',{name:'分享交互原型'});
+    await button(share,'分享范围').click();
+    await expect(page.getByRole('option',{name:/始终最新/})).toHaveCount(0);
+    await expect(page.getByRole('option',{name:/团队评审/})).toBeVisible();
   });
 
   test('creates a task on original controls and retains review threads through regeneration', async ({

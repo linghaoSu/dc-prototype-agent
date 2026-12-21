@@ -236,6 +236,13 @@ export async function composeProjectDocs(host: ProjectDocsComposeContext) {
   // immutable versions only this service writes (`specs/current/multi-requirements.md`).
   const requirementsDocService = createRequirementsDocService({
     projectsRoot: host.PROJECTS_DIR,
+    ...(!host.multiUser && process.env.OD_FIG_LOCAL_PROJECT ? {
+      localFeishuProject: process.env.OD_FIG_LOCAL_PROJECT,
+      readLocalFeishu: async (project, reqId, binding) => {
+        const { readLinkedDocument } = await import('../services/fig-prototype/linked-source.js');
+        return readLinkedDocument(project, reqId, binding, process.env);
+      },
+    } : {}),
     multiUser: host.multiUser,
     readProjectFile, writeProjectFile, deleteProjectFile, resolveProjectDir,
     listFiles: (context) => listFiles(host.PROJECTS_DIR, context.projectId, { metadata: context.metadata, actor: context.actor }),

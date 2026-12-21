@@ -440,11 +440,13 @@ export async function runRequirementsCli(args: string[], deps: RequirementsCliDe
       if (!st.ok) return fail(st);
       let expectedContentSha256 = st.data.contentSha256;
       let sectionCount = st.data.sections.length;
+      let localConfirmationOnly = false;
       if (st.data.feishu) {
         const feishuDoc = await call<FeishuRequirementDocResponse>('GET', `${reqPath}/feishu/doc`);
         if (!feishuDoc.ok) return fail(feishuDoc);
         expectedContentSha256 = feishuDoc.data.contentSha256;
         sectionCount = feishuDoc.data.sections.length;
+        localConfirmationOnly = !!feishuDoc.data.localConfirmationOnly;
         const currentSummary = st.data.current !== null ? st.data.versions.find((v) => v.version === st.data.current) : undefined;
         if (currentSummary && currentSummary.contentSha256 === expectedContentSha256 && !feishuDoc.data.drift.drifted) {
           err(`${STATUS_LABEL.confirmed}; nothing new to confirm\n`);
@@ -463,6 +465,7 @@ export async function runRequirementsCli(args: string[], deps: RequirementsCliDe
       if (!p.permissions.canConfirm) { err(`${p.permissions.reason === 'unknown' ? 'could not check your role on the team; try again' : p.permissions.reason === 'identity' ? 'confirming needs a signed-in GitLab identity (sign in with GitLab)' : 'confirming the requirements needs a Developer or higher on this team'} (REQ_CONFIRM_FORBIDDEN)\n`); return 4; }
       if (p.teamAhead !== null) { err(`the team already confirmed v${p.teamAhead}; update from the team version first (\`${CLI} project update-from-team ${projectId}\`) (REQ_TEAM_AHEAD)\n`); return 4; }
       const plan = [
+        ...(localConfirmationOnly ? ['Confirm in the local project only. The Feishu document, status and child pages will stay unchanged.'] : []),
         `${p.replacesPending !== null ? `Replace pending v${p.version} with` : `Confirm`} ${st.data.feishu ? `Feishu doc "${st.data.feishu.title}"` : st.data.path} as v${p.version}${mode === 'review' ? ' through a review (its merge confirms it)' : ''}.`,
         `  ${sectionCount} sections · ${p.openAnnotations} open annotation${p.openAnnotations === 1 ? '' : 's'} (not blocking)`,
         ...(p.otherChanges.length > 0 ? [`  ${p.otherChanges.length} other unpublished change(s) on your work line go to the team version with it:`, ...p.otherChanges.slice(0, 20).map((f) => `    ${f}`), ...(p.otherChanges.length > 20 ? [`    … ${p.otherChanges.length - 20} more`] : [])] : []),

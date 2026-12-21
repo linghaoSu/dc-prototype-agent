@@ -140,6 +140,9 @@ export interface RequirementsFeishuDeps {
 }
 
 export interface RequirementsDocServiceDeps {
+  /** A paired single-user daemon may read only its configured project through the operator's session. */
+  localFeishuProject?: string;
+  readLocalFeishu?: (project: string, reqId: string, binding: RequirementFeishuBinding) => Promise<FeishuDocRead>;
   projectsRoot: string;
   multiUser: boolean;
   readProjectFile: (root: string, id: string, name: string, metadata?: unknown, opts?: unknown) => Promise<{ buffer: Buffer }>;
@@ -465,7 +468,10 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     const view = await teamView(ctx);
     await assertExists(ctx, reqId, view);
     const [loaded, working, meta] = await Promise.all([loadVersions(ctx, reqId, view), readWorking(ctx, reqId), readMeta(ctx, reqId, view)]);
-    return withMetaStatus(statusWith(ctx, reqId, loaded, working, access, meta?.title || requirementTitleFromDraft(reqId, working)), meta);
+    const value = withMetaStatus(statusWith(ctx, reqId, loaded, working, access, meta?.title || requirementTitleFromDraft(reqId, working)), meta);
+    if (meta?.feishu && !deps.multiUser && deps.readLocalFeishu && deps.localFeishuProject === ctx.projectId && !hasTeam(ctx))
+      return {...value,localConfirmationOnly:true};
+    return value;
   }
 
   async function version(ctx: RequirementsDocContext, n: number): Promise<RequirementsVersionResponse> {
@@ -542,12 +548,15 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     let feishuDocRead: FeishuDocRead | null = null;
     if (feishuBinding) {
       if (!deps.multiUser) {
-        throw Object.assign(new Error('Feishu-backed requirements cannot be confirmed in local mode'), { code: 'NOT_AVAILABLE_IN_LOCAL_MODE', status: 404 });
+        if (!deps.readLocalFeishu || deps.localFeishuProject !== ctx.projectId || hasTeam(ctx))
+          throw Object.assign(new Error('Feishu-backed requirements cannot be confirmed in local mode'), { code: 'NOT_AVAILABLE_IN_LOCAL_MODE', status: 404 });
+        feishuDocRead = await deps.readLocalFeishu(ctx.projectId, reqId, feishuBinding);
+      } else {
+        if (!feishu) {
+          throw Object.assign(new Error('Feishu integration is not available'), { code: 'FEISHU_NOT_CONFIGURED', status: 404 });
+        }
+        feishuDocRead = await feishu.readDoc(feishuBinding.nodeToken || feishuBinding.docToken);
       }
-      if (!feishu) {
-        throw Object.assign(new Error('Feishu integration is not available'), { code: 'FEISHU_NOT_CONFIGURED', status: 404 });
-      }
-      feishuDocRead = await feishu.readDoc(feishuBinding.nodeToken || feishuBinding.docToken);
       text = normalizeRequirementsText(feishuDocRead.markdown);
       if (text.length === 0) throw new RequirementsDocError('REQ_DOC_NOT_FOUND', 404, 'the Feishu requirements document is empty');
     } else {
@@ -634,7 +643,7 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     };
 
     // Only freeze a Feishu child snapshot & confirmed status once confirmed (never on pending/in_review).
-    if (feishuBinding && feishu && outcome === 'confirmed') {
+    if (deps.multiUser && feishuBinding && feishu && outcome === 'confirmed') {
       const dateStr = new Date(deps.clock?.() ?? Date.now()).toISOString().slice(0, 10);
       try {
         const snap = await feishu.snapshotDoc({
@@ -1786,6 +1795,7 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     status, version, preview, confirm, withdraw, pages, projectPages, outlineFacts,
     digest, align, promptContext, designedFromSnapshot, loadVersions, reid, resolveRequirementId,
     relocations, retiredIds, feishuContext, saveFeishuBinding,
+    ...(!deps.multiUser && deps.readLocalFeishu ? { readLocalFeishu: deps.readLocalFeishu } : {}),
     isRenumbering: (ctx: RequirementsDocContext) => renumbering.has(workLineKey(ctx)),
     exists: (ctx: RequirementsDocContext, reqId: string) => (isValidRequirementId(reqId) ? exists(ctx, reqId) : Promise.resolve(false)),
     summary,

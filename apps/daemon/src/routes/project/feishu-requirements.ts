@@ -549,13 +549,14 @@ export function registerFeishuRequirementsRoutes(app: Express, deps: RegisterFei
   app.get(
     '/api/projects/:id/requirements/:reqId/feishu/doc',
     handle(false, async (req, res, context) => {
-      resolveHubTargetOrThrow(req, deps);
+      const local = !deps.multiUser ? deps.requirementsDoc.readLocalFeishu : undefined;
+      if (!local) resolveHubTargetOrThrow(req, deps);
       const info = await deps.requirementsDoc.feishuContext(context);
       if (!info.binding) {
         throw makeCodedError(404, 'FEISHU_DOC_NOT_FOUND', `requirement ${info.reqId} is not linked to a Feishu document`);
       }
 
-      const docRead = await callHubFeishu<FeishuDocRead>(req, res, deps, {
+      const docRead = local ? await local(context.projectId, info.reqId, info.binding) : await callHubFeishu<FeishuDocRead>(req, res, deps, {
         method: 'POST',
         path: '/docs/read',
         body: { doc: info.binding.nodeToken || info.binding.docToken },
@@ -570,7 +571,7 @@ export function registerFeishuRequirementsRoutes(app: Express, deps: RegisterFei
       const versionBinding = confirmedVersion !== null
         ? info.binding.versions.find((v) => v.version === confirmedVersion) ?? null
         : null;
-      if (versionBinding && confirmedDecoded) {
+      if (!local && versionBinding && confirmedDecoded) {
         try {
           const childRead = await callHubFeishu<FeishuDocRead>(req, res, deps, {
             method: 'POST',
@@ -602,6 +603,7 @@ export function registerFeishuRequirementsRoutes(app: Express, deps: RegisterFei
       }
 
       const response: FeishuRequirementDocResponse = {
+        ...(local ? { localConfirmationOnly: true as const } : {}),
         feishu: info.binding,
         doc: docRead.doc,
         revision: docRead.revision,

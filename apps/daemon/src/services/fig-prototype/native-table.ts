@@ -645,6 +645,15 @@ function projectPager({
   );
 }
 
+function resourceStateIcon(value:string){
+  const replicas = /^(\d+) Desired \/ (\d+) Ready$/i.exec(value);
+  if (replicas) return replicas[1] === replicas[2] ? 'success' : 'warning';
+  if (/^(Available|Active|Running|Mounted|Ready|Accepted|Routed|Endpoint Ready)$/i.test(value)) return 'success';
+  if (/^(Failed|Error|Unavailable|Rejected)$/i.test(value)) return 'error';
+  if (/^(Pending|Terminating|Creating|Updating)$/i.test(value)) return 'warning';
+  return 'default';
+}
+
 // Three independent tables share one filter bar. Each group owns its own
 // heading, columns, row positions and action slots in the Sketch instance.
 export function resourceProjection(
@@ -700,7 +709,10 @@ export function resourceProjection(
                 : { command: 'kpanda' as const }),
             }
           : {}),
-        ...(j === 2 ? { designKey: 'core/state-icon' } : {}),
+        ...(j === 2 ? {
+          designKey: 'extend/state-icon',
+          hints: { type: resourceStateIcon(text.node.text) },
+        } : {}),
       });
     }
     record.dataset = values;

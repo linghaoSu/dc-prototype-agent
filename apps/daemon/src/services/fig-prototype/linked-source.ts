@@ -5,13 +5,13 @@ import { RequirementsDocError } from '../requirements-doc/index.js';
 
 // Opt-in local development bridge. Neither the request nor imported project
 // content can select the server, account, or target project.
-export async function readLinkedSource(
+export async function readLinkedDocument(
   projectId: string,
   reqId: string,
   binding: { docToken: string; nodeToken: string | null },
   env: NodeJS.ProcessEnv,
   request: typeof fetch = fetch,
-): Promise<string> {
+): Promise<FeishuRequirementDocResponse> {
   const remote = env.OD_FIG_REMOTE_PROJECT;
   if (
     projectId !== env.OD_FIG_LOCAL_PROJECT ||
@@ -56,5 +56,10 @@ export async function readLinkedSource(
     typeof result.markdown !== 'string'
   )
     throw new RequirementsDocError('BAD_REQUEST', 409, '本地与服务器的飞书文档绑定不一致，已停止生成。');
-  return result.markdown;
+  if (
+    !Array.isArray(result.sections) ||
+    !result.sections.every((section) => typeof section?.key === 'string' && typeof section?.fp === 'string')
+  )
+    throw new RequirementsDocError('BAD_REQUEST', 502, '无法读取飞书章节，请重新加载。');
+  return result;
 }

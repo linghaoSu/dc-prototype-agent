@@ -3,6 +3,7 @@ import {FigVersionDiff} from './FigVersionDiff';
 import { MousePointer2 } from 'lucide-react';
 import type {FigPane} from './useWorkbenchFig';
 import { NativeSymbolPreview } from './NativeSymbolPreview';
+import { FigDeliveryPanel } from './FigDeliveryPanel';
 import { FigScenes } from './FigScenes';
 import { useProjectWorkspaceScope, projectWorkspaceContext } from '../../collab/useProjectWorkspaceScope';
 import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
@@ -376,7 +377,7 @@ function Studio({
     setComments(next==='评论');
     if(sharing.current)sharing.current.open=next==='分享';
     if(next!=='预览'&&next!=='关联')inspect(false);
-    if(next==='预览'||((next==='设计'||next==='交付')&&!readOnly))setMode(next);
+    if(next==='预览'||(next==='交付'&&review===null&&!publicView)||(next==='设计'&&!readOnly))setMode(next);
     embed.onExit();
   },[embed?.intent,doc?.revision]);
   useEffect(()=>{
@@ -507,16 +508,18 @@ function Studio({
             {preview&&!comments&&screen.elements.filter(e=>e.hints?.importTemplate===true&&e.nativePreview?.fields?.some(f=>f.dataKey==='YAML')).map(e=>(
               <button key={e.id} type="button" onClick={()=>play({...e,command:'upload'})}>导入 YAML 文件</button>
             ))}
-            {!readOnly && (
-              <>
+            {review===null&&!publicView&&(
                 <FigLinks
+                  lockedOnly={readOnly}
                   detailsRef={sharing}
                   project={project}
                   req={req}
                   screen={businessPage!.id}
                   revision={doc.revision}
                   headers={headers}
-                />
+                />)}
+            {!readOnly && (
+              <>
                 <details>
                   <summary>文件</summary>
                   <nav>
@@ -992,6 +995,10 @@ function Studio({
           {!preview && (
             <aside className="fs-right">
               <h4>组件交付</h4>
+              {mode==='交付'&&review===null&&!publicView&&doc.requirement&&<FigDeliveryPanel
+                key={url+'/'+doc.revision+'/'+embed?.baseline} doc={doc} baseline={embed?.baseline} previewUrl={reviewUrl.href} headers={headers} url={url} requirement={req} stale={!!embed?.stale}
+                compare={embed?(revision)=>{setMode('预览');embed.comparison.select(revision);if(!embed.diff)embed.onDiff();}:undefined}
+              />}
               {doc.sceneLibrary && (
                 <FigScenes
                   key={screen.id}
@@ -1025,7 +1032,7 @@ function Studio({
                   下载组件规格
                 </button>
               )}
-              {node === parent && node?.component && (node.kind !== 'panel'||node.hints?.nativeSymbol===true) && review===null && !publicView && (
+              {!readOnly && node === parent && node?.component && (node.kind !== 'panel'||node.hints?.nativeSymbol===true) && review===null && !publicView && (
                 <FigComponents
                   key={node.id + '/' + doc.revision}
                   node={node}

@@ -9,12 +9,14 @@ export function FigLinks({
   revision,
   headers,
   detailsRef,
+  lockedOnly,
 }: {
   project: string;
   req: string;
   screen: string;
   revision: number;
   headers: HeadersInit;
+  lockedOnly?:boolean;
   detailsRef?: React.Ref<HTMLDetailsElement>;
 }) {
   const [links, setLinks] = useState<ShareLinkDto[]>([]);
@@ -32,7 +34,7 @@ export function FigLinks({
         screenId: screen,
         ttlHours: 168,
         access: mode === 'public' ? 'public' : 'team',
-        ...(mode === 'latest'
+        ...(!lockedOnly && mode === 'latest'
           ? { versionMode: 'latest' }
           : { versionMode: 'locked', lockedVersion: revision }),
       };
@@ -90,7 +92,7 @@ export function FigLinks({
           onChange={setMode}
           options={[
             { value: 'locked', label: '团队评审 · v' + revision },
-            { value: 'latest', label: '团队评审 · 始终最新' },
+            ...(!lockedOnly ? [{ value: 'latest', label: '团队评审 · 始终最新' }] : []),
             { value: 'public', label: '公开预览 · v' + revision },
           ]}
         />

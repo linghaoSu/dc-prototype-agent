@@ -181,9 +181,8 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
   ) => async (source: FigSource['source']) => {
       if (!info) throw new RequirementsDocError('REQ_NOT_FOUND', 404, 'Source not available on your line');
       if (source === 'draft') return { title: info.title, markdown: info.working ?? '' };
-      if (info.binding && !ctx.multiUser && process.env.OD_FIG_LOCAL_PROJECT) {
-        const { readLinkedSource } = await import('../../services/fig-prototype/linked-source.js');
-        const markdown = await readLinkedSource(context.projectId, String(req.params.reqId), info.binding, process.env);
+      if (info.binding && !ctx.multiUser && ctx.requirementsDoc.readLocalFeishu) {
+        const {markdown} = await ctx.requirementsDoc.readLocalFeishu(context.projectId, String(req.params.reqId), info.binding);
         return { title: info.title, markdown };
       }
       if (!info.binding || !ctx.figFeishu) throw new RequirementsDocError('BAD_REQUEST', 400, 'Feishu document is not connected');
@@ -221,6 +220,38 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     const document = await figStore(ctx.db, context.projectId, String(req.params.reqId), req.query.screen).save(req.body, readFigSource(req, res, context, info), ctx.callerDisplayName?.(req)??ctx.callerUserId?.(req));
     return res.json({ document, linked: Boolean(info?.binding), editorUrl: openPencilEndpoint() });
   }, { reqScoped: true }));
+
+  const deliveryRoute=figPath+'/deliveries';
+  async function baselines(context:RequirementsDocContext){
+    const {confirmedBaselines}=await import('../../services/fig-prototype/delivery.js');
+    try {
+      return confirmedBaselines((await ctx.requirementsDoc.status(context)).versions);
+    } catch(error) {
+      if(error instanceof RequirementsDocError&&error.code==='REQ_NOT_FOUND')return [];
+      throw error;
+    }
+  }
+  app.get(deliveryRoute,handle('read',async(req,res,context)=>{
+    const {figDeliveries}=await import('../../services/fig-prototype/delivery.js');
+    const deliveries=figDeliveries(ctx.db,context.projectId,String(req.params.reqId)).summaries();
+    res.set('Cache-Control','private, no-store');
+    return res.json({deliveries,confirmed:await baselines(context)} satisfies import('@open-design/contracts').FigDeliveries);
+  },{reqScoped:true}));
+  app.get(deliveryRoute+'/:deliveryId',handle('read',async(req,res,context)=>{
+    const {figDeliveries}=await import('../../services/fig-prototype/delivery.js');
+    if(req.query.include!==undefined&&req.query.include!=='fig')throw new RequirementsDocError('BAD_REQUEST',400,'Unknown delivery format');
+    res.set('Cache-Control','private, no-store');
+    return res.json(figDeliveries(ctx.db,context.projectId,String(req.params.reqId)).read(String(req.params.deliveryId),req.query.include==='fig'));
+  },{reqScoped:true}));
+  app.post(deliveryRoute,handle('writeFiles',async(req,res,context)=>{
+    const {figDeliveries}=await import('../../services/fig-prototype/delivery.js');
+    const summary=await figDeliveries(ctx.db,context.projectId,String(req.params.reqId)).freeze(
+      req.body,()=>baselines(context),
+      async source=>(await readFigSource(req,res,context,await figSource(context))(source)).markdown,
+      ctx.callerDisplayName?.(req)??ctx.callerUserId?.(req),
+    );
+    return res.json(summary);
+  },{reqScoped:true}));
 
   // ---- Feature Groups ----
 

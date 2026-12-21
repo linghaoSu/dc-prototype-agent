@@ -1300,7 +1300,7 @@ function WorkbenchSurface({
     items: remoteComments,
     refresh: refreshFeishuComments,
   } = useWorkbenchFeishuComments({
-    projectId: liveProjectId, reqId: liveReqId, docToken: feishuDocToken, workspaceContext: projectWorkspaceContext,
+    projectId: liveProjectId, reqId: liveReqId, docToken: currentDetail?.status.localConfirmationOnly ? undefined : feishuDocToken, workspaceContext: projectWorkspaceContext,
     onNewComments: notifyNewFeishuComments,
   });
 
@@ -2970,7 +2970,7 @@ function WorkbenchSurface({
       <Suspense fallback={<div className="wb-fig-loading" role="status">{isZh?'正在打开交互原型…':'Opening interactive prototype…'}</div>}>
         <WorkbenchFigStage key={fig.key} project={activeReq.projectId} req={activeReq.id} review={null}
           initialPage={fig.screen} headers={fig.headers} embed={{
-            data:fig.data,readonly:activeVersion!=='draft',memory:fig.memory,
+            data:fig.data,readonly:activeVersion!=='draft',baseline:activeVersion==='draft'?undefined:activeVersion,memory:fig.memory,
             intent:fig.request,selected:fig.selected,onFocus:fig.focus,onExit:fig.resetIntent,onSaved:fig.saved,
             arrival:fig.arrival,onVisit:(reqId,screenId,arrival)=>{
               fig.transfer(reqId,screenId,arrival);
@@ -4126,7 +4126,7 @@ function WorkbenchSurface({
                   comments={activeComments}
                   feishuCommentsStatus={feishuCommentsStatus}
                   onRefreshFeishuComments={refreshFeishuComments}
-                  feishuGate={skipRemoteHydration || currentDetail?.status.feishu ? feishuGate : null}
+                  feishuGate={skipRemoteHydration || (currentDetail?.status.feishu && !currentDetail.status.localConfirmationOnly) ? feishuGate : null}
                   feishuWarning={feishuWarning?.projectId === activeReq.projectId && feishuWarning.reqId === activeReq.id ? feishuWarning : null}
                   feishuDrift={liveProjectId && liveReqId && currentDetail?.status.feishu ? (
                     <LiveRequirementFeishuDrift
