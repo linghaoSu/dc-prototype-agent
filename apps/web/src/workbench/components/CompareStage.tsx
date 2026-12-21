@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { FigAnchor } from '@open-design/contracts';
 import { Columns2, GitCompareArrows, LayoutGrid } from 'lucide-react';
 import { DocumentMarkdownBody } from './DocumentMarkdownBody';
 import { splitSectionIntoSubblocks, type SectionGranularity } from './subblocks';
@@ -26,6 +27,7 @@ export interface CompareStageProps {
   requirement?: RequirementItem;
   highlightedSectionId?: string | null;
   activeDocSectionId?: string | null;
+  activeAnchor?: FigAnchor | null;
   linkedSourceLabel?: string | null;
   screens?: readonly PrototypeScreen[];
   activeScreenId?: string | null;
@@ -35,7 +37,7 @@ export interface CompareStageProps {
   onToggleDiffView?: () => void;
   onHighlightFromDoc: (
     sectionId: string,
-    subblock?: { id: string; title: string; body: string },
+    subblock?: { id: string; title: string; body: string; granularity:'block'|'subheading' },
   ) => void;
   onClearHighlight?: () => void;
   renderPrototypePane: ReactNode | ((context: ComparePrototypePaneContext) => ReactNode);
@@ -82,6 +84,7 @@ export function CompareStage({
   requirement,
   highlightedSectionId = null,
   activeDocSectionId,
+  activeAnchor,
   linkedSourceLabel = null,
   screens = [],
   activeScreenId = null,
@@ -174,6 +177,21 @@ export function CompareStage({
       target.scrollIntoView({ block: 'nearest' });
     }
   }, [highlightedSectionId]);
+
+  useEffect(() => {
+    if (activeAnchor === undefined) return;
+    const block=activeAnchor?.block;
+    setSelectedSubblockId(block?.id??null);
+    if(!activeAnchor||!block)return;
+    const section=activeAnchor.section;
+    setGranularityBySection(prev=>prev[section]===block.granularity?prev:{...prev,[section]:block.granularity});
+    const tick=requestAnimationFrame(()=>{
+      const item=Array.from(sectionRefs.current.get(section)?.querySelectorAll<HTMLElement>('[data-subblock-id]')??[])
+        .find(el=>el.dataset.subblockId===block.id);
+      item?.scrollIntoView?.({block:'nearest'});
+    });
+    return ()=>cancelAnimationFrame(tick);
+  },[activeAnchor]);
 
   const versionLabel = formatVersionLabel(version, locale);
   const versionAttr = String(version);
@@ -275,6 +293,7 @@ export function CompareStage({
                 if (activeDocSectionId === undefined) {
                   setInternalDocSectionId(section.id);
                 }
+                setSelectedSubblockId(null);
                 onHighlightFromDoc(section.id);
               };
 
@@ -339,6 +358,10 @@ export function CompareStage({
                         title={locale === 'en' ? 'Switch split granularity' : '切换本章节拆分粒度（子节 / 块级 / 整章）'}
                         onClick={(event) => {
                           event.stopPropagation();
+                          if (selectedDocSectionId === section.id && selectedSubblockId) {
+                            setSelectedSubblockId(null);
+                            onHighlightFromDoc(section.id);
+                          }
                           cycleGranularity(section.id, granularityBySection[section.id] ?? 'auto');
                         }}
                       >
@@ -371,7 +394,7 @@ export function CompareStage({
                       {(() => {
                         const subblocks = splitSectionIntoSubblocks(
                           bodyText,
-                          `cmp-${section.id}`,
+                          section.id,
                           granularityBySection[section.id] ?? 'auto',
                         );
                         if (subblocks.length === 0) {
@@ -393,6 +416,7 @@ export function CompareStage({
                                   }
                                   onHighlightFromDoc(section.id, {
                                     id: sub.id,
+                                    granularity:granularityBySection[section.id]==='block'?'block':'subheading',
                                     title: sub.title ?? '',
                                     body: sub.body,
                                   });

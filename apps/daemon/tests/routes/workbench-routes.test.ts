@@ -1027,9 +1027,14 @@ it('compiles linked Feishu content without prototype files and preserves the las
   await requirementsDoc.saveFeishuBinding({ ...ctx, reqId: 'tests' }, { ...doc, versions: [] });
   const url = '/api/projects/' + projectId + '/requirements/tests/fig';
   const generate = (expected: number) => reqJson('POST', url, { action: 'generate', source: 'feishu', expected });
+  const read = await reqJson('GET', url+'/source?source=feishu');
+  expect(read.body).toMatchObject({source:'feishu',markdown,digest:expect.stringMatching(/^[0-9a-f]{64}$/)});
+  expect((await reqJson('GET', url+'/source?source=draft')).body.markdown).toContain('无关的订单列表');
+  expect((await reqJson('POST', url, { action:'generate', expected:0, source:'feishu',expectedDigest:'0'.repeat(64) })).status).toBe(409);
   const first = await generate(0);
   expect(first.status).toBe(200);
   const fig = first.body.document;
+  expect(fig.requirement).toMatchObject({markdown,digest:read.body.digest});
   expect(fig.source).toBe('feishu');
   expect(fig.screens.map((s: { name: string }) => s.name)).toEqual(['模型测试列表', '新建测试']);
   expect(fig.screens[0].elements).toContainEqual(expect.objectContaining({ action: 'navigate', target: '新建测试' }));
@@ -1052,6 +1057,29 @@ it('compiles linked Feishu content without prototype files and preserves the las
   expect((await generate(4)).status).toBeGreaterThanOrEqual(400);
   expect((await reqJson('GET', url)).body.document.revision).toBe(4);
   expect((await reqJson('GET', url + '?revision=1')).body.document).toMatchObject({ fileBase64: fig.fileBase64, screens: fig.screens });
+  const diff = await reqJson('GET',url+'/diff?from=1&to=2');
+  expect(diff.status).toBe(200);
+  expect(diff.body.changes).toContainEqual(expect.objectContaining({node:id,properties:expect.arrayContaining([expect.objectContaining({property:'text',after:'提交测试'})])}));
+  expect(diff.body.beforeMarkdown).toBeUndefined();
+  const nextDiff=await reqJson('GET',url+'/diff?from=2&to=3');
+  expect(nextDiff.body.beforeMarkdown).toEqual(read.body.markdown);
+  expect((await reqJson('GET',url+'/diff?from=3&to=1')).status).toBe(400);
+  const previous = await reqJson('GET',url+'?sourceHash='+read.body.digest);
+  expect(previous.body.document.revision).toBe(2);
+  expect((await reqJson('GET',url+'?sourceHash='+'a'.repeat(64))).body.document).toBeNull();
+  expect((await reqJson('GET',url+'?revision=2&sourceHash='+read.body.digest)).status).toBe(400);
+  const back = await reqJson('POST',url,{action:'restore',expected:4,revision:1});
+  const link={section:'新建测试',screen:'新建测试',node:id};
+  const save = await reqJson('POST',url,{action:'link',expected:5,link});
+  expect(save.body.document.requirement.links[0]).toMatchObject({...link,origin:'manual'});
+  expect(save.body.document.fileBase64).toBe(back.body.document.fileBase64);
+  expect(save.body.document.revisionInfo.action).toBe('link');
+  const anchors=await reqJson('GET',url+'/diff?from=5&to=6');
+  expect(anchors.body.changes).toEqual([expect.objectContaining({node:id,properties:[expect.objectContaining({property:'anchors'})]})]);
+  expect((await reqJson('POST',url,{action:'link',expected:5,link,remove:true})).status).toBe(409);
+  const unlinked = await reqJson('POST',url,{action:'link',expected:6,link,remove:true});
+  expect(unlinked.body.document.requirement.links).not.toContainEqual(expect.objectContaining(link));
+  expect((await reqJson('GET',url+'?revision=6')).body.document.requirement.links[0]).toMatchObject(link);
 });
 
 it('keeps FIG component overrides across updates and revokes locked and live review links', { timeout: 180_000 }, async () => {
@@ -1098,6 +1126,7 @@ it('keeps FIG component overrides across updates and revokes locked and live rev
     expect(result.status).toBe(200);
     expect(result.body.fig.revision).toBe(l===locked?1:expected);
     expect(result.body.fig.fileBase64).toBeUndefined();
+    expect(result.body.fig.requirement).toBeUndefined();
     const headers = { 'If-None-Match': result.headers.get('ETag')! };
     expect(headers['If-None-Match']).toBe(`W/"fig-${result.body.fig.revision}"`);
     expect((await reqJson('GET', path, undefined, headers)).status).toBe(304);

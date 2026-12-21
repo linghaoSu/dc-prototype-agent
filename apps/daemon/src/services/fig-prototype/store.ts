@@ -1,4 +1,5 @@
 import { createProjectionReader } from './projection.js';
+import { journalFor, projectRequirement, setLink, type RequirementJournal } from './requirements.js';
 import {
   recordNativeChanges,
   sameMaster,
@@ -120,7 +121,13 @@ function apply(screens: FigScreen[], edits: FigChange[], regenerating: boolean) 
 
 // Regeneration history is a journal of requested edits only. Reading a
 // revision always derives its design, preview and handoff from the archive.
-type Stored = { edits: FigChange[]; native?: boolean; touched?: NativeSelection[] };
+type Stored = {
+  edits: FigChange[];
+  native?: boolean;
+  touched?: NativeSelection[];
+  requirement?: RequirementJournal;
+  revisionInfo?: FigPrototype['revisionInfo'];
+};
 function state(r: Row): Stored {
   const stored = JSON.parse(r.overrides);
   return Array.isArray(stored) ? { edits: stored } : stored;
@@ -365,6 +372,8 @@ export function figStore(db: Database.Database, project: string, requirement: st
       }
     }
     return {
+      ...(stored.revisionInfo ? { revisionInfo: stored.revisionInfo } : {}),
+      ...(stored.requirement ? { requirement: projectRequirement(stored.requirement, screens) } : {}),
       ...(!file ? { library: libraryStatus(screens), sceneLibrary: sceneLibrary(screens) } : {}),
       revision: r.revision,
       createdAt: r.created_at,
@@ -380,14 +389,34 @@ export function figStore(db: Database.Database, project: string, requirement: st
       ...(file ? { previewChanges: sceneChanges(screens[0]!) } : {}),
     };
   }
-  async function read(revision?: number) {
+  async function read(revision?: number, sourceHash?: unknown) {
     if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1))
       refuse('Invalid revision');
+    if (sourceHash !== undefined) {
+      if (
+        revision !== undefined ||
+        file !== undefined ||
+        typeof sourceHash !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(sourceHash)
+      )
+        refuse('Choose a requirement digest or a FIG revision');
+      // Requirement version numbers and design revisions advance independently.
+      const match = db
+        .prepare(
+          "SELECT * FROM workbench_fig_versions WHERE project_id=? AND req_id=? AND json_extract(overrides,'$.requirement.digest')=? ORDER BY revision DESC LIMIT 1",
+        )
+        .get(project, req, sourceHash) as Row | undefined;
+      return match ? view(match) : null;
+    }
     const r = row(revision);
     if (!r && revision !== undefined) refuse('Version not found', 404);
     return r ? view(r) : null;
   }
-  async function save(input: FigMutation, load: (source: FigPrototype['source']) => Promise<Source>) {
+  async function save(
+    input: FigMutation,
+    load: (source: FigPrototype['source']) => Promise<Source>,
+    author?: string | null,
+  ) {
     const prev = row();
     const check = (latest: Row | undefined) => {
       if ((latest?.revision ?? 0) !== input.expected) refuse('Version changed. Reload before saving.', 409);
@@ -397,7 +426,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
     const revision = input.expected + 1;
     let next: Row;
     let reopened: FigScreen[] | undefined;
-    const { edits, native, touched = [] }: Stored = prev ? state(prev) : { edits: [] };
+    const { edits, native, touched = [], requirement: source }: Stored = prev ? state(prev) : { edits: [] };
     const isSketch = (screens: FigScreen[]) =>
       !!screens.length &&
       screens.every((s) => s.elements.length > 0 && s.elements.every((e) => e.hints?.nativeSymbol));
@@ -442,6 +471,9 @@ export function figStore(db: Database.Database, project: string, requirement: st
       const { markdown, title } = await load(input.source);
       if (markdown.length > 2_000_000) refuse('Requirement exceeds 2 million characters');
       if (!markdown.trim()) refuse('Requirement is empty');
+      const requirement = journalFor(markdown, source);
+      if (input.expectedDigest !== undefined && input.expectedDigest !== requirement.digest)
+        refuse('需求已发生变化，请重新读取正文后再生成。', 409);
       const source_digest = createHash('sha256')
         .update(title + '\n' + markdown)
         .digest('hex');
@@ -461,7 +493,20 @@ export function figStore(db: Database.Database, project: string, requirement: st
         source_digest,
         title,
         document: await rebuild(screens),
-        overrides: JSON.stringify(touched.length ? { edits, touched, native: true } : edits),
+        overrides: JSON.stringify({
+          edits,
+          requirement,
+          ...(touched.length ? { touched, native: true } : {}),
+        }),
+      };
+    } else if (input.action === 'link' && prev && source) {
+      const screens = await projectScreens(prev.document, !!native);
+      const changed = setLink(source, screens, input.link, input.remove);
+      next = {
+        ...prev,
+        revision,
+        created_at: Date.now(),
+        overrides: JSON.stringify({ ...state(prev), requirement: changed }),
       };
     } else if (input.action === 'upgrade' && prev) {
       if (input.libraryRevision !== libraryRevision) refuse('组件库已更新，请重新加载', 409);
@@ -492,7 +537,11 @@ export function figStore(db: Database.Database, project: string, requirement: st
         revision,
         created_at: Date.now(),
         document: await rebuild(migrated),
-        overrides: JSON.stringify(touched.length ? { edits, touched, native: true } : edits),
+        overrides: JSON.stringify({
+          edits,
+          requirement: source,
+          ...(touched.length ? { touched, native: true } : {}),
+        }),
       };
     } else if (input.action === 'restore' && Number.isSafeInteger(input.revision)) {
       const old = row(input.revision);
@@ -607,9 +656,22 @@ export function figStore(db: Database.Database, project: string, requirement: st
         document: document ?? (await encode(screens)),
         overrides: file
           ? '[]'
-          : JSON.stringify(document ? { edits, native: true, touched: retained } : edits),
+          : JSON.stringify({
+              edits,
+              requirement: source,
+              ...(document ? { native: true, touched: retained } : {}),
+            }),
       };
     } else return refuse('Invalid operation or missing document');
+    if (!file)
+      next.overrides = JSON.stringify({
+        ...state(next),
+        revisionInfo: {
+          action: input.action,
+          ...(author ? { author } : {}),
+          ...(input.action === 'restore' ? { restoredFrom: input.revision } : {}),
+        },
+      });
     // Read the new archive before the CAS. Do not publish a broken generation.
     const result = await view(next, reopened);
     db.transaction(() => {

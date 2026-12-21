@@ -3,6 +3,8 @@ import type { Express, Request, Response } from 'express';
 import { createHash } from 'node:crypto';
 import {
   isDraftPrototypeData,
+  requirementsContentSha,
+  type FigSource,
   isLocalizedTextDto,
   isValidRequirementId,
   isWorkbenchRequirementSectionDto,
@@ -157,18 +159,26 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
   const figPath = '/api/projects/:id/requirements/:reqId/fig';
   app.get(figPath, handle('read', async (req, res, context) => {
     const { figStore } = await import('../../services/fig-prototype/store.js');
-    const document = await figStore(ctx.db, context.projectId, String(req.params.reqId), req.query.screen).read(
+    const store = figStore(ctx.db, context.projectId, String(req.params.reqId), req.query.screen);
+    res.set('Cache-Control','private, no-store');
+    if (req.query.revision === undefined && req.query.sourceHash === undefined && req.query.screen === undefined) {
+      const current = store.currentRevision();
+      if (current && req.get('If-None-Match') === 'W/"fig-' + current + '"') return res.status(304).end();
+    }
+    const document = await store.read(
       req.query.revision === undefined ? undefined : Number(req.query.revision),
+      req.query.sourceHash,
     );
     const info = req.query.revision === undefined ? await figSource(context) : null;
     if (!document && !info) throw new RequirementsDocError('REQ_NOT_FOUND', 404, 'Requirement not found');
+    if (document) res.set('ETag','W/"fig-'+document.revision+'"');
     return res.json({ document, linked: Boolean(info?.binding), editorUrl: openPencilEndpoint() });
   }, { reqScoped: true }));
 
-  app.post(figPath, handle('writeFiles', async (req, res, context) => {
-    const { figStore } = await import('../../services/fig-prototype/store.js');
-    const info = await figSource(context);
-    const document = await figStore(ctx.db, context.projectId, String(req.params.reqId), req.query.screen).save(req.body, async (source) => {
+  const readFigSource = (
+    req: Request, res: Response, context: RequirementsDocContext,
+    info: Awaited<ReturnType<typeof figSource>>,
+  ) => async (source: FigSource['source']) => {
       if (!info) throw new RequirementsDocError('REQ_NOT_FOUND', 404, 'Source not available on your line');
       if (source === 'draft') return { title: info.title, markdown: info.working ?? '' };
       if (info.binding && !ctx.multiUser && process.env.OD_FIG_LOCAL_PROJECT) {
@@ -179,7 +189,36 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
       if (!info.binding || !ctx.figFeishu) throw new RequirementsDocError('BAD_REQUEST', 400, 'Feishu document is not connected');
       const remote = await ctx.figFeishu(req, res).readDoc(info.binding.nodeToken || info.binding.docToken);
       return { title: info.title, markdown: remote.markdown };
-    });
+  };
+  // A read-only preview uses exactly the same binding, user and normalization
+  // as generation. Never copy a remote document into a local draft on read.
+  app.get(figPath + '/source', handle('read', async (req, res, context) => {
+    const source = req.query.source ?? 'feishu';
+    if (source !== 'feishu' && source !== 'draft')
+      throw new RequirementsDocError('BAD_REQUEST', 400, 'Choose Feishu or draft');
+    const info = await figSource(context);
+    const result = await readFigSource(req, res, context, info)(source);
+    if (!result.markdown.trim() || result.markdown.length > 2_000_000)
+      throw new RequirementsDocError('BAD_REQUEST', 422, '需求正文为空或超出长度限制，请检查来源。');
+    return res.json({ ...result, source, digest: requirementsContentSha(result.markdown) } satisfies FigSource);
+  }, { reqScoped: true }));
+
+  app.get(figPath+'/diff',handle('read',async(req,res,context)=>{
+    const {figStore}=await import('../../services/fig-prototype/store.js');
+    const {diffFig}=await import('../../services/fig-prototype/diff.js');
+    const store=figStore(ctx.db,context.projectId,String(req.params.reqId));
+    const from=Number(req.query.from), to=Number(req.query.to);
+    if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<1||to<=from)
+      throw new RequirementsDocError('BAD_REQUEST',400,'请选择两个递增的 FIG 修订版本。');
+    const before=await store.read(from), after=await store.read(to);
+    if(!before||!after)throw new RequirementsDocError('REQ_NOT_FOUND',404,'FIG revision missing');
+    return res.json(diffFig(before,after));
+  },{reqScoped:true}));
+
+  app.post(figPath, handle('writeFiles', async (req, res, context) => {
+    const { figStore } = await import('../../services/fig-prototype/store.js');
+    const info = await figSource(context);
+    const document = await figStore(ctx.db, context.projectId, String(req.params.reqId), req.query.screen).save(req.body, readFigSource(req, res, context, info), ctx.callerDisplayName?.(req)??ctx.callerUserId?.(req));
     return res.json({ document, linked: Boolean(info?.binding), editorUrl: openPencilEndpoint() });
   }, { reqScoped: true }));
 

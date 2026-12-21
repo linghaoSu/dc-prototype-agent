@@ -28,6 +28,7 @@ export interface WorkbenchShellProps {
   totalAgentsCount?: number;
   unverifiedAgentsCount?: number;
   projectFeishuConfigured?: boolean;
+  linkedRequirement?: boolean;
   legacyHref?: string;
   notices?: WorkbenchNotice[];
   onNavigate: (route: WorkbenchRoute) => void;
@@ -112,6 +113,7 @@ export function WorkbenchShell({
   totalAgentsCount = 3,
   unverifiedAgentsCount = 0,
   projectFeishuConfigured,
+  linkedRequirement,
   legacyHref = '?legacy=1',
   notices,
   onNavigate,
@@ -140,7 +142,9 @@ export function WorkbenchShell({
         ? 'is-warn'
         : '';
 
-  const feishuLabel = feishuReady
+  const feishuLabel = linkedRequirement&&!feishuReady
+    ? isZh ? '文档已关联 · 本机账号未授权' : 'Document linked · Local account not authorized'
+    : feishuReady
     ? projectFeishuConfigured === false
       ? isZh ? '飞书待选目录' : 'Feishu folder needed'
       : isZh ? '飞书账号已授权' : 'Feishu account authorized'

@@ -101,7 +101,15 @@ export interface FigElement extends FigAppearance {
   };
   align?: 'left' | 'right';
   choice?: { key: string; value: string; selected: boolean };
-  destination?: 'services' | 'monitor' | 'tests' | 'templates' | 'deploy' | 'createTest' | 'testDetail' | 'editTest';
+  destination?:
+    | 'services'
+    | 'monitor'
+    | 'tests'
+    | 'templates'
+    | 'deploy'
+    | 'createTest'
+    | 'testDetail'
+    | 'editTest';
   caseName?: string;
   resultGroup?: string;
   resultCell?: { row: number; column: number };
@@ -225,7 +233,56 @@ export interface FigSceneTemplate {
   }[];
 }
 
+/** Subheading and paragraph views can have the same ordinal but different text. */
+export type FigAnchor = {
+  section: string;
+  block?: { id: string; granularity: 'subheading' | 'block' };
+};
+export type FigLink = FigAnchor & {
+  screen: string;
+  node: string;
+};
+/** Editor-only requirement context. Never part of a public preview or the FIG file. */
+export type FigSource = {
+  title: string;
+  markdown: string;
+  digest: string;
+  source: 'feishu' | 'draft';
+};
+export interface FigRequirement {
+  markdown: string;
+  digest: string;
+  links: (FigLink & { origin: 'source' | 'manual' })[];
+  unresolved: FigLink[];
+}
+
+export interface FigRevisionInfo {
+  action: FigMutation['action'];
+  author?: string;
+  restoredFrom?: number;
+}
+
+export interface FigNodeDiff {
+  screen: string;
+  page: string;
+  node?: string;
+  name: string;
+  kind: 'added' | 'removed' | 'changed';
+  properties: { property: string; before?: string; after?: string }[];
+}
+
+export interface FigDiff {
+  from: number;
+  to: number;
+  beforeMarkdown?: string;
+  beforeDigest?: string;
+  afterDigest?: string;
+  changes: FigNodeDiff[];
+}
+
 export interface FigPrototype {
+  revisionInfo?: FigRevisionInfo;
+  requirement?: FigRequirement;
   sceneLibrary?: {
     templates: FigSceneTemplate[];
     precedents?: { sourceDigest: string; examples: FigPrecedent[] };
@@ -283,7 +340,8 @@ export type FigMutation =
     }
   | { action: 'capture'; expected: number; screen: FigScreen }
   | { action: 'native'; expected: number; fileBase64: string }
-  | { action: 'generate'; expected: number; source: FigPrototype['source'] }
+  | { action: 'generate'; expected: number; source: FigPrototype['source']; expectedDigest?: string }
+  | { action: 'link'; expected: number; link: FigLink; remove?: boolean }
   | { action: 'edit'; expected: number; changes: FigChange[] }
   | { action: 'upgrade'; expected: number; libraryRevision: string }
   | { action: 'restore'; expected: number; revision: number };

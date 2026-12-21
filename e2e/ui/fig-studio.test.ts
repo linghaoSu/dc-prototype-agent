@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '@/playwright/suite';
 import { T } from '@/timeouts';
-import { board, button, layer, figProject, hasSketch } from '@/playwright/fig-project';
+import { board, button, layer, figBrief, figProject, hasSketch } from '@/playwright/fig-project';
 
 const hasEditor = Boolean(process.env.OD_OPENPENCIL_URL || process.env.NEXT_PUBLIC_OPENPENCIL_URL);
 
@@ -86,6 +86,71 @@ test.describe('Original Sketch to interactive FIG', () => {
   test.use({ viewport: { width: 1680, height: 1040 }, actionTimeout: T.long, serviceWorkers: 'block' });
   test.beforeEach(() => {
     test.setTimeout(T.xlong * 4);
+  });
+
+  test('keeps one FIG across compare and playback, links a nested field and restores its exact revision', async ({
+    page,
+  }) => {
+    await page.addInitScript(() =>
+      localStorage.setItem('od.workbench.prefs.v1', JSON.stringify({ locale: 'zh' })),
+    );
+    const project = await figProject(page, []);
+    const { title, content } = figBrief('services');
+    const result = await page.request.post('/api/projects/' + project.id + '/requirements', {
+      data: {
+        id: 'services',
+        title,
+        content: content + '\n### 预置模板\n切换部署方式\n### 验收条件\n使用唯一值。',
+      },
+    });
+    expect(result.ok()).toBeTruthy();
+    await page.goto('/projects/' + project.id + '/req/services?mode=compare');
+    const pane = page.locator('.fs-embedded');
+    await button(pane, '从需求草稿生成 FIG').click();
+    await board(page, 'index');
+    await expect(pane).toHaveAttribute('data-fig-revision', '1');
+    await button(pane.locator('.fs-frame'), '新建部署').click();
+    await board(page, 'deploy');
+    const input = pane.getByLabel('服务名称', { exact: true }).first();
+    await input.fill('my-demo');
+    for (const name of ['原型', '对照']) {
+      await page.getByRole('tab', { name, exact: true }).click();
+      await expect(input).toHaveValue('my-demo');
+    }
+    await page.locator('.wb-subblock-title').filter({ hasText: '预置模板' }).first().click();
+    await board(page, 'deploy-preset');
+    await expect(layer(page, 'base').locator('[data-fig-highlight=selected]')).toBeVisible();
+    const block = page.locator('.wb-subblock').filter({ hasText: '使用唯一值' });
+    await block.locator('.wb-subblock-title').click();
+    await board(page, 'deploy');
+    await button(pane, '定位节点').click();
+    await input.scrollIntoViewIfNeeded();
+    const rect = await input.boundingBox();
+    await page.mouse.click(rect!.x + rect!.width / 2, rect!.y + rect!.height / 2);
+    await expect(pane.locator('.fs-bind')).toContainText('服务名称');
+    await expect(input).toHaveValue('my-demo');
+    await button(pane, '关联到此处').click();
+    await expect(pane).toHaveAttribute('data-fig-revision', '2', { timeout: T.long });
+    await page.reload();
+    await board(page, 'index');
+    await block.locator('.wb-subblock-title').click();
+    await expect(layer(page, 'model').locator('[data-fig-highlight=selected]')).toBeInViewport();
+    await button(pane, '关闭节点定位').click();
+    await button(pane, '定位节点').click();
+    await input.scrollIntoViewIfNeeded();
+    const moved = await input.boundingBox();
+    await page.mouse.click(moved!.x + moved!.width / 2, moved!.y + moved!.height / 2);
+    await expect(block).toHaveClass(/is-selected/);
+    await button(pane, '解除关联').click();
+    await expect(pane).toHaveAttribute('data-fig-revision', '3', { timeout: T.long });
+    await button(page, 'Diff 视图').click();
+    const changes = pane.locator('.fs-diff');
+    await expect(changes.locator('.fs-change')).toHaveCount(1, { timeout: T.long });
+    await expect(changes).toContainText('文档关联');
+    page.once('dialog', (d) => d.accept());
+    await button(changes, '恢复').click();
+    await expect(pane).toHaveAttribute('data-fig-revision', '4', { timeout: T.long });
+    await expect(button(pane, '解除关联')).toBeVisible();
   });
 
   test('checks all source placements, native controls, nested pagination and the public prop export', async ({

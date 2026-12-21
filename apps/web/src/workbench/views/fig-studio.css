@@ -512,3 +512,152 @@
     white-space:pre;
   }
 }
+
+.fig-studio.fs-embedded {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  height: 100%;
+  padding-top: 46px;
+  overflow: hidden;
+  isolation: isolate;
+  container: fig-pane / inline-size;
+  text-align: left;
+}
+.fig-studio.fs-embedded > header {
+  padding: 6px 8px;
+  gap: 4px;
+  height: 46px;
+  font-size: 12px;
+}
+.fig-studio.fs-embedded > header button,
+.fig-studio.fs-embedded > header summary {
+  padding: 5px 7px;
+  font-size: 12px;
+}
+.fig-studio.fs-embedded > header .fs-picker {
+  max-width: 38%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fig-studio.fs-embedded > header nav {
+  top: 43px;
+  max-width: calc(100% - 12px);
+}
+.fig-studio.fs-embedded > main {
+  padding: 18px 16px 68px;
+}
+.fig-studio.fs-embedded .fs-stale {
+  color: var(--fig-warning);
+}
+.fig-studio.fs-embedded footer {
+  max-width: calc(100% - 10px);
+  overflow-x: auto;
+}
+@container fig-pane (max-width: 590px) {
+  .fig-studio.fs-embedded .fs-source,
+  .fig-studio.fs-embedded > header > details:first-of-type:not([open]) {display:none}
+  .fig-studio.fs-embedded > header > details:first-of-type[open] > summary {display:none}
+  .fig-studio.fs-embedded > aside.fs-right {position:absolute;right:0;top:46px;bottom:0;max-width:70%;z-index:3}
+}
+
+.fig-studio > header > details > nav {
+  white-space: normal;
+  right: 8px;
+  max-width: calc(100% - 16px);
+}
+.fig-studio nav.fs-share {
+  display: grid;
+  width: 350px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  overflow: auto;
+  padding: 14px;
+  max-height: min(70vh, 540px);
+  & .fs-share-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    & button { width: 24px; height: 24px; padding: 2px; justify-content: center; }
+  }
+  & > span {color: var(--fig-muted); font-size: 12px}
+  & > button.on {justify-content: center;text-align: center}
+  & section {
+    border-top: 1px solid var(--fig-border);
+    padding-top: 8px;
+    display:grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 4px;
+    align-items:center;
+    & a {grid-column:1 / -1;overflow-wrap:anywhere}
+    & input {min-width: 0}
+  }
+  & .wb-dropdown {width:100%}
+  & .wb-dropdown-menu {position:static; display:grid; gap:4px; background:var(--fig-surface);padding:4px;}
+  & .wb-dropdown-trigger {display:flex;justify-content:space-between}
+}
+
+
+.fig-studio.fs-with-links {padding-top: 90px}
+.fig-studio .fs-bind {
+  position: absolute;
+  inset: 46px 0 auto;
+  z-index: 3;
+  background: var(--fig-surface);
+  color: var(--fig-text);
+  padding: 4px 8px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--fig-border);
+  & .fs-bind-row {display: flex; align-items: center; gap: 5px; overflow-x: auto; white-space: nowrap; min-height: 35px;}
+  & .fs-bind-row > span:first-child { flex: 1 1 80px; min-width: 36px; overflow: hidden; text-overflow: ellipsis; color:var(--fig-code) }
+  & button {flex: none; gap: 3px; padding: 5px;}
+  & button[title] {display: block; max-width: 30%; text-overflow: ellipsis; overflow: hidden;}
+  & .fs-bind-options {display:grid;gap:3px;max-height:180px;overflow:auto}
+}
+.fig-studio .fs-frame.fs-picking .fs-element {
+  cursor: crosshair !important;
+  & * {pointer-events: none !important;}
+}
+.fig-studio [data-fig-highlight] {
+  position: absolute;
+  z-index: 20;
+  pointer-events: none;
+  outline: 2px solid var(--fig-field-accent);
+  background: color-mix(in srgb, var(--fig-field-accent) 9%, transparent);
+  outline-offset: -1px;
+}
+.fig-studio [data-fig-highlight='selected'] {outline-color: var(--fig-handle)}
+@container fig-pane (max-width: 480px) {
+  .fig-studio.fs-embedded > header .fs-picker {max-width: 28%; padding-inline: 3px;}
+  .fig-studio.fs-embedded > header button,
+  .fig-studio.fs-embedded > header summary {padding-inline: 4px;}
+  .fig-studio.fs-embedded > header button svg {display: none}
+}
+
+
+.fig-studio .fs-diff {
+  position:absolute; top:55px; right:10px; z-index:3;
+  width:min(365px, calc(100% - 20px));
+  max-height:calc(100% - 125px); overflow:auto;
+  padding:9px 12px; font-size:12px;
+  background:var(--fig-surface); color:var(--fig-text);
+  border:1px solid var(--fig-border); border-radius:10px;
+  box-shadow:0 6px 30px var(--fig-popup-shadow);
+  & .fs-diff-head,& .fs-diff-versions {display:flex;align-items:center;justify-content:space-between;gap:6px;}
+  & .fs-diff-versions { margin:8px 0; }
+  & .wb-dropdown-menu {background:var(--fig-field);}
+  & button {padding:6px; text-align:left;font-size:12px}
+  & .fs-change {
+    border-top:1px solid var(--fig-border); padding:5px 0;
+    & > button {color:var(--fig-code)}
+    & div {padding:2px 6px;overflow-wrap:anywhere;}
+    & span {color:var(--fig-muted);margin-right:8px}
+    & del {color:var(--fig-deleted); margin-right:8px}
+    & ins {color:var(--fig-accent); text-decoration:none}
+  }
+}
+.fig-studio .fs-diff:has([aria-expanded='false']:first-child):not(:has(.fs-diff-versions)) {width:auto}
+.fig-studio.fs-with-links .fs-diff {top:98px}

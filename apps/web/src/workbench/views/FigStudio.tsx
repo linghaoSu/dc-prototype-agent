@@ -1,3 +1,7 @@
+import { FigAssociations, FigNodeHighlight, nodeAt, sameAnchor } from './FigAssociations';
+import {FigVersionDiff} from './FigVersionDiff';
+import { MousePointer2 } from 'lucide-react';
+import type {FigPane} from './useWorkbenchFig';
 import { NativeSymbolPreview } from './NativeSymbolPreview';
 import { FigScenes } from './FigScenes';
 import { useProjectWorkspaceScope, projectWorkspaceContext } from '../../collab/useProjectWorkspaceScope';
@@ -28,6 +32,7 @@ import { FigLinks } from './FigLinks';
 import './fig-studio.css';
 
 type Props = {
+  embed?:FigPane;
   initialPage?: string;
   shared?: FigResponse;
   publicView?: boolean;
@@ -81,9 +86,10 @@ type Journey = {
 
 // Keep simulation state in this authenticated project tab only. A published
 // snapshot must never resolve links against its owner's other requirements.
-function ProjectPreview(props: Props & { headers: HeadersInit }) {
+export function ProjectPreview(props: Props & { headers: HeadersInit }) {
   const [route, setRoute] = useState<Journey['route']>();
-  const memory = useRef<Journey['memory']>(new Map());
+  const localMemory = useRef<Journey['memory']>(new Map());
+  const memory = props.embed?.memory ?? localMemory.current;
   const pending = useRef(0);
   async function locate(target: Destination, payload?: Record<string, string>) {
     const base = '/api/projects/' + encodeURIComponent(props.project) + '/requirements';
@@ -120,7 +126,7 @@ function ProjectPreview(props: Props & { headers: HeadersInit }) {
     const choice = choices[0]!;
     const doc = choice.data.document!;
     const screen = doc.screens.find(s => s.id === choice.page);
-    if (screen) return { screen, tables: memory.current.get(choice.req + '/' + doc.revision) };
+    if (screen) return { screen, tables: memory.get(choice.req + '/' + doc.revision) };
   }
   async function visit(target: Destination, payload?: Record<string, string>) {
     const ticket = ++pending.current;
@@ -132,11 +138,16 @@ function ProjectPreview(props: Props & { headers: HeadersInit }) {
           ? '多个需求包含目标画板，请从需求目录选择'
           : '当前项目没有可访问的目标 FIG，请先生成关联需求',
       );
-    setRoute(matches[0]);
+    const match=matches[0]!;
+    if(props.embed){
+      props.embed.onVisit(match.req,match.page,{target,payload});
+      return;
+    }
+    setRoute(match);
   }
   const journey =
-    props.review === null && !props.shared && !props.publicView
-      ? { route, visit, related, memory: memory.current }
+    props.review === null && !props.shared && !props.publicView && !props.embed?.readonly
+      ? { route, visit, related, memory }
       : undefined;
   return (
     <Studio
@@ -150,6 +161,7 @@ function ProjectPreview(props: Props & { headers: HeadersInit }) {
 }
 
 function Studio({
+  embed,
   journey,
   project,
   req,
@@ -161,20 +173,42 @@ function Studio({
 }: Props & { headers: HeadersInit; journey?: Journey }) {
   const url =
     '/api/projects/' + encodeURIComponent(project) + '/requirements/' + encodeURIComponent(req) + '/fig';
-  const [data, setData] = useState<FigResponse | undefined>(shared ?? journey?.route?.data),
+  const [remoteData, setData] = useState<FigResponse | undefined>(shared ?? journey?.route?.data),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  const data=embed?.data??remoteData;
   const doc = data?.document;
+  const sharing=useRef<HTMLDetailsElement>(null);
+  const tools=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    const dismiss=(ev:Event)=>{
+      if (ev instanceof KeyboardEvent && ev.key!=='Escape') return;
+      tools.current?.querySelectorAll<HTMLDetailsElement>(':scope > details[open]').forEach(item=>{
+        if(ev instanceof KeyboardEvent||!item.contains(ev.target as Node))item.open=false;
+      });
+    };
+    document.addEventListener('pointerdown',dismiss,true);
+    document.addEventListener('keydown',dismiss,true);
+    return ()=>{
+      document.removeEventListener('pointerdown',dismiss,true);
+      document.removeEventListener('keydown',dismiss,true);
+    };
+  },[]);
+  const arrival=embed?.arrival??journey?.route;
+  const embedded=!!embed;
+  const readOnly=review!==null||!!embed?.readonly;
   const params = new URLSearchParams(location.search);
-  const design = review === null && params.get('figMode') === 'design';
+  const design = !embed && review === null && params.get('figMode') === 'design';
   const [mode, setMode] = useState<'预览' | '设计' | '交付'>(design ? '设计' : '预览'),
     [tree, setTree] = useState(false),
     [comments, setComments] = useState(false);
-  const [page, setPage] = useState(initialPage || params.get('figScreen') || ''),
-    [stateId, setStateId] = useState(() => journey?.route?.target === 'deploy'
+  const [inspecting,inspect]=useState(false);
+  const [hover,hoverNode]=useState('');
+  const [page, setPage] = useState(doc?.states?.find(s=>s.id===initialPage)?.scene?.deployment?.owner||initialPage || params.get('figScreen') || ''),
+    [stateId, setStateId] = useState(() => arrival?.target === 'deploy'
       ? doc?.states?.find(s => s.scene?.deployment?.owner===initialPage && s.scene?.deployment?.method==='预置模板')?.id ?? ''
-      : params.get('figState') ?? ''),
-    [selected, select] = useState(''),
+      : doc?.states?.find(s=>s.id===initialPage)?.id??params.get('figState') ?? ''),
+    [selected, select] = useState(embed?.selected?.node??''),
     [zoom, setZoom] = useState(0),
     [fit, setFit] = useState(1);
   const screens = doc?.screens ?? [];
@@ -217,9 +251,12 @@ function Studio({
       const json = await res.json();
       if (!res.ok) throw Error(json.error?.message || res.statusText);
       if (signal?.aborted) return;
-      setData(json);
-      setValues({});
-      setRecord({});
+      if(embed)embed.onSaved(json);
+      else setData(json);
+      if(body?.action!=='link'){
+        setValues({});
+        setRecord({});
+      }
       pin(undefined);
       write('');
       message(body ? '已保存 v' + json.document.revision : '');
@@ -230,7 +267,7 @@ function Studio({
     }
   }
   useEffect(() => {
-    if (shared || journey?.route) return;
+    if (embedded || shared || journey?.route) return;
     // Discard a superseded initial load before it can clear a new comment or edits.
     const controller = new AbortController();
     void request(undefined, controller.signal);
@@ -287,10 +324,10 @@ function Studio({
     states: doc?.states,
     memory: journey?.memory,
     related: journey?.related,
-    arrival: journey?.route,
+    arrival,
     // Only an authenticated, local prototype journey accepts a simulation
     // payload. Never copy external launch values into a share or a FIG.
-    launch: journey && !journey.route && mode==='预览' ? params : undefined,
+    launch: !embedded && journey && !journey.route && mode==='预览' ? params : undefined,
     visit: journey
       ? async (target, payload) => {
           setBusy(true);
@@ -304,6 +341,48 @@ function Studio({
         }
       : undefined,
   });
+  const compact=embedded && mode==='预览';
+  const picking=!!(inspecting&&compact&&!comments&&!embed?.stale);
+  const showLinks=!!(compact&&!comments&&doc?.requirement&&(picking||node||embed?.anchor));
+  function endSelection() {
+    select('');hoverNode('');inspect(false);
+    embed?.onClear();
+  }
+  function fieldAt(ev:React.MouseEvent<HTMLDivElement>, e:FigElement) {
+    const box=ev.currentTarget.getBoundingClientRect();
+    return nodeAt(e,(ev.clientX-box.left)/scale,(ev.clientY-box.top)/scale,playback.slotVisible);
+  }
+  function chooseNode(target:FigElement){
+    if(!embed||!screen)return;
+    select(target.id);
+    const links=doc?.requirement?.links.filter(l=>l.screen===screen.id&&l.node===target.id)??[];
+    const linked=links.find(l=>!embed.anchor||sameAnchor(l,embed.anchor));
+    if(linked)embed.onAnchor(linked);
+    else if(!embed.compare)embed.onCompare();
+  }
+  useEffect(()=>{
+    if(!picking)return;
+    const stop=(ev:KeyboardEvent)=>{if(ev.key==='Escape')endSelection()};
+    document.addEventListener('keydown',stop);
+    return ()=>document.removeEventListener('keydown',stop);
+  });
+
+  useEffect(()=>{
+    if(!embed?.intent||!doc)return;
+    const {mode:next,focus}=embed.intent;
+    if(focus?.screen && focus.screen!==screen?.id)go(focus.screen);
+    if(focus)select(focus.node??'');
+    setTree(false);
+    setComments(next==='评论');
+    if(sharing.current)sharing.current.open=next==='分享';
+    if(next!=='预览'&&next!=='关联')inspect(false);
+    if(next==='预览'||((next==='设计'||next==='交付')&&!readOnly))setMode(next);
+    embed.onExit();
+  },[embed?.intent,doc?.revision]);
+  useEffect(()=>{
+    if(!embed||!screen)return;
+    embed.onFocus({screen:screen.id,node:selected||undefined});
+  },[screen?.id,selected,embed?.onFocus]);
   function play(e: FigElement) {
     if (e.action === 'submit' && !playback.importing) {
       const inputs = playback.previewElements.filter(n=>playback.shown(n)).flatMap(n=>[n,...(n.nativePreview?.fields??[])])
@@ -321,23 +400,26 @@ function Studio({
     if (e.target) go(e.target);
     if (e.action === 'submit') message('已提交 · 模拟操作');
   }
-  const generate = (source: 'draft' | 'feishu') =>
-    request({ action: 'generate', source, expected: doc?.revision ?? 0 });
+  const generate = (source: 'draft' | 'feishu') => {
+    const expectedDigest=source==='feishu'?embed?.feishuDigest:embed?.draftDigest;
+    return request({ action: 'generate', source, expected: doc?.revision ?? 0, expectedDigest });
+  };
   const sources = (
     <>
       {data?.linked && (
-        <button disabled={busy} onClick={() => generate('feishu')}>
-          从飞书生成 FIG
+        <button disabled={busy||embed?.loadingSource} onClick={() => generate('feishu')}>
+          {embed?.loadingSource?'正在读取飞书…':busy?'正在生成 FIG…':'从飞书生成 FIG'}
         </button>
       )}
-      <button disabled={busy} onClick={() => generate('draft')}>
+      {(!embed||embed.hasDraft||!data?.linked)&&<button disabled={busy||!!(embed&&!embed.hasDraft)} onClick={() => generate('draft')}>
         从需求草稿生成 FIG
-      </button>
+      </button>}
     </>
   );
   const reviewUrl = new URL(location.href);
   reviewUrl.searchParams.delete('figMode');
   for (const k of Array.from(reviewUrl.searchParams.keys()))if (k.startsWith('hydra')) reviewUrl.searchParams.delete(k);
+  reviewUrl.searchParams.set('figProject',project);
   reviewUrl.searchParams.set('figRequirement', req);
   if (businessPage) reviewUrl.searchParams.set('figScreen', businessPage.id);
   if (stateFrame?.scene?.deployment) reviewUrl.searchParams.set('figState', stateFrame.id);
@@ -381,7 +463,7 @@ function Studio({
       screen?.elements.some((e) => e.id === p.layerId)
     );
   });
-  if (mode === '设计' && doc && screen && review === null)
+  if (mode === '设计' && doc && screen && !readOnly)
     return (
       <NativeEditor
         key={url}
@@ -391,40 +473,44 @@ function Studio({
         editorUrl={data?.editorUrl}
         screen={screen.id}
         onSaved={(next) => {
-          setData(next);
+          if(embed)embed.onSaved(next);
+          else setData(next);
           setValues({});
           setRecord({});
           select('');
           message('已保存 v' + next.document?.revision);
         }}
-        onExit={() => setMode(stateFrame ? '交付' : '预览')}
+        onExit={() => setMode(stateFrame&&!stateFrame.scene?.deployment ? '交付' : '预览')}
       />
     );
   return (
-    <div className="fig-studio">
-      <header>
-        {review === null && (
+    <div className={'fig-studio'+(compact?' fs-embedded':'')+(showLinks?' fs-with-links':'')} data-fig-revision={doc?.revision} data-fig-screen={screen?.id}>
+      <header ref={tools}>
+        {!embedded && review === null && (
           <a href={'/projects/' + encodeURIComponent(project)} aria-label="返回项目">
             <ArrowLeft size={17} />
           </a>
         )}
-        <b>{DESIGN_LOOM_PRODUCT.name}</b>
+        {!embedded && <b>{DESIGN_LOOM_PRODUCT.name}</b>}
+        {embedded&&!compact&&<button type="button" onClick={()=>setMode('预览')}><ArrowLeft size={14}/>返回工作台</button>}
         {doc && screen && (
           <>
-            <button onClick={() => setTree(!tree)}>
+            <button className="fs-picker" aria-expanded={tree} onClick={() => setTree(!tree)}>
               <Layers size={14} />
               {screen.name}
               <ChevronDown size={14} />
             </button>
-            <small>v{doc.revision}</small>
-            <small>{doc.source === 'feishu' ? '飞书' : '草稿'}</small>
+            <small>{embedded?'FIG ':''}v{doc.revision}</small>
+            <small className="fs-source">{doc.source === 'feishu' ? '飞书' : '草稿'}</small>
+            {embed?.stale&&<small className="fs-stale">需求有变更</small>}
             <div className="fs-spacer" />
             {preview&&!comments&&screen.elements.filter(e=>e.hints?.importTemplate===true&&e.nativePreview?.fields?.some(f=>f.dataKey==='YAML')).map(e=>(
               <button key={e.id} type="button" onClick={()=>play({...e,command:'upload'})}>导入 YAML 文件</button>
             ))}
-            {review === null && (
+            {!readOnly && (
               <>
                 <FigLinks
+                  detailsRef={sharing}
                   project={project}
                   req={req}
                   screen={businessPage!.id}
@@ -521,7 +607,7 @@ function Studio({
                     ))}
                   </nav>
                 </details>
-                {(['设计', '交付', '预览'] as const).map((m) => (
+                {!compact&&(['设计', '交付', '预览'] as const).map((m) => (
                   <button
                     key={m}
                     className={mode === m ? 'on' : ''}
@@ -537,6 +623,17 @@ function Studio({
                   </button>
                 ))}
               </>
+            )}
+            {compact&&!embed.compare&&<button type="button" aria-pressed={embed.diff} onClick={embed.onDiff}>Diff</button>}
+            {compact&&doc.requirement&&(
+              <button type="button" disabled={embed.stale} aria-pressed={picking}
+                className={picking?'on fs-inspect':'fs-inspect'} onClick={()=>{
+                  if(picking)return endSelection();
+                  setTree(false);setComments(false);inspect(true);
+                  if(!embed.compare)embed.onCompare();
+                }}>
+                <MousePointer2 size={13}/>{embed.zh?'定位节点':'Inspect'}
+              </button>
             )}
             {preview && !publicView && (
               <button
@@ -554,6 +651,23 @@ function Studio({
           </>
         )}
       </header>
+      {compact&&doc&&embed.diff&&<FigVersionDiff key={doc.revision} pane={embed} doc={doc} busy={busy}
+        save={mutation=>void request(mutation)} jump={row=>{
+          const state=doc.states?.find(s=>s.id===row.screen);
+          if(state&&!state.scene?.deployment){
+            setMode('交付');setStateId(row.screen);
+          }else if(screen?.id!==row.screen)go(row.screen);
+          setComments(false);
+          select(row.node??'');
+          const link=doc.requirement?.links.find(l=>l.screen===row.screen&&l.node===row.node);
+          if(link&&!embed.stale)embed.onAnchor(link);
+          else embed.onClear();
+        }}/> }
+      {showLinks&&screen&&embed&&doc&&(
+        <FigAssociations key={screen.id+'/'+selected} doc={doc} pane={embed} screen={screen} node={node}
+          inspecting={picking} busy={busy} change={mutation=>void request(mutation)}
+          close={endSelection} navigate={target=>{if(target.screen!==screen.id)go(target.screen);select(target.node)}}/>
+      )}
       {preview && !comments && playback.dialog}
       {tree && doc && (
         <nav className="fs-tree">
@@ -584,10 +698,10 @@ function Studio({
       )}
       {!doc || !screen ? (
         <article>
-          <h2>{!data ? '正在读取需求…' : '生成交互原型'}</h2>
-          {data && (
+          <h2>{!data ? '正在读取需求…' : readOnly?'暂无匹配设计':'生成交互原型'}</h2>
+          {data && (readOnly ? <p>当前需求版本没有对应的 FIG，请切换需求版本。</p> :
             <>
-              <p>生成的 FIG 版本将对项目成员可见。</p>
+              <p>{busy?'正在核对原稿与组件库，请稍候。':embed&&!data.linked&&!embed.hasDraft?'请先关联飞书或填写需求草稿。':embed ? '可在 AI 对话中描述原型，或直接从需求生成。' : '生成的 FIG 版本将对项目成员可见。'}</p>
               {sources}
             </>
           )}
@@ -629,7 +743,7 @@ function Studio({
               }}
             >
               <div
-                className="fs-frame"
+                className={'fs-frame'+(picking?' fs-picking':'')}
                 data-dropdown-boundary=""
                 style={{
                   width: screen.width,
@@ -674,6 +788,13 @@ function Studio({
                     <div
                       key={e.id}
                       data-layer={e.id}
+                      onPointerDownCapture={picking?ev=>{ev.preventDefault();ev.stopPropagation()}:undefined}
+                      onClickCapture={picking?ev=>{
+                        ev.preventDefault();ev.stopPropagation();
+                        chooseNode(fieldAt(ev,e));
+                      }:undefined}
+                      onPointerMove={picking?ev=>hoverNode(fieldAt(ev,e).id):undefined}
+                      onPointerLeave={picking?()=>hoverNode(''):undefined}
                       data-fig-overlay={e.hints?.overlay||(e.hints?.serviceMenu?'service':undefined)}
                       className={
                         'fs-element' +
@@ -818,6 +939,11 @@ function Studio({
                                 : e.text}
                         </span>
                       )}
+                      {showLinks&&parent===e&&node&&<FigNodeHighlight selected scale={scale}
+                        field={node===e?undefined:node} offset={playback.top(e)}/>}
+                      {picking&&hover&&hover!==selected&&(hover===e.id||e.nativePreview?.fields?.some(f=>f.id===hover))&&
+                        <FigNodeHighlight selected={false} scale={scale} field={e.nativePreview?.fields?.find(f=>f.id===hover)}
+                          offset={playback.top(e)}/>}
                       {!preview && e.nativePreview?.fields?.filter(field =>
                         field.component && doc.handoffIndex?.[field.id] !== undefined &&
                         field.width > 0 && field.height > 0
@@ -849,6 +975,7 @@ function Studio({
             <button onClick={() => setZoom(Math.max(0.2, scale - 0.1))}>−</button>
             {Math.round(scale * 100)}%<button onClick={() => setZoom(Math.min(3, scale + 0.1))}>＋</button>
             <button onClick={() => setZoom(0)}>适配</button>
+            {compact&&<a title="独立预览" aria-label="独立预览" href={readOnly?reviewUrl.href:reviewUrl.href.replace(/&figReview=\d+/, '')} target="_blank" rel="noopener">↗</a>}
             {notice || (preview && playback.templateReadonly ? '只读 · 请从列表选择工作空间模板后编辑' : '')}
             {doc.conflicts.length > 0 && (
               <span title={doc.conflicts.join(', ')}>{doc.conflicts.length} 个图层待核对</span>

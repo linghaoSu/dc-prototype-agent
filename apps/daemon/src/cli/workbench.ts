@@ -4,10 +4,14 @@ import { DESIGN_LOOM_PRODUCT } from '@open-design/release';
 const CLI = DESIGN_LOOM_PRODUCT.cliName;
 
 const HELP = `Usage
-  ${CLI} workbench fig show --project <id> --requirement <reqId> [--screen <file>] [--revision <n>]
+  ${CLI} workbench fig diff --project <id> --requirement <reqId> --from <revision> --to <revision>
+  ${CLI} workbench fig source --project <id> --requirement <reqId> [--source feishu|draft]
+  ${CLI} workbench fig show --project <id> --requirement <reqId> [--screen <file>] [--revision <n> | --source-hash <sha256>]
   ${CLI} workbench fig save --project <id> --requirement <reqId> [--screen <file>] --request-file <path|->
     First page capture with --screen: {"action":"capture","expected":0,"screen":<FigScreen>}
     Generate with the bundled DCE6 library: {"action":"generate","expected":0,"source":"feishu"}
+    Link a document block: {"action":"link","expected":1,"link":{"section":"<id>","block":{"granularity":"subheading","id":"<id>::b1"},"screen":"<screen>","node":"<id>"}}
+    Omit block for a whole section. Set remove=true on the request to unlink.
     Upgrade bound layers to document.library.available: {"action":"upgrade","expected":1,"libraryRevision":"<available>"}
     Derive: {"action":"component","expected":1,"operation":"derive","id":"<layer>","name":"<variant>"}
     Reuse: {"action":"component","expected":2,"operation":"attach","id":"<layer>","masterId":"<master>"}
@@ -57,11 +61,14 @@ const OPTIONS = {
   'request-file': { type: 'string' },
   'prompt-file': { type: 'string' },
   revision: { type: 'string' },
+  'source-hash': { type: 'string' },
+  source: { type: 'string' },
+  from: { type: 'string' }, to: { type: 'string' },
   json: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const;
 
-const QUERY_FLAGS = ['requirement', 'screen', 'limit', 'revision'] as const;
+const QUERY_FLAGS = ['requirement', 'screen', 'limit', 'revision', 'source-hash', 'source','from','to'] as const;
 
 interface Operation {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -80,7 +87,9 @@ const TICKETS = `${PROJECT}/dev-tickets`;
 const FEISHU_BOT = `${PROJECT}/feishu-bot`;
 
 const OPERATIONS = new Map<string, Operation>([
-  ['fig show', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig`, query: { revision: 'revision', screen: 'screen' } }],
+  ['fig diff', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig/diff`, query: {from:'from',to:'to'} }],
+  ['fig source', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig/source`, query: { source: 'source' } }],
+  ['fig show', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig`, query: { revision: 'revision', screen: 'screen', 'source-hash': 'sourceHash' } }],
   ['fig save', { method: 'POST', path: `${PROJECT}/requirements/:requirement/fig`, query: { screen: 'screen' }, body: 'required' }],
   ['feature-groups list', { method: 'GET', path: FEATURE_GROUPS }],
   ['feature-groups create', { method: 'POST', path: FEATURE_GROUPS, body: 'required' }],

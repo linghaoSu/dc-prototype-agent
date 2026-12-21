@@ -8,12 +8,14 @@ export function FigLinks({
   screen,
   revision,
   headers,
+  detailsRef,
 }: {
   project: string;
   req: string;
   screen: string;
   revision: number;
   headers: HeadersInit;
+  detailsRef?: React.Ref<HTMLDetailsElement>;
 }) {
   const [links, setLinks] = useState<ShareLinkDto[]>([]);
   const [notice, setNotice] = useState('');
@@ -60,20 +62,44 @@ export function FigLinks({
   }
   return (
     <details
+      ref={detailsRef}
       onToggle={(e) => {
         if (e.currentTarget.open) void change('GET');
       }}
     >
       <summary>分享</summary>
-      <nav style={{ width: 350, maxHeight: '70vh', overflow: 'auto' }}>
-        <strong>分享交互原型 · 有效期 7 天</strong>
-        <WorkbenchDropdown ariaLabel="分享范围" value={mode} onChange={setMode} options={[{value:'locked',label:'团队评审 · v'+revision},{value:'latest',label:'团队评审 · 始终最新'},{value:'public',label:'公开预览 · v'+revision}]} />
+      <nav className="fs-share" aria-label="分享交互原型">
+        <div className="fs-share-title">
+          <strong>分享交互原型</strong>
+          <button
+            type="button"
+            aria-label="关闭分享"
+            onClick={(event) => {
+              event.currentTarget.closest('details')!.open = false;
+            }}
+          >
+            ×
+          </button>
+        </div>
+        <span>
+          {screen} · FIG v{revision} · 有效期 7 天
+        </span>
+        <WorkbenchDropdown
+          ariaLabel="分享范围"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: 'locked', label: '团队评审 · v' + revision },
+            { value: 'latest', label: '团队评审 · 始终最新' },
+            { value: 'public', label: '公开预览 · v' + revision },
+          ]}
+        />
         {mode === 'public' && (
           <p style={{ whiteSpace: 'normal' }}>
             持有链接的任何人都能查看此版本全部画板。请确认原型内容可以公开。
           </p>
         )}
-        <button disabled={busy} onClick={() => void change('POST')}>
+        <button type="button" className="on" disabled={busy} onClick={() => void change('POST')}>
           {mode === 'public' ? '创建公开链接' : '创建团队链接'}
         </button>
         {links.map((l) => (

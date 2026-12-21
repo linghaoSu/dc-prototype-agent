@@ -5873,3 +5873,63 @@ dialog.wb-modal--share::backdrop {
 .wb-share-guidance { padding: 10px; background: var(--bg-subtle); border-radius: var(--radius-md); }
 .wb-share-guidance p { margin: 0 0 8px; }
 .wb-share-guidance button + button { margin-left: 8px; }
+
+/* Keep one FIG player mounted as the document pane opens and closes. */
+.wb-fig-split {
+  height: 100%;
+  min-height: 0;
+}
+.wb-fig-split > .wb-compare-pane {
+  align-self: stretch;
+  position: relative;
+  height: 100%;
+  min-height: 0;
+}
+.wb-fig-split .wb-compare-right-body {
+  padding: 0;
+}
+.wb-fig-only {
+  display: flex;
+}
+.wb-fig-only > :not(.wb-compare-right),
+.wb-fig-only .wb-compare-right > :not(.wb-compare-right-body) {
+  display: none;
+}
+.wb-fig-only > .wb-compare-right {
+  flex: 1;
+  top: 0;
+}
+.wb-fig-split .wb-compare-kf-strip {
+  min-width: 0;
+  flex: none;
+  overflow-x: auto;
+}
+.wb-fig-loading {
+  margin: auto;
+  display: grid;
+  gap: 12px;
+  padding: 32px;
+  font-size: 13px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.wb-fig-source {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.wb-fig-source > code {font-size:11px}
+.wb-fig-source > strong {color:var(--text);font-weight:500}
+.wb-fig-source .wb-btn {height:24px;font-size:12px}
+
+
+.wb-fig-split .wb-compare-left-body {min-height:0;overflow:auto;}
+.wb-fig-split .wb-compare-left-body > * {flex:none}
+.wb-fig-split .wb-compare-pane-header {flex:none}
+.wb-fig-split .wb-compare-link-label {max-width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}

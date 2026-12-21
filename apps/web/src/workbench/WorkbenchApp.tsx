@@ -77,6 +77,9 @@ import { buildWorkbenchPath, parseWorkbenchRoute } from './workbench-router';
 import { readWorkbenchRequirementDraft, workbenchRequirementFromStatus } from './requirement-draft';
 import { listLivePrototypeScreens, mapLivePin } from './project-prototypes';
 import { useWorkbenchFeishuComments } from './use-feishu-comments';
+import { sectionsFromMarkdown } from './requirement-draft';
+import { splitSectionIntoSubblocks } from './components/subblocks';
+import { useWorkbenchFig } from './views/useWorkbenchFig';
 import { LivePrototypeStage } from './components/LivePrototypeStage';
 import { LiveWorkbenchDesignSystems } from './components/LiveWorkbenchSettings';
 import { WorkbenchShell, type WorkbenchBreadcrumb } from './components/WorkbenchShell';
@@ -237,6 +240,7 @@ import type {
 } from './types';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+const WorkbenchFigStage = lazy(() => import('./views/FigStudio').then(module => ({ default: module.ProjectPreview })));
 const AccountSection = lazy(() =>
   import('../components/settings/account/AccountSection').then((module) => ({ default: module.AccountSection })),
 );
@@ -1337,10 +1341,24 @@ function WorkbenchSurface({
     },
   }, projectWorkspaceContext);
 
-  const activeReq = currentDetail?.item
+  const sourceReq = currentDetail?.item
     ?? projectRequirements.find((item) => item.id === liveReqId)
     ?? projectRequirements[0]
     ?? INITIAL_REQUIREMENTS[0]!;
+  const fig = useWorkbenchFig({
+    project:liveProjectId,requirement:liveReqId,context:projectWorkspaceContext,
+    item:sourceReq,ready:!!currentDetail&&!skipRemoteHydration,
+    hash:currentDetail?.status.versions.find(v=>v.version===liveVersion)?.contentSha256,
+    draft:liveVersion==='draft',screen:requirementRoute?.screenId,diff:diffViewEnabled,
+  });
+  const activeReq = fig.active;
+  function clearFigHighlight(){
+    fig.selectAnchor();
+    setHighlightedDocSectionId(null);
+    setHighlightedSubblock(null);
+    setLinkedHighlight(null);
+  }
+  useEffect(()=>{clearFigHighlight()},[fig.key,fig.stale]);
   const baseChatKey = skipRemoteHydration ? activeReq.id : `${activeReq.projectId}/${activeReq.id}`;
   const activeSessions = useMemo(() => {
     const existing = sessionsByReq[baseChatKey];
@@ -1522,7 +1540,7 @@ function WorkbenchSurface({
   const activeMode = route.page === 'requirement' ? route.mode : 'document';
   const activeContextTab = route.page === 'requirement' ? route.contextTab : 'ai';
 
-  const activeLinkedScreens = useMemo(
+  const htmlLinkedScreens = useMemo(
     () =>
       projectScreens.filter(
         (screen) => screen.reqId === activeReq.id || screen.dependencies.some((d) => d.reqId === activeReq.id),
@@ -1530,18 +1548,23 @@ function WorkbenchSurface({
     [projectScreens, activeReq.id],
   );
 
+  const activeLinkedScreens = fig.doc ? fig.screens : htmlLinkedScreens;
   const activeScreen = useMemo(() => {
     if (route.page === 'project' && route.view === 'prototype') {
       return projectScreens.find((screen) => screen.id === route.screenId)
         ?? projectScreens.find((screen) => screen.id === 'index.html')
         ?? projectScreens[0] ?? null;
     }
+    if (route.page==='requirement' && fig.doc) {
+      const owner=fig.doc.states?.find(state=>state.id===fig.screen)?.scene?.deployment?.owner;
+      return fig.screens.find(s=>s.id===(owner??fig.screen))??fig.screens[0]??null;
+    }
     if (route.page === 'requirement' && route.screenId) {
       const found = projectScreens.find((s) => s.id === route.screenId);
       if (found) return found;
     }
     return activeLinkedScreens[0] ?? projectScreens[0] ?? null;
-  }, [route, projectScreens, activeLinkedScreens]);
+  }, [route, projectScreens, activeLinkedScreens,fig.doc,fig.screens,fig.screen]);
   const annotationScopeKey = JSON.stringify([liveProjectId, liveReqId, activeScreen?.id]);
   const visiblePendingPin = skipRemoteHydration || (pendingPin && pendingPin.projectId === liveProjectId
     && pendingPin.reqId === liveReqId && pendingPin.screenId === activeScreen?.id) ? pendingPin : null;
@@ -2887,17 +2910,59 @@ function WorkbenchSurface({
   }, [activeVersionSections, activeReq.id, activeScreen?.id, locale]);
 
   const [designFile, setDesignFile] = useState('');
+  const showFig = !!fig.doc || Boolean(!skipRemoteHydration && requirementRoute && !activeScreen);
+  const openFigAction=(target:'设计'|'分享'|'交付'|'预览')=>{
+    if(route.page!=='requirement')return;
+    if(activeMode!=='compare'&&activeMode!=='prototype') navigate({...route,mode:'prototype'});
+    if(fig.doc) fig.open(target,fig.selected);
+  };
+  const showScreen=(id:string)=>{
+    if(route.page!=='requirement')return;
+    if(fig.doc) fig.open('预览',{screen:id});
+    navigate({...route,mode:activeMode==='compare'?'compare':'prototype',screenId:id});
+  };
   const openDesign = () => {
     if (route.page !== 'requirement') return;
-    if (!activeScreen) {
-      window.location.assign('?' + new URLSearchParams({ figProject: activeReq.projectId, figRequirement: activeReq.id, figMode: 'design' }));
-      return;
-    }
+    if (showFig) return openFigAction('设计');
+    if(!activeScreen)return;
     if (activeMode === 'document') navigate({ ...route, mode: 'prototype' });
     setDesignFile(activeScreen.id);
   };
   const livePrototypeStage = !skipRemoteHydration && route.page === 'requirement' ? (
-    <LivePrototypeStage
+    (fig.loading || (showFig && !fig.data)) ? (
+      <div className="wb-fig-loading" role="status">
+        {fig.error || (fig.loading ? (isZh?'正在载入 FIG…':'Loading FIG…') : (isZh?'暂无匹配的 FIG':'No matching FIG'))}
+        {fig.error&&<button type="button" onClick={()=>void fig.reload()}>{isZh?'重试':'Retry'}</button>}
+      </div>
+    ) : showFig && fig.data ? (
+      <Suspense fallback={<div className="wb-fig-loading" role="status">{isZh?'正在打开交互原型…':'Opening interactive prototype…'}</div>}>
+        <WorkbenchFigStage key={fig.key} project={activeReq.projectId} req={activeReq.id} review={null}
+          initialPage={fig.screen} headers={fig.headers} embed={{
+            data:fig.data,readonly:activeVersion!=='draft',memory:fig.memory,
+            intent:fig.request,selected:fig.selected,onFocus:fig.focus,onExit:fig.resetIntent,onSaved:fig.saved,
+            arrival:fig.arrival,onVisit:(reqId,screenId,arrival)=>{
+              fig.transfer(reqId,screenId,arrival);
+              navigate({...route,reqId,screenId,version:'draft'});
+            },
+            feishuDigest:fig.live?.digest,draftDigest:fig.draftDigest,
+            loadingSource:fig.loadingSource,hasDraft:fig.hasDraft,refreshSource:fig.refreshSource,
+            anchor:fig.anchor,compare:activeMode==='compare',zh:isZh,stale:fig.stale,
+            diff:diffViewEnabled,comparison:fig.comparison,onDiff:()=>setDiffViewEnabled(v=>!v),
+            onClear:clearFigHighlight,
+            onCompare:()=>navigate({...route,mode:'compare'}),
+            onAnchor:link=>{
+              const section=activeVersionSections.find(s=>s.id===link.section);
+              const part=section&&link.block?splitSectionIntoSubblocks(section.body[locale],link.section,link.block.granularity).find(b=>b.id===link.block?.id):undefined;
+              setHighlightedSubblock(part?{sectionId:link.section,title:part.title||part.anchorCode,body:part.body}:null);
+              fig.selectAnchor(link);
+              setHighlightedDocSectionId(link.section);
+              setLinkedHighlight({reqId:activeReq.id,sectionId:link.section,screenId:link.screen,
+                sourceLabel:link.node});
+              if(activeMode==='prototype')navigate({...route,mode:'compare'});
+            },
+          }}/>
+      </Suspense>
+    ) : <LivePrototypeStage
       design={{
         requirement: activeReq.id,
         headers: projectWorkspaceContext ? workspaceProjectHeaders(projectWorkspaceContext) : {},
@@ -2966,6 +3031,7 @@ function WorkbenchSurface({
       selectedDeptId={selectedDeptId}
       activeProjectId={activeProject.id}
       breadcrumbs={breadcrumbs}
+      linkedRequirement={!!(requirementRoute&&fig.data?.linked)}
       feishuGate={feishuGate}
       connectedAgentsCount={connectedAgentsCount}
       unverifiedAgentsCount={agents.filter((agent) => agent.authUnverified).length}
@@ -3578,7 +3644,7 @@ function WorkbenchSurface({
               locale={locale}
               groups={projectGroups}
               requirements={projectRequirements.map((item) => item.id === activeReq.id ? activeReq : item)}
-              screens={projectScreens}
+              screens={fig.doc ? [...fig.screens,...projectScreens.filter(s=>s.reqId!==activeReq.id)] : projectScreens}
               annotations={projectPins}
               selectedReqId={activeReq.id}
               selectedVersion={activeVersion}
@@ -3607,6 +3673,7 @@ function WorkbenchSurface({
                 });
               }}
               onSelectScreen={(reqId, screenId) => {
+                if(fig.doc&&reqId===activeReq.id)return showScreen(screenId);
                 navigate({
                   page: 'requirement',
                   projectId: activeProject.id,
@@ -3716,7 +3783,7 @@ function WorkbenchSurface({
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 {!skipRemoteHydration && currentDetail && activeMode !== 'review' && (
-                  <button type="button" className="wb-btn wb-btn-sm wb-btn-primary" onClick={openDesign}>
+                  <button type="button" className="wb-btn wb-btn-sm wb-btn-primary" disabled={fig.loading||activeVersion!=='draft'} onClick={openDesign}>
                     <PenTool size={13} aria-hidden="true" />
                     <span>{isZh ? '设计模式' : 'Design mode'}</span>
                   </button>
@@ -3725,11 +3792,11 @@ function WorkbenchSurface({
                   <PenTool size={13} aria-hidden="true" />
                   <span>{isZh ? '草图' : 'Sketch'}</span>
                 </button>
-                <button type="button" className="wb-btn wb-btn-sm" onClick={() => setHandoffModalOpen(true)}>
+                <button type="button" className="wb-btn wb-btn-sm" onClick={() => fig.doc?openFigAction('交付'):setHandoffModalOpen(true)}>
                   <Package size={13} aria-hidden="true" />
                   <span>{isZh ? '交付包' : 'Handoff'}</span>
                 </button>
-                <button type="button" className="wb-btn wb-btn-sm" onClick={() => setShareModalOpen(true)}>
+                <button type="button" className="wb-btn wb-btn-sm" onClick={() => fig.doc?openFigAction('分享'):setShareModalOpen(true)}>
                   <Share2 size={13} aria-hidden="true" />
                   <span>{isZh ? '分享链接' : 'Share'}</span>
                 </button>
@@ -3753,6 +3820,19 @@ function WorkbenchSurface({
               </div>
             </div>
 
+            {showFig && activeMode!=='review' && activeVersion==='draft' && fig.data?.linked && (
+              <div className="wb-fig-source" role="status">
+                <span>{fig.loadingSource?(isZh?'正在读取关联飞书文档…':'Reading linked document…'):
+                  fig.sourceError || (fig.live?(isZh?'飞书正文':'Live Feishu document'):
+                    fig.visible?(fig.doc?.source==='feishu'?(isZh?'飞书快照':'Feishu snapshot'):(isZh?'草稿快照':'Draft snapshot')):(isZh?'当前草稿':'Current draft'))}</span>
+                {fig.digest&&!fig.loadingSource&&<code title={fig.digest}>{fig.digest.slice(0,8)}</code>}
+                {fig.stale&&<strong>{isZh?'正文与当前 FIG 的生成依据不同':'Document differs from the FIG source'}</strong>}
+                <button type="button" className="wb-btn wb-btn-sm wb-btn-ghost" disabled={fig.loadingSource} onClick={fig.refreshSource}>{isZh?'重新读取飞书':'Refresh from Feishu'}</button>
+                {(fig.live||fig.sourceError)&&(fig.doc||fig.hasDraft)&&<button type="button" className="wb-btn wb-btn-sm wb-btn-ghost" onClick={fig.resetSource}>
+                  {fig.hasDraft?(isZh?'返回草稿':'Back to draft'):(isZh?'查看生成快照':'View snapshot')}
+                </button>}
+              </div>
+            )}
             {!skipRemoteHydration && !currentDetail ? (
               <div className="wb-stage-loading-bar" role="status" aria-live="polite">
                 {isZh ? '正在切换需求内容…' : 'Switching requirement…'}
@@ -3771,6 +3851,10 @@ function WorkbenchSurface({
                   selectedReferenceIds={selectedRefIdsByReq[activeReq.id] ?? []}
                   turnDiff={(() => {
                     if (activeVersion !== 'draft') return null;
+                    const baseline=fig.comparison.diff?.beforeMarkdown??(fig.stale?fig.doc?.requirement?.markdown:undefined);
+                    if(baseline!==undefined) return computeRequirementSectionDiff(
+                      sectionsFromMarkdown(baseline),activeReq.draftSections,locale);
+                    if(fig.comparison.diff)return null;
                     const msgs = chatByReq[activeChatKey] ?? [];
                     for (let i = msgs.length - 1; i >= 0; i -= 1) {
                       if (msgs[i]?.turnDiff) return msgs[i]!.turnDiff!;
@@ -3829,9 +3913,7 @@ function WorkbenchSurface({
                   diffViewEnabled={diffViewEnabled}
                   onToggleDiffView={() => setDiffViewEnabled((prev) => !prev)}
                   onOpenReview={() => navigate({ ...route, mode: 'review' })}
-                  onSelectPrototypeScreen={(screenId) =>
-                    navigate({ ...route, mode: 'prototype', screenId })
-                  }
+                  onSelectPrototypeScreen={showScreen}
                   onOpenFeishuDoc={(url) => {
                     if (typeof window !== 'undefined') window.open(url, '_blank', 'noopener');
                   }}
@@ -3845,7 +3927,7 @@ function WorkbenchSurface({
                 />
               ) : null}
 
-              {activeMode === 'prototype' ? (livePrototypeStage ?? (
+              {activeMode === 'prototype' && !showFig ? (livePrototypeStage ?? (
                 <PrototypeStage
                   screen={activeScreen}
                   version={activeVersion}
@@ -3912,21 +3994,28 @@ function WorkbenchSurface({
                 />
               )) : null}
 
-              {activeMode === 'compare' ? (
+              {activeMode === 'compare' || (activeMode==='prototype'&&showFig) ? (
                 <CompareStage
+                  className={showFig?(activeMode==='prototype'?'wb-fig-split wb-fig-only':'wb-fig-split'):undefined}
                   locale={locale}
                   version={activeVersion}
                   sections={activeVersionSections}
                   requirement={activeReq}
                   highlightedSectionId={highlightedDocSectionId}
                   linkedSourceLabel={linkedHighlight?.sourceLabel ?? null}
-                  screens={projectScreens}
+                  activeAnchor={fig.doc?fig.anchor??null:undefined}
+                  activeDocSectionId={fig.doc?fig.anchor?.section??null:undefined}
+                  screens={showFig?[]:projectScreens}
                   activeScreenId={activeScreen?.id ?? null}
-                  onSelectScreen={(screenId) => navigate({ ...route, screenId })}
+                  onSelectScreen={showScreen}
                   diffViewEnabled={diffViewEnabled}
                   onToggleDiffView={() => setDiffViewEnabled((prev) => !prev)}
                   turnDiff={(() => {
                     if (activeVersion !== 'draft') return null;
+                    const baseline=fig.comparison.diff?.beforeMarkdown??(fig.stale?fig.doc?.requirement?.markdown:undefined);
+                    if(baseline!==undefined) return computeRequirementSectionDiff(
+                      sectionsFromMarkdown(baseline),activeReq.draftSections,locale);
+                    if(fig.comparison.diff)return null;
                     const msgs = chatByReq[activeChatKey] ?? [];
                     for (let i = msgs.length - 1; i >= 0; i -= 1) {
                       if (msgs[i]?.turnDiff) return msgs[i]!.turnDiff!;
@@ -3944,6 +4033,14 @@ function WorkbenchSurface({
                   })()}
                   onHighlightFromDoc={(secId, subblock) => {
                     setHighlightedDocSectionId(secId);
+                    if(fig.doc&&!fig.stale) {
+                      const part={section:secId,block:subblock?{id:subblock.id,granularity:subblock.granularity}:undefined};
+                      fig.selectAnchor(part);
+                      const links=fig.doc.requirement?.links?.filter(l=>l.section===secId);
+                      const dest=links?.find(l=>l.block?.id===subblock?.id && l.block?.granularity===subblock?.granularity)
+                        ?? (!subblock?links?.find(l=>!l.block):undefined);
+                      if(dest)fig.open('预览',dest);
+                    }
                     setHighlightedSubblock(subblock ? { sectionId: secId, title: subblock.title, body: subblock.body } : null);
                     setLinkedHighlight({
                       reqId: activeReq.id,
@@ -3953,9 +4050,8 @@ function WorkbenchSurface({
                     });
                   }}
                   onClearHighlight={() => {
-                    setHighlightedDocSectionId(null);
-                    setHighlightedSubblock(null);
-                    setLinkedHighlight(null);
+                    clearFigHighlight();
+                    if(fig.doc&&fig.screen)fig.open('预览',{screen:fig.screen});
                   }}
                   renderPrototypePane={(ctx) => livePrototypeStage ?? (
                     <PrototypeStage

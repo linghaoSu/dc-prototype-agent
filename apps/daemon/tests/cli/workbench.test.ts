@@ -34,6 +34,10 @@ function harness(responseBody: unknown = { ok: true }, status = 200, requestBody
 
 describe('od workbench', () => {
   it.each([
+    { args: ['fig', 'diff', '--requirement', 'orders','--from','1','--to','3'],method:'GET',path:'/requirements/orders/fig/diff?from=1&to=3' },
+    { args: ['fig', 'source', '--requirement', 'orders', '--source', 'feishu'], method:'GET',path:'/requirements/orders/fig/source?source=feishu' },
+    { args: ['fig', 'show', '--requirement', 'orders', '--source-hash', 'digest'], method:'GET',path:'/requirements/orders/fig?sourceHash=digest' },
+    { args: ['fig', 'save', '--requirement', 'orders'], method:'POST',path:'/requirements/orders/fig',body:true },
     { args: ['feature-groups', 'list'], method: 'GET', path: '/feature-groups' },
     { args: ['feature-groups', 'create'], method: 'POST', path: '/feature-groups', body: true },
     { args: ['feature-groups', 'replace'], method: 'PUT', path: '/feature-groups', body: true },
