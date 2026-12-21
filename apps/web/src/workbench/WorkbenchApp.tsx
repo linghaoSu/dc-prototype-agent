@@ -590,6 +590,8 @@ function WorkbenchSurface({
   );
 
   const [reviewNote, setReviewNote] = useState('');
+  const [directLock, setDirectLock] = useState<string>();
+  const [syncedDoc, setSyncedDoc] = useState<{ projectId: string; reqId: string; seq: number }>();
   const [mrReviewEnabled, setMrReviewEnabled] = useState(false);
   const [feishuWarning, setFeishuWarning] = useState<(FeishuWarningInfo & { projectId: string; reqId: string }) | null>(null);
   const [notices, setNotices] = useState<WorkbenchNotice[]>([]);
@@ -1079,9 +1081,12 @@ function WorkbenchSurface({
       title: item.titleI18n ?? { zh: item.title, en: item.title },
       status: item.status === 'in-review' ? 'in_review' : item.status === 'confirmed' ? 'confirmed' : 'draft',
       currentVersion: item.current,
-      feishuDocToken: item.feishuDoc?.token ?? null,
-      feishuUrl: item.feishuDoc?.url ?? null,
-      feishuTitle: item.feishuDoc?.title ?? null,
+      feishuDocToken: item.feishu?.docToken ?? item.feishuDoc?.token ?? null,
+      feishuUrl: item.feishu?.url ?? item.feishuDoc?.url ?? null,
+      feishuTitle: item.feishu?.title ?? item.feishuDoc?.title ?? null,
+      feishuSnapshot: item.feishu?.versions.find(v => v.version === item.current),
+      fig: item.fig,
+      confirmedDigest: item.confirmedDigest,
       updatedAt: item.updatedAt ?? item.createdAt ?? '',
       draftSections: item.draftSections ?? [],
       draftPrototypeData: item.draftPrototypeData ?? {},
@@ -1223,6 +1228,7 @@ function WorkbenchSurface({
   const liveProjectId = requirementRoute ? liveWorkbenchProjectId : null;
   const liveReqId = requirementRoute?.reqId;
   const liveVersion = requirementRoute?.version ?? 'draft';
+  useEffect(() => { setReviewNote(''); setDirectLock(undefined); }, [liveProjectId, liveReqId, liveVersion]);
   const isLiveReview = requirementRoute?.mode === 'review';
   const detailCacheKey =
     liveProjectId && liveReqId ? `${liveProjectId}:${liveReqId}:${String(liveVersion)}` : null;
@@ -1352,6 +1358,7 @@ function WorkbenchSurface({
     project:liveProjectId,requirement:liveReqId,context:projectWorkspaceContext,
     item:sourceReq,ready:!!currentDetail&&!skipRemoteHydration,
     hash:selectedBaseline?.contentSha256,
+    syncRevision:syncedDoc && syncedDoc.projectId===liveProjectId && syncedDoc.reqId===liveReqId ? syncedDoc.seq : 0,
     currentBaseline:liveVersion === currentDetail?.status.current && selectedBaseline?.state === 'current' && !!selectedBaseline.confirmed,
     draft:liveVersion==='draft',screen:requirementRoute?.screenId,diff:diffViewEnabled,
   });
@@ -1483,6 +1490,7 @@ function WorkbenchSurface({
         pushNotice('warning', isZh ? '飞书同步未全部完成，可以从需求文档重试' : 'Feishu sync was incomplete. Retry from the requirement document.');
         return 'partial';
       } else {
+        setSyncedDoc(previous => ({ projectId, reqId, seq: (previous?.seq ?? 0) + 1 }));
         pushNotice('success', isZh ? '草稿已同步到飞书' : 'Draft synced to Feishu');
         return 'synced';
       }
@@ -2032,9 +2040,7 @@ function WorkbenchSurface({
             [activeChatKey]: (prev[activeChatKey] ?? []).map((msg) => msg.id === assistantMsgId ? {
               ...msg,
               text: finalText || (isZh ? '后台代理已完成执行。' : 'Daemon agent completed.'),
-              checkpointId: checkpoint.id,
-              feishuSynced,
-              prototypeSynced: false,
+              ...(draftChanged ? { checkpointId: checkpoint.id, feishuSynced, prototypeSynced: false } : {}),
               ...(computedTurnDiff
                 ? {
                     changeSummary: {
@@ -2388,6 +2394,7 @@ function WorkbenchSurface({
 
   function finishRequirementConfirmation(projectId: string, reqId: string, result: RequirementsConfirmResponse) {
     const { version } = result;
+    setReviewNote('');
     setFeishuWarning(result.feishuWarning ? {
       projectId, reqId,
       message: isZh ? '已保存需求版本，飞书同步需要处理' : 'Version saved. Feishu sync needs attention.',
@@ -2401,6 +2408,10 @@ function WorkbenchSurface({
         : (isZh ? `需求 v${version} 已确认` : `Requirement v${version} confirmed`));
     }
     setRequirementRefresh((value) => value + 1);
+    setProjectPlanRefresh((value) => value + 1);
+    if (result.status.current === version && route.page === 'requirement' && route.projectId === projectId && route.reqId === reqId) {
+      navigate({ ...route, mode: 'document', version, contextTab: 'ai' });
+    }
   }
 
   const handleConfirmLock = useCallback(
@@ -3265,6 +3276,8 @@ function WorkbenchSurface({
             observingFlow: observingFlowProjectId === liveWorkbenchProjectId,
           } : {})}
           onOpenPrototypeWorkspace={(reqId, screenId) => {
+            const selected = projectRequirements.find(item => item.id === reqId);
+            const opensFig = selected?.fig && (!screenId || screenId === selected.fig.firstScreen);
             const screenSelection = screenId ? { screenId } : {};
             const hasRequirement = reqId && (projectRequirements.some((requirement) => requirement.id === reqId)
               || projectScreens.find((screen) => screen.id === screenId)?.dependencies.some((link) => link.reqId === reqId));
@@ -3274,9 +3287,10 @@ function WorkbenchSurface({
                 projectId: activeProject.id,
                 reqId: reqId ?? projectRequirements[0]?.id ?? 'scale-policy',
                 mode: 'prototype',
-                version: 'draft',
+                version: opensFig && selected?.fig?.digest === selected?.confirmedDigest && selected?.currentVersion
+                  ? selected.currentVersion : 'draft',
                 ...screenSelection,
-                contextTab: 'annotations',
+                contextTab: opensFig ? 'ai' : 'annotations',
               });
             } else {
               navigate({ page: 'project', projectId: activeProject.id, view: 'prototype', ...screenSelection });
@@ -3955,6 +3969,8 @@ function WorkbenchSurface({
                   diffViewEnabled={diffViewEnabled}
                   onToggleDiffView={() => setDiffViewEnabled((prev) => !prev)}
                   onOpenReview={() => navigate({ ...route, mode: 'review' })}
+                  onLockRequirement={currentDetail && !skipRemoteHydration && detailCacheKey
+                    ? () => setDirectLock(detailCacheKey) : undefined}
                   onSelectPrototypeScreen={showScreen}
                   onOpenFeishuDoc={(url) => {
                     if (typeof window !== 'undefined') window.open(url, '_blank', 'noopener');
@@ -4335,6 +4351,15 @@ function WorkbenchSurface({
         </div>
       ) : null}
 
+      {directLock && directLock === detailCacheKey && currentDetail && liveVersion === 'draft' && (
+        <LiveRequirementConfirm
+          projectId={currentDetail.item.projectId} reqId={currentDetail.item.id}
+          workspaceContext={projectWorkspaceContext} mode="direct" locale={locale}
+          note={reviewNote} onNoteChange={setReviewNote}
+          onConfirmed={(result) => finishRequirementConfirmation(currentDetail.item.projectId, currentDetail.item.id, result)}
+          onClose={() => setDirectLock(undefined)}
+        />
+      )}
       <SketchEditorModal
         open={sketchModalOpen}
         locale={locale}

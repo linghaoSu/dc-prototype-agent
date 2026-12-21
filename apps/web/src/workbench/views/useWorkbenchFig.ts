@@ -150,6 +150,7 @@ export function useWorkbenchFig(input: {
   context?: WorkspaceCollabContext | null;
   hash?: string;
   currentBaseline?: boolean;
+  syncRevision?: number;
   item: RequirementItem;
   ready: boolean;
   draft: boolean;
@@ -264,8 +265,9 @@ export function useWorkbenchFig(input: {
   const attempt = reloadCount?.key === key ? reloadCount.attempt : 0;
   const [live, setLive] = useState<{ id: string; source?: FigSource; error?: string }>();
   const hasDraft = !!item.draftSections.length;
-  const readSource = Boolean(url && draft && data?.linked && ((!source && !hasDraft) || attempt));
-  const sourceId = JSON.stringify([key, item.feishuDocToken, attempt]);
+  const readSource = Boolean(url && draft && data?.linked && ((!source && !hasDraft) || attempt ||
+    (input.syncRevision && reloadCount?.key !== key)));
+  const sourceId = JSON.stringify([key, item.feishuDocToken, item.contentSha256, input.syncRevision, attempt]);
   useEffect(() => {
     if (!readSource) return;
     const controller = new AbortController();
@@ -321,7 +323,7 @@ export function useWorkbenchFig(input: {
     hasDraft,
     refreshSource,
     loadingSource: readSource && !linked,
-    resetSource: () => setReloadCount(undefined),
+    resetSource: () => setReloadCount({ key, attempt: 0 }),
     draftDigest: item.contentSha256 ?? undefined,
     sourceError: linked?.error,
     live: linked?.source,

@@ -725,6 +725,14 @@ export function figStore(db: Database.Database, project: string, requirement: st
       });
     // Read the new archive before the CAS. Do not publish a broken generation.
     const result = await view(next, reopened);
+    // Index the verified FIG projection, never the proposed pages. This lets
+    // the project list count boards without reopening every FIG on each read.
+    if (!file && result.screens.length && result.requirement) {
+      next.overrides = JSON.stringify({
+        ...state(next),
+        boards: { count: result.screens.length, firstScreen: result.screens[0]!.id },
+      });
+    }
     if (protectedBefore && input.action === 'generate' && input.onlyScreen) {
       // A scoped regeneration is transactional. Re-evaluate the source with
       // its original Sketch placements, including cross-board actions. Never

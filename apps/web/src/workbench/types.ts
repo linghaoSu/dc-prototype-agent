@@ -4,7 +4,7 @@
  * (Feishu docs/comments/refs/gate + data-driven prototypes).
  */
 
-import type { WorkbenchPinAnchorDto } from '@open-design/contracts';
+import type { RequirementSummary, WorkbenchPinAnchorDto } from '@open-design/contracts';
 
 export type WorkbenchLocale = 'zh' | 'en';
 export type WorkbenchTheme = 'light' | 'dark';
@@ -101,6 +101,9 @@ export interface RequirementItem {
   feishuDocToken: string | null;
   feishuUrl: string | null;
   feishuTitle: string | null;
+  feishuSnapshot?: { version: number; url: string | null };
+  fig?: RequirementSummary['fig'];
+  confirmedDigest?: string;
   updatedAt: string;
   draftSections: RequirementSection[];
   contentSha256?: string | null;

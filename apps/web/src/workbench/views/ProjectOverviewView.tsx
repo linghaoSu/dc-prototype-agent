@@ -327,6 +327,9 @@ export function ProjectOverviewView({
 
   const firstScreen = screens.find(({ id }) => id === 'index.html') ?? screens[0];
   const firstReq = requirements[0];
+  const firstFig = requirements.find(item => item.fig?.count);
+  const boardCount = requirements.reduce((sum, item) => sum + (item.fig?.count ?? 0), 0);
+  const totalScreens = boardCount + screens.filter(screen => !requirements.some(item => item.fig && item.id === screen.reqId)).length;
   const reviewingCount = requirements.filter((item) => item.status === 'in_review').length;
   const outdatedCount = screens.filter((screen) => screen.status === 'outdated').length;
   const flowNodes = new Map(userFlow?.nodes.map((node) => [node.screenId, node]) ?? []);
@@ -378,8 +381,8 @@ export function ProjectOverviewView({
           <div className="wb-row-meta">
             <span>
               {isZh
-                ? `共 ${requirements.length} 项需求 · ${screens.length} 个原型画布`
-                : `${requirements.length} requirements · ${screens.length} screens`}
+                ? `共 ${requirements.length} 项需求 · ${totalScreens} 个原型画布`
+                : `${requirements.length} requirements · ${totalScreens} screens`}
             </span>
             <span>·</span>
             <span>
@@ -406,8 +409,8 @@ export function ProjectOverviewView({
             className="wb-btn"
             onClick={() =>
               onOpenPrototypeWorkspace(
-                firstScreen?.reqId ?? firstReq?.id,
-                firstScreen?.id,
+                firstFig?.id ?? firstScreen?.reqId ?? firstReq?.id,
+                firstFig?.fig?.firstScreen ?? firstScreen?.id,
               )
             }
           >
@@ -1020,6 +1023,11 @@ export function ProjectOverviewView({
                 ) : (
                   group.items.map((req) => {
                     const meta = statusBadgeMeta(req.status, isZh);
+                    const snapshot = req.feishuSnapshot;
+                    const feishuLabel = snapshot
+                      ? (isZh ? '已锁定 v' : 'Locked v') + snapshot.version
+                      : req.feishuTitle || (req.feishuDocToken ? (isZh ? '已关联' : 'Linked') : null);
+                    const sourceUrl = snapshot?.url || req.feishuUrl;
                     const reqScreens = screensByReqId.get(req.id) ?? [];
                     const outdatedCount = reqScreens.filter((s) => s.status === 'outdated').length;
                     return (
@@ -1033,7 +1041,8 @@ export function ProjectOverviewView({
                         </td>
                         <td>
                           <span className={`wb-badge ${meta.className}`}>
-                            {meta.label}
+                            {req.status === 'draft' && req.currentVersion !== null
+                              ? (isZh ? '本地草稿有差异' : 'Local draft differs') : meta.label}
                           </span>
                         </td>
                         <td className="wb-mono">
@@ -1044,10 +1053,11 @@ export function ProjectOverviewView({
                               : 'Draft'}
                         </td>
                         <td>
-                          {req.feishuTitle ? (
-                            <span className="wb-badge">
-                              {req.feishuTitle}
-                            </span>
+                          {feishuLabel ? (
+                            sourceUrl && /^https?:\/\//i.test(sourceUrl)
+                              ? <a className="wb-badge" href={sourceUrl} target="_blank" rel="noopener noreferrer"
+                                  title={req.feishuTitle ?? feishuLabel} onClick={event => event.stopPropagation()}>{feishuLabel}</a>
+                              : <span className="wb-badge">{feishuLabel}</span>
                           ) : (
                             <span className="wb-soft">
                               {isZh ? '待写入' : 'Pending'}
@@ -1055,7 +1065,14 @@ export function ProjectOverviewView({
                           )}
                         </td>
                         <td>
-                          {reqScreens.length === 0 ? (
+                          {req.fig ? (
+                            <button className="wb-btn wb-btn-sm" type="button" onClick={event => {
+                              event.stopPropagation();
+                              onOpenPrototypeWorkspace(req.id, req.fig?.firstScreen);
+                            }}>
+                              FIG v{req.fig.revision} · {req.fig.count} {isZh ? '个画板' : 'boards'}
+                            </button>
+                          ) : reqScreens.length === 0 ? (
                             <span className="wb-soft">-</span>
                           ) : (
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>

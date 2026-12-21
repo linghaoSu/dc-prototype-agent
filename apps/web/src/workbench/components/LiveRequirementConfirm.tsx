@@ -32,13 +32,15 @@ interface LiveRequirementConfirmProps {
   workspaceContext: WorkspaceCollabContext | null;
   mode: RequirementsConfirmMode;
   note: string;
+  onNoteChange?: (value: string) => void;
   locale: WorkbenchLocale;
   onConfirmed: (result: RequirementsConfirmResponse) => void;
   onClose: () => void;
 }
 
-export function LiveRequirementConfirm({ projectId, reqId, workspaceContext, mode, note, locale, onConfirmed, onClose }: LiveRequirementConfirmProps) {
+export function LiveRequirementConfirm({ projectId, reqId, workspaceContext, mode, note, onNoteChange, locale, onConfirmed, onClose }: LiveRequirementConfirmProps) {
   const headingId = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const submission = useRef<AbortController | null>(null);
   const [retries, setRetries] = useState(0);
@@ -49,8 +51,13 @@ export function LiveRequirementConfirm({ projectId, reqId, workspaceContext, mod
   const isZh = locale === 'zh';
 
   useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
     heading.current?.focus();
-    return () => submission.current?.abort();
+    return () => {
+      submission.current?.abort();
+      dialog?.close();
+    };
   }, []);
 
   useEffect(() => {
@@ -120,7 +127,7 @@ export function LiveRequirementConfirm({ projectId, reqId, workspaceContext, mod
     }
   }
 
-  return (
+  const contents = (
     <section className={styles.root} aria-labelledby={headingId}>
       <h4 id={headingId} ref={heading} tabIndex={-1}>{isZh ? '确认预览' : 'Confirmation preview'}</h4>
       {!review && !error && <p role="status">{isZh ? '正在读取确认预览…' : 'Loading confirmation preview…'}</p>}
@@ -158,6 +165,13 @@ export function LiveRequirementConfirm({ projectId, reqId, workspaceContext, mod
           )}
         </>
       )}
+      {onNoteChange && review && !alreadySubmitted && (
+        <label className="wb-field">
+          <span>{isZh ? '版本说明（选填）' : 'Version note (optional)'}</span>
+          <input className="wb-input" value={note} disabled={submitting} maxLength={4000}
+            onChange={(event) => onNoteChange(event.target.value)} />
+        </label>
+      )}
       {error && <p role="alert">{error}</p>}
       <div className={styles.actions}>
         {((error && !review) || alreadySubmitted) && <Button size="sm" onClick={() => {
@@ -172,5 +186,12 @@ export function LiveRequirementConfirm({ projectId, reqId, workspaceContext, mod
         <Button variant="ghost" size="sm" disabled={submitting} onClick={onClose}>{isZh ? '取消' : 'Cancel'}</Button>
       </div>
     </section>
+  );
+  if (!onNoteChange) return contents;
+  return (
+    <dialog className="wb-modal wb-modal--share" aria-labelledby={headingId} ref={dialogRef}
+      onCancel={(event) => { event.preventDefault(); if (!submitting) onClose(); }}>
+      <div className="wb-modal-body">{contents}</div>
+    </dialog>
   );
 }

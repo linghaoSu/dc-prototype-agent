@@ -37,6 +37,7 @@ export interface DocumentStageProps {
   diffViewEnabled?: boolean;
   onToggleDiffView?: () => void;
   onOpenReview?: () => void;
+  onLockRequirement?: () => void;
   onAiCompletePrd?: (missingKeys: PrdCheckKey[]) => void;
   figHref?: string;
   onGeneratePrototype?: () => void;
@@ -90,6 +91,7 @@ export function DocumentStage({
   diffViewEnabled = false,
   onToggleDiffView,
   onOpenReview,
+  onLockRequirement,
   onAiCompletePrd,
   figHref,
   onGeneratePrototype,
@@ -286,14 +288,14 @@ export function DocumentStage({
                 </span>
               </button>
             )}
-            {onOpenReview && version === 'draft' && (
+            {(onLockRequirement || onOpenReview) && version === 'draft' && (
               <button
                 type="button"
                 className="wb-btn wb-btn-sm"
-                onClick={onOpenReview}
+                onClick={onLockRequirement ?? onOpenReview}
               >
                 <Lock size={13} aria-hidden="true" />
-                <span>{locale === 'en' ? 'Review & Lock' : '去评审并锁定'}</span>
+                <span>{onLockRequirement ? (locale === 'en' ? 'Lock requirement' : '锁定需求') : (locale === 'en' ? 'Review & Lock' : '去评审并锁定')}</span>
               </button>
             )}
             {figHref && <a className="wb-btn-ai-inline" target="_blank" rel="noopener" href={figHref}>

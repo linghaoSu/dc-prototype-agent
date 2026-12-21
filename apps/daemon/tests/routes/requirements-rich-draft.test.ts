@@ -90,6 +90,9 @@ describe('requirements rich draft & metadata routes', () => {
     const status1 = (await req('GET', `/api/projects/${id}/requirements/approval`)).body as RequirementsStatusResponse;
     expect(status1.status).toBe('draft');
     expect(status1.contentSha256).toBe(createdSummary.contentSha256);
+    expect(status1.draftContent).toContain('支持在线提交审批。');
+    expect(requirementsContentSha(status1.draftContent!)).toBe(status1.contentSha256);
+    expect(createdSummary).not.toHaveProperty('draftContent');
     expect(status1.sections).toEqual([
       expect.objectContaining({ id: 'intro', title: '' }),
       expect.objectContaining({ title: '业务目标', sha: expect.stringMatching(/^[0-9a-f]{64}$/) }),

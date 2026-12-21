@@ -463,12 +463,15 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
     };
   }
 
-  async function status(ctx: RequirementsDocContext, access?: RequirementsAccess): Promise<RequirementsStatusResponse> {
+  async function status(ctx: RequirementsDocContext, access?: RequirementsAccess, includeDraft = false): Promise<RequirementsStatusResponse> {
     const reqId = reqOf(ctx);
     const view = await teamView(ctx);
     await assertExists(ctx, reqId, view);
     const [loaded, working, meta] = await Promise.all([loadVersions(ctx, reqId, view), readWorking(ctx, reqId), readMeta(ctx, reqId, view)]);
     const value = withMetaStatus(statusWith(ctx, reqId, loaded, working, access, meta?.title || requirementTitleFromDraft(reqId, working)), meta);
+    // Do not re-read the file after statusWith computes its digest. The
+    // draft can change between requests while an agent is writing sections.
+    if (includeDraft && working !== null) value.draftContent = working;
     if (meta?.feishu && !deps.multiUser && deps.readLocalFeishu && deps.localFeishuProject === ctx.projectId && !hasTeam(ctx))
       return {...value,localConfirmationOnly:true};
     return value;
@@ -854,6 +857,7 @@ export function createRequirementsDocService(deps: RequirementsDocServiceDeps) {
       openAnnotations: st.openAnnotations,
       updatedAt: times.updatedAt,
       lastConfirmed: current?.confirmed ? { version: current.version, at: current.confirmed.at, by: current.confirmed.by } : null,
+      ...(current?.confirmed ? { confirmedDigest: current.contentSha256 } : {}),
       linkedPages: links.length,
       // An archived requirement asks for no update.
       pagesNeedingUpdate: archived ? 0 : links.filter((l) => l.state === 'stale').length,

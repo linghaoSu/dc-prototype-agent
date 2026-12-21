@@ -24,6 +24,7 @@ import { sendApiError } from '../../src/http/api-errors.js';
 import { registerProjectWorkbenchRoutes } from '../../src/routes/project/workbench.js';
 import { registerShareRoutes } from '../../src/routes/share.js';
 import { createRequirementsDocService } from '../../src/services/requirements-doc/index.js';
+import { includeFigSummaries } from '../../src/services/fig-prototype/summary.js';
 import { captureWorkbenchShareSnapshot } from '../../src/services/workbench-public-share.js';
 import { createShareLink, MAX_CHECKPOINTS_PER_REQ } from '../../src/storage/workbench-store.js';
 
@@ -1035,7 +1036,7 @@ it('derives the DCE handoff and preview from the selected native FIG revision', 
 
 it('generates and edits the latest locked FIG without reading a newer draft, and keeps prior versions immutable', { timeout: 180_000 }, async () => {
   await sketchFixture(true);
-  const { projectId, requirementsDoc, reqJson } = await setupHarness();
+  const { db, projectId, requirementsDoc, reqJson } = await setupHarness();
   const ctx = { projectId, metadata: null, actor: null, workspace: null, reqId: 'tests' };
   const content = '# 模型测试\n## 模型测试列表\n## 新建测试\n- 测试任务名称：输入\n- 目标服务：选择';
   await requirementsDoc.create(ctx, { id: 'tests', title: '模型测试', content });
@@ -1074,6 +1075,11 @@ it('generates and edits the latest locked FIG without reading a newer draft, and
   expect(next.body.document.screens[1].elements).toContainEqual(expect.objectContaining({ id, text: '提交测试' }));
   expect((await reqJson('POST', two, { action: 'restore', expected: 3, revision: 2 })).status).toBe(409);
   expect((await reqJson('GET', one)).body).toMatchObject({ headRevision: 3, document: { revision: 2 } });
+  const { requirements } = await requirementsDoc.list(ctx);
+  includeFigSummaries(db, projectId, requirements);
+  const row = requirements.find(item => item.id === ctx.reqId);
+  expect(row?.confirmedDigest).toBe(v2);
+  expect(row?.fig).toEqual({ revision: 3, digest: v2, count: 3, firstScreen: next.body.document.screens[0].id });
 });
 
 it('compiles linked Feishu content without prototype files and preserves the last FIG on read failure', { timeout: 180_000 }, async () => {

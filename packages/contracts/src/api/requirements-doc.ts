@@ -490,6 +490,8 @@ export interface RequirementsStatusResponse {
   status: RequirementsDocStatus;
   /** Null when there is no working document. */
   contentSha256: string | null;
+  /** Authenticated detail reads only. Captured with contentSha256 in the same read. */
+  draftContent?: string;
   sections: RequirementsSection[];
   /** The version a draft continues from (the newest on the line), null before the first confirmation. */
   basedOn: number | null;
@@ -717,6 +719,10 @@ export interface RequirementSummary {
   updatedAt: string | null;
   /** The current confirmed version and when (the team merge on a team project; the submission locally). */
   lastConfirmed: { version: number; at: string; by: RequirementsActorRef | null } | null;
+  /** Digest of the confirmed manuscript. The working copy can differ from Feishu. */
+  confirmedDigest?: string;
+  /** The saved FIG's navigation summary, excluding state frames and editor data. */
+  fig?: { revision: number; count: number; firstScreen: string; digest: string };
   /** Pages linked to this requirement. */
   linkedPages: number;
   /** Linked pages a newer confirmed version made stale (0 for an archived requirement: it asks for no update). */

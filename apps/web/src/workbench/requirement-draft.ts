@@ -27,7 +27,7 @@ export async function readWorkbenchRequirementDraft(
   workspaceContext?: WorkspaceCollabContext | null,
 ): Promise<{ markdown: string; sections: RequirementSection[] }> {
   if (!status.contentSha256) return { markdown: '', sections: status.draftSections ?? [] };
-  const markdown = await fetchProjectFileText(projectId, status.path, {
+  const markdown = status.draftContent ?? await fetchProjectFileText(projectId, status.path, {
     cache: 'no-store',
     ...(signal ? { signal } : {}),
     ...(workspaceContext ? { workspaceContext } : {}),
@@ -54,9 +54,9 @@ export function workbenchRequirementFromStatus(
     title: status.titleI18n ?? { zh: status.title, en: status.title },
     status: status.status === 'in-review' ? 'in_review' : status.status === 'confirmed' ? 'confirmed' : 'draft',
     currentVersion: status.current,
-    feishuDocToken: status.feishuDoc?.token ?? status.feishu?.docToken ?? null,
-    feishuUrl: status.feishuDoc?.url ?? status.feishu?.url ?? null,
-    feishuTitle: status.feishuDoc?.title ?? status.feishu?.title ?? null,
+    feishuDocToken: status.feishu?.docToken ?? status.feishuDoc?.token ?? null,
+    feishuUrl: status.feishu?.url ?? status.feishuDoc?.url ?? null,
+    feishuTitle: status.feishu?.title ?? status.feishuDoc?.title ?? null,
     updatedAt: status.versions[0]?.submittedAt ?? '',
     draftSections,
     draftPrototypeData: status.draftPrototypeData ?? {},

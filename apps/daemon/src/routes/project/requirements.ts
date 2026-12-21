@@ -105,7 +105,10 @@ export function registerRequirementsDocRoutes(app: Express, ctx: RegisterRequire
 
   app.get('/api/projects/:id/requirements', handle(false, async (req, res, context, project) => {
     const level = ctx.memberLevelForRequest ? await ctx.memberLevelForRequest(req, project) : undefined;
-    return res.json(await ctx.requirementsDoc.list(context, accessOf(level)));
+    const plan = await ctx.requirementsDoc.list(context, accessOf(level));
+    const { includeFigSummaries } = await import('../../services/fig-prototype/summary.js');
+    includeFigSummaries(ctx.db, context.projectId, plan.requirements);
+    return res.json(plan);
   }, false));
 
   app.post('/api/projects/:id/requirements', handle(true, async (req, res, context) => {
@@ -137,7 +140,8 @@ export function registerRequirementsDocRoutes(app: Express, ctx: RegisterRequire
 
   app.get('/api/projects/:id/requirements/:reqId', handle(false, async (req, res, context, project) => {
     const level = ctx.memberLevelForRequest ? await ctx.memberLevelForRequest(req, project) : undefined;
-    return res.json(await ctx.requirementsDoc.status(context, accessOf(level)));
+    res.set('Cache-Control', 'private, no-store');
+    return res.json(await ctx.requirementsDoc.status(context, accessOf(level), true));
   }));
 
   app.patch('/api/projects/:id/requirements/:reqId', handle(true, async (req, res, context) => {
