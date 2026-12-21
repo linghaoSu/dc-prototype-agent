@@ -3987,6 +3987,52 @@
   color: var(--brand-ink);
 }
 
+.wb-fig-chat-target,
+.wb-fig-chat-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.wb-fig-chat-actions {
+  margin-top: 8px;
+}
+
+.wb-fig-chat-target .wb-provider-select {
+  border-radius: var(--radius-sm);
+  padding: 2px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg);
+}
+
+.wb-fig-chat-target .wb-provider-select button {
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.wb-fig-chat-target .wb-provider-select [aria-pressed='true'] {
+  background: var(--brand-surface);
+  color: var(--brand-ink);
+  font-weight: 600;
+}
+
+.wb-fig-chat-target > span {
+  min-width: 44px;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 .wb-composer-toolbar {
   display: flex;
   align-items: center;

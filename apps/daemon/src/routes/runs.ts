@@ -2260,7 +2260,9 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
       // operator the installation was never opted in.
       const rolloutAppConfig = await readAppConfig(RUNTIME_DATA_DIR);
       const rolloutPolicy = readOdNextRolloutPolicy(process.env, rolloutAppConfig);
-      const rolloutTaskType = odNextTaskTypeForProjectScenarioBinding(
+      // A FIG plan has a fixed, read-only output contract even when the
+      // project subsequently acquires a prototype scenario binding.
+      const rolloutTaskType = requestBody.figPlanner === true ? null : odNextTaskTypeForProjectScenarioBinding(
         verifiedStrategyBinding ?? verifiedScenarioBinding,
       );
       // (H4 requirement-spec runs never reach this route: `startProjectSpecRun`

@@ -88,6 +88,68 @@ test.describe('Original Sketch to interactive FIG', () => {
     test.setTimeout(T.xlong * 4);
   });
 
+  test('plans a FIG from the composer, edits the selected symbol and undoes the saved version',async({page})=>{
+    await page.addInitScript(()=>localStorage.setItem('od.workbench.prefs.v1',JSON.stringify({locale:'zh'})));
+    const project=await figProject(page,['services']);
+    const pane=page.locator('.fs-embedded');
+    const turns:string[]=[];
+    await page.route(url=>url.pathname==='/api/runs',async route=>{
+      if(route.request().method()!=='POST') return route.continue();
+      const body=route.request().postDataJSON();
+      expect(body).toMatchObject({projectId:project.id,sessionMode:'chat',figPlanner:true});
+      expect(body).not.toHaveProperty('requirementsDoc');
+      turns.push(body.currentPrompt);
+      return route.fulfill({status:202,json:{runId:'fig-turn-'+turns.length}});
+    });
+    const plans=[
+      {action:'generate'},
+      {action:'edit',changes:[{id:'deploy/submit',attributes:{text:'确认新部署'}}]},
+    ];
+    await page.route(url=>/^\/api\/runs\/fig-turn-\d+(\/events)?$/.test(url.pathname),async route=>{
+      const [,index]=route.request().url().match(/fig-turn-(\d+)/)!;
+      if(!route.request().url().includes('/events'))return route.fulfill({json:{runId:'fig-turn-'+index,status:'succeeded'}});
+      const delta=JSON.stringify({type:'text_delta',delta:JSON.stringify(plans[Number(index)-1])});
+      return route.fulfill({contentType:'text/event-stream',body:
+        'id: 1\nevent: agent\ndata: '+delta+'\n\nid: 2\nevent: end\ndata: {"status":"succeeded","code":0}\n\n'});
+    });
+    await page.goto('/projects/'+project.id+'/req/services?mode=prototype');
+    const compose=page.locator('.wb-composer-textarea');
+    const request=async(text:string)=>{
+      await compose.fill(text);
+      await expect(page.locator('.wb-composer-send')).toBeEnabled();
+      await compose.press('Control+Enter');
+    };
+    await button(pane,'从需求草稿生成 FIG').waitFor();
+    await request('根据需求创建交互原型');
+    await expect(pane).toHaveAttribute('data-fig-revision','1',{timeout:T.xlong});
+    const read=async()=>(await (await page.request.get(project.endpoint('services'))).json() as FigResponse).document!;
+    const initial=await read();
+    expect(initial.revisionInfo?.assistant).toBe(true);
+    await button(pane.locator('.fs-frame'),'新建部署').click();
+    await board(page,'deploy');
+    await page.getByRole('tab',{name:'对照',exact:true}).click();
+    await button(pane,'定位节点').click();
+    await pane.locator('[data-layer="deploy/submit"]').first().click({position:{x:10,y:10}});
+    await expect(page.locator('.wb-fig-chat-target')).toContainText('提交并部署');
+    await request('将选中的按钮文案改为确认新部署');
+    await expect(pane).toHaveAttribute('data-fig-revision','2',{timeout:T.xlong});
+    expect(turns[1]).toContain('"selected":"deploy/submit"');
+    expect(turns[1]).not.toContain('deploy/navigation');
+    const next=await read();
+    expect(next.requirement?.digest).toBe(initial.requirement?.digest);
+    const submit=next.screens.find(s=>s.id==='deploy')!.elements.find(e=>e.id==='deploy/submit')!;
+    expect(submit).toMatchObject({text:'确认新部署',action:'submit'});
+    expect(next.handoff![next.handoffIndex![submit.id]!]!.children!.at(-1)!.slots?.default).toBe(submit.text);
+    await button(page,'查看 FIG 变更').click();
+    await expect(page.locator('.fs-change').first()).toContainText('确认新部署',{timeout:T.long});
+    await button(page,'撤回本轮修改').click();
+    await expect(pane).toHaveAttribute('data-fig-revision','3',{timeout:T.xlong});
+    const restored=await read();
+    expect(restored.fileBase64===initial.fileBase64).toBe(true);
+    expect(restored.revisionInfo?.restoredFrom).toBe(1);
+    expect(await page.locator('.wb-chat-timeline').innerText()).not.toContain('"action"');
+  });
+
   test('keeps one FIG across compare and playback, links a nested field and restores its exact revision', async ({
     page,
   }) => {

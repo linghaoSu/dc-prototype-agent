@@ -66,6 +66,8 @@ export type RuntimeContext = {
   // same Codex Plugin and route itself into another OpenDesign workflow.
   // Operator-wide overrides remain owned by each runtime definition.
   disablePlugins?: boolean;
+  /** Isolated FIG planning, with no write access to a project. */
+  figPlanner?: boolean;
   /** Daemon-issued opaque native Child handles for one locked complex Run. */
   nativeBuildPackageBindings?: readonly {
     nativeAgentHandle: string;

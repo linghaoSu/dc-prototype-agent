@@ -222,6 +222,10 @@ function collectSpecs(screen: FigScreen, add: (id: string, spec: FigComponentSpe
       spec.children = e.nativePreview.controls.map((control, i) => ({
         package: '@dao-style/core',
         component: 'dao-button',
+        ...((control.action === 'activate' ? content : control.link?.label)
+          ? { slots: { default: control.action === 'activate' ? content : control.link!.label } }
+          : {}),
+        nativeEvents: ['click'],
         props: {
           type: control.action === 'activate' ? 'primary' : i === 0 ? 'ghost' : 'secondary',
           size: 'md',

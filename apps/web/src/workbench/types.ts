@@ -324,6 +324,8 @@ export interface AiChatMessage {
   checkpointId?: string;
   changeSummary?: { added: number; updated: number; removed: number; targetVersion: 'draft' | number };
   turnDiff?: TurnDiffSummary;
+  /** Reopened daemon revision. Exists only after a successful FIG write. */
+  figRevision?: number;
   feishuSynced?: boolean;
   prototypeSynced?: boolean;
   implicitMemoryNote?: string;

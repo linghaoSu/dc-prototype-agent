@@ -610,6 +610,7 @@ export interface DaemonStreamOptions {
   /** H3: start (or re-base) the page on a design-system template page. */
   designTemplate?: ChatDesignTemplateRef | null;
   /** Document-first: what this run does with the requirements document. */
+  figPlanner?: boolean;
   requirementsDoc?: ChatRequirementsDocRef | null;
   // Project-relative paths the user has staged for this turn. The
   // daemon resolves them inside the project folder, validates they
@@ -1073,6 +1074,7 @@ export async function streamViaDaemon({
   skillIds,
   designSystemId,
   designTemplate,
+  figPlanner,
   requirementsDoc,
   attachments,
   commentAttachments,
@@ -1131,6 +1133,7 @@ export async function streamViaDaemon({
     skillIds: Array.isArray(skillIds) ? skillIds : [],
     designSystemId: designSystemId ?? null,
     ...(designTemplate ? { designTemplate } : {}),
+    ...(figPlanner ? { figPlanner } : {}),
     ...(requirementsDoc ? { requirementsDoc } : {}),
     attachments: attachments ?? [],
     commentAttachments: commentAttachments ?? [],

@@ -89,7 +89,6 @@ import type { Readable } from 'node:stream';
 import { TerminalControlSequenceStripper } from './terminal-control.js';
 import { stampToolTiming } from './tool-timing.js';
 import { runtimeResumesSessionById } from './types.js';
-import type { resolveSandboxRuntimeConfig } from '../sandbox-mode.js';
 import { encodeOwnership, isolationErrorCode } from '../services/execution-isolation/index.js';
 import type { ExecutionIsolation, IsolationHandle } from '../services/execution-isolation/index.js';
 import { writeManagedProjectFileNoFollow } from '../services/execution-isolation/nofollow.js';
@@ -164,7 +163,6 @@ export interface ChatRunStartDeps {
   DESIGN_SYSTEMS_DIR: string;
   BUNDLED_PLUGINS_DIR: string;
   RUNTIME_DATA_DIR: string;
-  SANDBOX_RUNTIME: ReturnType<typeof resolveSandboxRuntimeConfig>;
   CHAT_ARTIFACT_BLOBS: ReturnType<typeof createChatArtifactBlobStore>;
   CHAT_ARTIFACT_QUOTA: ReturnType<typeof resolveChatArtifactQuota>;
   CRITIQUE_ARTIFACTS_DIR: string;
@@ -237,6 +235,7 @@ export function createChatRunStarter(deps: ChatRunStartDeps) {
     run.nativeSessionContinuePending = null;
     /** @type {Partial<ChatRequest> & { imagePaths?: string[] }} */
     chatBody = chatBody || {};
+    const figPlanner = chatBody.figPlanner === true;
     const runMemoryActor = run.actor ?? null;
     const runMemoryDataDir = deps.memoryDataDirForRunActor(runMemoryActor);
     const memoryByokProfileRef = typeof chatBody.byokProfileRef?.id === 'string'
@@ -481,6 +480,15 @@ export function createChatRunStarter(deps: ChatRunStartDeps) {
       );
     if (!def.bin)
       return failRun('AGENT_UNAVAILABLE', 'agent has no binary');
+    if (figPlanner) {
+      if (!projectId || runSessionMode !== 'chat' || strategyTaskAtStart || run.resolve ||
+        typeof currentPrompt !== 'string' || !currentPrompt.trim() || currentPrompt.length > 64000 ||
+        imagePaths?.length || attachments?.length || commentAttachments?.length || requirementsDoc ||
+        skillId || skillIds?.length || designSystemId || designTemplate || research || chatBody.taskExecutionId)
+        return failRun('BAD_REQUEST', 'FIG 对话只接受与当前需求关联的文字请求。');
+      if (def.id !== 'codex' && def.id !== 'claude')
+        return failRun('BAD_REQUEST', '请为 FIG 对话选择支持只读规划的 Codex 或 Claude。');
+    }
     // P4: a workspace that already spent its daily token budget starts no Run.
     const budgetWorkspaceId = run.workspaceScope?.workspaceId ?? null;
     if (budgetWorkspaceId) {
@@ -645,7 +653,7 @@ export function createChatRunStarter(deps: ChatRunStartDeps) {
     let cwd = null;
     let existingProjectFiles = [];
     let existingProjectFolders = [];
-    if (typeof projectId === 'string' && projectId) {
+    if (!figPlanner && typeof projectId === 'string' && projectId) {
       let chatMeta = null;
       try {
         const chatProject = getProject(deps.db, projectId);
@@ -782,7 +790,7 @@ export function createChatRunStarter(deps: ChatRunStartDeps) {
     // where its file tools should write, and the attachment list so it
     // doesn't have to guess what the user just dropped in.
     const projectRecord =
-      typeof projectId === 'string' && projectId
+      !figPlanner && typeof projectId === 'string' && projectId
         ? getProject(deps.db, projectId)
         : null;
     const effectiveRunSkillId = resolveSkillId(
@@ -806,7 +814,7 @@ export function createChatRunStarter(deps: ChatRunStartDeps) {
         : null;
     const isolationPrepare = deps.executionIsolation.prepare({
       actor: run.actor ?? null,
-      projectId: typeof projectId === 'string' ? projectId : null,
+      projectId: !figPlanner && typeof projectId === 'string' ? projectId : null,
       // F14g: the combine scratch tree sits under the user's run-tmp (already mounted); the subject is the clone's.
       projectDir: run.resolve && typeof run.resolve.cloneRoot === 'string' ? run.resolve.cloneRoot : (cwd ?? null),
       projectKind: !projectRecord ? null : isGitLabBacked(projectRecord.metadata) ? 'gitlab' : importedBaseDirForIsolation ? 'imported' : 'managed',
@@ -998,7 +1006,7 @@ export function createChatRunStarter(deps: ChatRunStartDeps) {
     // absolute-path fallback in the skill preamble actually in-cwd for
     // no-project runs (packaged daemons / service launches do not start
     // their working directory from the workspace root).
-    const effectiveCwd = cwd ?? deps.PROJECT_ROOT;
+    let effectiveCwd = cwd ?? deps.PROJECT_ROOT;
     // Codex app-server stores cwd inside its durable thread. A resumed thread
     // ignores the cwd repeated on `thread/resume`, so the resume identity must
     // describe the path Codex actually saw, not the daemon-host path. This also
@@ -1115,7 +1123,7 @@ export function createChatRunStarter(deps: ChatRunStartDeps) {
     // keep working memory across turns. Decide once per run; reuse for the
     // prompt-composition skipTranscript choice, the buildArgs flags, and the
     // create-turn persistence below.
-    const agentSupportsSessionResume = runtimeResumesSessionById(def);
+    const agentSupportsSessionResume = !figPlanner && runtimeResumesSessionById(def);
     // Capture-style adapters (codex) mint their OWN session id and report it on
     // the stream; the daemon captures it here and persists THAT as the resume
     // handle instead of `agentResumeCtx.newSessionId` (which such CLIs ignore).
@@ -1543,7 +1551,11 @@ export function createChatRunStarter(deps: ChatRunStartDeps) {
           odNextTaskInputSnapshot?.requestInputText ?? '',
         ].filter(Boolean).join('\n\n---\n\n')
       : '';
-    const composedResult = strategyTaskAtStart
+    // FIG uses a distinct JSON contract. No prior file editing session,
+    // project mount, artifact directives, or project tool token is inherited.
+    const composedResult = figPlanner
+      ? { composedPrompt: currentPrompt!, clientInstructionPrompt: '', instructionPrompt: '' }
+      : strategyTaskAtStart
       ? {
           composedPrompt: persistedStrategyFinalText!,
           clientInstructionPrompt: '',
@@ -2354,7 +2366,7 @@ export function createChatRunStarter(deps: ChatRunStartDeps) {
     // An isolated agent cannot open the host paths the prompt was composed with;
     // name its subject paths instead (the staged skill copy stands in for the
     // absolute skill root). OD Next reuses its exact durable text.
-    if (deps.executionIsolation.kind !== 'process' && !strategyTaskAtStart) {
+    if (deps.executionIsolation.kind !== 'process' && !strategyTaskAtStart && !figPlanner) {
       const subjectPath = (hostPath: string) => { try { return deps.executionIsolation.mapPath(isolationHandle, hostPath); } catch { return null; } };
       const pairs: Array<[string, string]> = [];
       const subjectCwd = subjectPath(effectiveCwd);
@@ -2366,6 +2378,7 @@ export function createChatRunStarter(deps: ChatRunStartDeps) {
       composed = rewritePromptHostPaths(composed, pairs);
     }
     const runTmp = deps.executionIsolation.runTmpDir(isolationHandle, run.id);
+    if (figPlanner) effectiveCwd = runTmp.host;
     // Host → subject path projection for every path the CHILD consumes.
     const sp = (hostPath: string): string => deps.executionIsolation.mapPath(isolationHandle, hostPath);
     // F13c S5 — prompt images the subject cannot map (daemon `uploads/`,
@@ -2534,7 +2547,7 @@ export function createChatRunStarter(deps: ChatRunStartDeps) {
       args = def.buildArgs(
         composed,
         subjectPromptImagePaths.map(sp),
-        extraAllowedDirs.map(sp),
+        figPlanner ? [] : extraAllowedDirs.map(sp),
         agentOptions,
         {
           cwd: sp(effectiveCwd),
@@ -2542,7 +2555,8 @@ export function createChatRunStarter(deps: ChatRunStartDeps) {
           promptFilePath: promptFile ? sp(promptFile.path) : undefined,
           resumeSessionId: agentResumePromptPolicy.resumeSessionId,
           newSessionId: agentResumeCtx.newSessionId,
-          disablePlugins:
+          figPlanner,
+          disablePlugins: figPlanner ||
             def.id === 'codex'
             && run.externalPluginAnalytics?.externalPluginId
               === OPEN_DESIGN_PLUGIN_ID,
@@ -4397,7 +4411,7 @@ export function createChatRunStarter(deps: ChatRunStartDeps) {
         model: safeModel,
         reasoning: safeReasoning,
         serviceTier: safeServiceTier,
-        sandboxMode: codexResolvedSandboxMode(),
+        sandboxMode: figPlanner ? 'read-only' : codexResolvedSandboxMode(),
         manageThreadVisibility: true,
         // This handle came from our captured agent_sessions record (or a
         // same-run daemon continuation), never from the public chat payload.

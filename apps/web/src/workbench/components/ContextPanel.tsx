@@ -219,7 +219,9 @@ export interface ContextPanelProps {
   currentDraftSections?: readonly RequirementSection[];
   agentProvider: AgentProviderId;
   onAgentProviderChange: (provider: AgentProviderId) => void;
-  onSendMessage: (text: string) => void;
+  onSendMessage: (text: string, options?:{modeOverride?:'design'|'author'}) => void;
+  figChat?: { compare:boolean; target:string; reference:string; selected:boolean; revision:number; busy:boolean;
+    clear:()=>void; diff:()=>void; undo:(revision:number)=>Promise<void> };
   onRollback: (checkpointId: string) => void;
   onOpenSketch?: () => void;
   sketchSummary?: string | null;
@@ -304,6 +306,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
   agentProvider,
   onAgentProviderChange,
   onSendMessage,
+  figChat,
   onRollback,
   onOpenSketch,
   sketchSummary = null,
@@ -411,10 +414,15 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
   const totalSelected = validSelectedPinIds.length + validSelectedCommentIds.length;
   const allOpenSelected = totalOpenVisible > 0 && totalSelected === totalOpenVisible;
 
+  const [editDocument, setEditDocument]=useState(false);
+  const [undoing,setUndoing]=useState(false);
+  const targetingFig=!!figChat&&(!figChat.compare||!editDocument);
+  const pickPlanner=targetingFig && agentProvider!=='codex' && agentProvider!=='claude';
+  const send=(value:string)=>figChat?onSendMessage(value,{modeOverride:targetingFig?'design':'author'}):onSendMessage(value);
   const handleSendComposer = () => {
     const trimmed = composerText.trim();
-    if (!trimmed || isSending || onSwitchToDraft) return;
-    onSendMessage(trimmed);
+    if (!trimmed || isSending || onSwitchToDraft || pickPlanner || undoing || (targetingFig && figChat?.busy)) return;
+    send(trimmed);
     setComposerText('');
   };
 
@@ -507,7 +515,13 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
             </div>
           )}
 
-          {references.length > 0 && (
+          {targetingFig && figChat && <div className="wb-smart-refs">
+            <div className="wb-smart-refs-head">
+              <span className="wb-smart-refs-title">DCE6 · Sketch</span>
+              <span className="wb-muted">{figChat.reference}</span>
+            </div>
+          </div>}
+          {!targetingFig && references.length > 0 && (
             <details className="wb-smart-refs" aria-label={locale === 'en' ? 'Smart Prototype References' : '智能原型参考'}>
               <summary className="wb-smart-refs-head">
                 <span className="wb-smart-refs-title">
@@ -643,12 +657,12 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
             {messages.length === 0 ? (
               <div className="wb-empty-state wb-empty-state--compact">
                 <p className="wb-empty-title">
-                  {liveDraft
+                  {targetingFig ? (locale==='en'?'Edit the interactive FIG':'修改交互原型 FIG') : liveDraft
                     ? (locale === 'en' ? 'Work on the project draft' : '对话协作修改项目草稿')
                     : (locale === 'en' ? 'Iterate directly on Feishu draft & prototype' : '直接对话修改飞书草稿并同步原型')}
                 </p>
                 <p className="wb-empty-desc">
-                  {liveDraft
+                  {targetingFig ? (locale==='en'?'Describe an edit or select an instance using Locate. Edits create a FIG revision.':'可直接描述改动，也能用「定位」选中组件。每次修改会保存一个 FIG 版本。') : liveDraft
                     ? (locale === 'en' ? 'A checkpoint is saved before the agent runs.' : '代理执行前会保存草稿检查点。')
                     : (locale === 'en' ? 'Every turn writes directly to draft with an automatic checkpoint rollback.'
                       : '每轮对话自动写入飞书草稿并同步原型，支持随时一键回滚检查点。')}
@@ -745,7 +759,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                               questions={parsedForm.questions}
                               locale={locale}
                               disabled={Boolean(isSending || onSwitchToDraft)}
-                              onSubmit={(answerText) => onSendMessage(answerText)}
+                              onSubmit={send}
                             />
                           )}
                           {parsedForm?.afterText && (
@@ -762,6 +776,17 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                       <p className="wb-chat-msg-text">{msg.text}</p>
                     )}
 
+                    {figChat && msg.figRevision && msg.figRevision>1 && figChat.revision===msg.figRevision && !onSwitchToDraft && (
+                      <div className="wb-fig-chat-actions" data-fig-revision={msg.figRevision}>
+                        <button type="button" className="wb-btn wb-btn--xs" onClick={figChat.diff}>
+                          {locale==='en'?'View FIG changes':'查看 FIG 变更'}
+                        </button>
+                        <button type="button" className="wb-btn wb-btn--xs" disabled={isSending||undoing}
+                          onClick={()=>{setUndoing(true);void figChat.undo(msg.figRevision!).finally(()=>setUndoing(false))}}>
+                          {locale==='en'?'Undo this edit':'撤回本轮修改'}
+                        </button>
+                      </div>
+                    )}
                     {hasReceipt && (
                       <div className="wb-exec-receipt" data-checkpoint-id={msg.checkpointId}>
                         <div className="wb-exec-receipt-info">
@@ -886,9 +911,24 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
               </button>
             </footer>
           ) : <footer className="wb-composer">
+            {figChat && (
+              <div className="wb-fig-chat-target">
+                <div className="wb-provider-select" role="group" aria-label={locale==='en'?'Edit target':'修改对象'}>
+                  <button type="button" aria-pressed={targetingFig} disabled={isSending} onClick={()=>setEditDocument(false)}>
+                    {locale==='en'?'Prototype':'原型'} FIG{figChat.revision?' v'+figChat.revision:''}
+                  </button>
+                  {figChat.compare && <button type="button" aria-pressed={!targetingFig} disabled={isSending} onClick={()=>setEditDocument(true)}>
+                    {locale==='en'?'Requirement':'文档'}
+                  </button>}
+                </div>
+                {targetingFig && <span title={figChat.target}>{figChat.target}</span>}
+                {targetingFig && figChat.selected && <button type="button" className="wb-btn wb-btn--xs" onClick={figChat.clear}
+                  aria-label={locale==='en'?'Clear instance selection':'取消选中组件'}>×</button>}
+              </div>
+            )}
             <div className="wb-composer-toolbar">
               <div className="wb-provider-select" role="group" aria-label={locale === 'en' ? 'Agent Provider' : '选择协作模型'}>
-                {AGENT_PROVIDERS.map((provider) => (
+                {AGENT_PROVIDERS.filter(p=>!targetingFig||p.id==='codex'||p.id==='claude').map((provider) => (
                   <button
                     key={provider.id}
                     type="button"
@@ -903,7 +943,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                 ))}
               </div>
 
-              {onOpenSketch && (
+              {!targetingFig && onOpenSketch && (
                 <button
                   type="button"
                   className="wb-btn wb-btn--ghost wb-btn--xs"
@@ -914,12 +954,13 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
               )}
             </div>
 
-            {sketchSummary && (
+            {!targetingFig && sketchSummary && (
               <div className="wb-composer-attachment">
                 <span>{sketchSummary}</span>
               </div>
             )}
 
+            {pickPlanner && <span className="wb-muted">{locale==='en'?'Choose Codex or Claude for read-only FIG planning.':'请选择 Codex 或 Claude 生成 FIG 修改方案。'}</span>}
             <div className="wb-composer-input-row">
               <textarea
                 className="wb-textarea wb-composer-textarea"
@@ -933,7 +974,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                   }
                 }}
                 placeholder={
-                  liveDraft
+                  targetingFig ? (locale==='en'?'Generate the prototype or edit this FIG…':'按需求生成原型，或描述当前 FIG 的修改…') : liveDraft
                     ? (locale === 'en' ? 'Describe requirement or prototype changes…' : '输入需求或原型修改指令…')
                     : (locale === 'en' ? 'Describe requirement or prototype changes (auto-writes to draft)…'
                       : '输入需求或原型修改指令（直接写入草稿并同步原型，无需手动确认）…')
@@ -942,7 +983,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
               <button
                 type="button"
                 className="wb-btn wb-btn--primary wb-composer-send"
-                disabled={!composerText.trim() || isSending}
+                disabled={!composerText.trim() || isSending || pickPlanner || undoing || (targetingFig && figChat?.busy)}
                 aria-keyshortcuts="Control+Enter Meta+Enter"
                 onClick={handleSendComposer}
               >

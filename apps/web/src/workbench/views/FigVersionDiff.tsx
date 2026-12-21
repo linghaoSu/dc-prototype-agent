@@ -28,6 +28,28 @@ const attributes: Record<string, string> = {
   variant: '派生组件',
   libraryRevision: '组件库版本',
 };
+function changeLabel(key: string, zh: boolean) {
+  if (!zh) return key;
+  return key
+    .split('.')
+    .map((k, i, segments) => {
+      if (i > 0 && segments[i - 1] === 'children') return String(Number(k) + 1);
+      return (
+        (
+          {
+            children: '子组件',
+            slots: '插槽',
+            default: '默认',
+            nativeEvents: '点击事件',
+            events: '事件',
+          } as Record<string, string>
+        )[k] ??
+        attributes[k] ??
+        k
+      );
+    })
+    .join(' / ');
+}
 const actions: Record<string, string> = {
   generate: '需求生成',
   link: '文档关联',
@@ -72,7 +94,11 @@ export function FigVersionDiff({
         <>
           <small>
             {info &&
-              [zh ? (actions[info.action] ?? info.action) : info.action, info.author]
+              [
+                info.assistant ? 'AI' : undefined,
+                zh ? (actions[info.action] ?? info.action) : info.action,
+                info.author,
+              ]
                 .filter(Boolean)
                 .join(' · ')}{' '}
             {new Date(doc.createdAt).toLocaleString(zh ? 'zh-CN' : 'en')}
@@ -143,7 +169,7 @@ export function FigVersionDiff({
                       </button>
                       {row.properties.map((p) => (
                         <div key={p.property}>
-                          <span>{zh ? (attributes[p.property] ?? p.property) : p.property}</span>
+                          <span>{changeLabel(p.property, zh)}</span>
                           {p.before !== undefined && <del>{p.before}</del>}
                           {p.after !== undefined && <ins>{p.after}</ins>}
                         </div>

@@ -4,12 +4,14 @@ import { DESIGN_LOOM_PRODUCT } from '@open-design/release';
 const CLI = DESIGN_LOOM_PRODUCT.cliName;
 
 const HELP = `Usage
+  ${CLI} workbench fig ai --project <id> --requirement <reqId> --prompt-file <path|-> [--source feishu|draft] [--screen <id>] [--node <id>] [--agent codex|claude]
   ${CLI} workbench fig diff --project <id> --requirement <reqId> --from <revision> --to <revision>
   ${CLI} workbench fig source --project <id> --requirement <reqId> [--source feishu|draft]
   ${CLI} workbench fig show --project <id> --requirement <reqId> [--screen <file>] [--revision <n> | --source-hash <sha256>]
   ${CLI} workbench fig save --project <id> --requirement <reqId> [--screen <file>] --request-file <path|->
     First page capture with --screen: {"action":"capture","expected":0,"screen":<FigScreen>}
-    Generate with the bundled DCE6 library: {"action":"generate","expected":0,"source":"feishu"}
+    Generate with the configured DCE6 library: {"action":"generate","expected":0,"source":"feishu"}
+    Refresh one board and verify the others are unchanged: {"action":"generate","expected":1,"source":"draft","onlyScreen":"<id>"}
     Link a document block: {"action":"link","expected":1,"link":{"section":"<id>","block":{"granularity":"subheading","id":"<id>::b1"},"screen":"<screen>","node":"<id>"}}
     Omit block for a whole section. Set remove=true on the request to unlink.
     Upgrade bound layers to document.library.available: {"action":"upgrade","expected":1,"libraryRevision":"<available>"}
@@ -52,6 +54,8 @@ Exit codes
 
 const OPTIONS = {
   project: { type: 'string' },
+  node: { type: 'string' },
+  agent: { type: 'string' },
   requirement: { type: 'string' },
   screen: { type: 'string' },
   limit: { type: 'string' },
@@ -87,6 +91,7 @@ const TICKETS = `${PROJECT}/dev-tickets`;
 const FEISHU_BOT = `${PROJECT}/feishu-bot`;
 
 const OPERATIONS = new Map<string, Operation>([
+  ['fig ai', { method: 'POST', path: `${PROJECT}/requirements/:requirement/fig`, query:{screen:'screen',source:'source'} }],
   ['fig diff', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig/diff`, query: {from:'from',to:'to'} }],
   ['fig source', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig/source`, query: { source: 'source' } }],
   ['fig show', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig`, query: { revision: 'revision', screen: 'screen', 'source-hash': 'sourceHash' } }],
@@ -195,7 +200,17 @@ export async function runWorkbenchCli(args: string[], deps: WorkbenchCliDeps): P
 
   const requestFile = values['request-file'] ?? values['prompt-file'];
   let body: string | undefined;
-  if (requestFile !== undefined) {
+  const ai=group==='fig' && verb==='ai';
+  if(!ai && (values.agent!==undefined || values.node!==undefined))return usage('Use --agent and --node only with fig ai.');
+  let figPrompt='';
+  if(ai){
+    if(!values['prompt-file']||values['request-file']!==undefined)return usage('Use --prompt-file <path|-> for a FIG request.');
+    if(values.source!==undefined&&values.source!=='feishu'&&values.source!=='draft')return usage('Choose feishu or draft.');
+    if(values.agent!==undefined && values.agent!=='codex' && values.agent!=='claude')return usage('Choose codex or claude.');
+    if(values.node!==undefined&&(!values.screen?.trim()||!values.node.trim()))return usage('Provide --screen <id> with --node <id>.');
+    try {figPrompt=(await deps.readRequestFile(values['prompt-file'])).trim()}catch{return usage('Could not read --prompt-file.')}
+    if(!figPrompt||figPrompt.length>16000)return usage('Supply a FIG request of 1 to 16000 characters.');
+  }else if (requestFile !== undefined) {
     if (!operation.body) return usage('This operation does not take --request-file.');
     try {
       const contents = await deps.readRequestFile(requestFile);
@@ -228,7 +243,15 @@ export async function runWorkbenchCli(args: string[], deps: WorkbenchCliDeps): P
   try {
     const base = (await deps.baseUrl(values)).replace(/\/$/u, '');
     const search = query.toString();
-    response = await (deps.fetch ?? fetch)(base + endpoint + (search ? `?${search}` : ''), {
+    if(ai){
+      const {planAndSaveFig}=await import('./fig-ai.js');
+      response=await planAndSaveFig({
+        fetch:deps.fetch??fetch,base,endpoint,headers,project:values.project!.trim(),prompt:figPrompt,agent:values.agent??'codex',
+        ...(values.source==='feishu'||values.source==='draft'?{source:values.source}:{}),
+        ...(values.screen?{screen:values.screen}:{}),
+        ...(values.node?{node:values.node}:{}),
+      });
+    }else response = await (deps.fetch ?? fetch)(base + endpoint + (search ? `?${search}` : ''), {
       method: operation.method,
       headers,
       ...(body !== undefined ? { body } : {}),

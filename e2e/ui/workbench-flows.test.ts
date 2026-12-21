@@ -1447,7 +1447,10 @@ test('saves Intake drafts, retries a Feishu write, and sends a design run for co
   await expect(page).toHaveURL(/\?mode=prototype/u);
   const generated = generation.postDataJSON();
   const generatedReqId = writes.at(-1)?.split('/').at(-1);
-  expect(generated).toMatchObject({ projectId, requirementsDoc: { mode: 'design', reqId: generatedReqId, version: 'draft' } });
+  expect(generated).toMatchObject({ projectId, figPlanner: true, sessionMode: 'chat' });
+  expect(generated).not.toHaveProperty('requirementsDoc');
+  expect(generated.currentPrompt).toContain('"action":"generate"');
+  expect(generated.currentPrompt).not.toContain('data-od-section');
   expect(generated.currentPrompt).toContain(idea);
   expect(writes).toHaveLength(3);
   expect(writes[2]).not.toBe(writes[0]);

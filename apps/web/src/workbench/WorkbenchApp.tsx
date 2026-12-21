@@ -80,6 +80,7 @@ import { useWorkbenchFeishuComments } from './use-feishu-comments';
 import { sectionsFromMarkdown } from './requirement-draft';
 import { splitSectionIntoSubblocks } from './components/subblocks';
 import { useWorkbenchFig } from './views/useWorkbenchFig';
+import { runFigConversation, figTarget, figReference } from './views/fig-conversation';
 import { LivePrototypeStage } from './components/LivePrototypeStage';
 import { LiveWorkbenchDesignSystems } from './components/LiveWorkbenchSettings';
 import { WorkbenchShell, type WorkbenchBreadcrumb } from './components/WorkbenchShell';
@@ -188,6 +189,7 @@ import {
   bootstrapProjectRoute,
   createProject,
   listMessages,
+  saveMessage,
   listProjects,
 } from '../state/projects';
 import {
@@ -1352,6 +1354,7 @@ function WorkbenchSurface({
     draft:liveVersion==='draft',screen:requirementRoute?.screenId,diff:diffViewEnabled,
   });
   const activeReq = fig.active;
+  useEffect(()=>()=>{activeRunAbortRef.current?.abort()},[fig.key]);
   function clearFigHighlight(){
     fig.selectAnchor();
     setHighlightedDocSectionId(null);
@@ -1395,6 +1398,8 @@ function WorkbenchSurface({
               id: message.id, role: message.role,
               author: message.role === 'user' ? (isZh ? '我' : 'You') : `${DESIGN_LOOM_PRODUCT.name} AI`,
               text: message.content,
+              ...(message.role==='assistant' && /_fig_v\d+$/.test(message.id)
+                ? {figRevision:Number(message.id.split('_fig_v').at(-1))} : {}),
               createdAt: typeof message.createdAt === 'number' ? new Date(message.createdAt).toLocaleString(locale) : '',
             }];
           }),
@@ -1856,6 +1861,7 @@ function WorkbenchSurface({
       resolveItemsOnSuccess?: { pinIds: string[]; commentIds: string[] },
       attachmentPaths?: string[],
       modeOverride?: 'author' | 'design',
+      generateAll = false,
     ) => {
       if (!currentDetail || currentDetail.item.projectId !== activeReq.projectId || currentDetail.item.id !== activeReq.id) return;
       if (route.page !== 'requirement' || route.version !== 'draft') {
@@ -1878,13 +1884,7 @@ function WorkbenchSurface({
         (m) => m.projectId === targetProjectId,
       );
       const memoryContext = buildProjectMemoryPromptContext(activeProjectMemories, disabledIds, locale);
-      const anchorContract =
-        mode === 'design'
-          ? isZh
-            ? '【原型语义锚点规范】请为每个核心 UI 区块添加 `data-od-section="<需求章节ID或标题>"`，为交互态/空态/错误态/弹窗容器添加 `data-od-state="<状态名>"`，以便图文对照模式精准高亮与关键帧展开。'
-            : '[Prototype Anchor Contract] Add `data-od-section="<sectionId>"` on key UI blocks and `data-od-state="<state>"` on interactive/empty/error/modal states for exact compare linkage and keyframe expansion.'
-          : '';
-      const effectivePrompt = [memoryContext, anchorContract, promptText].filter(Boolean).join('\n\n');
+      const effectivePrompt = [memoryContext, promptText].filter(Boolean).join('\n\n');
       const priorMessages = chatByReq[activeChatKey] ?? [];
       const assistantMsgId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}_live`;
 
@@ -1897,7 +1897,9 @@ function WorkbenchSurface({
             id: assistantMsgId,
             role: 'assistant',
             author: `${DESIGN_LOOM_PRODUCT.name} AI (${targetAgent})`,
-            text: isZh ? '正在连接后台代理执行…' : 'Connecting to daemon agent...',
+            text: mode==='design'
+              ? (isZh?'正在核对需求与 FIG 组件…':'Checking the requirement and FIG instances…')
+              : (isZh ? '正在连接后台代理执行…' : 'Connecting to daemon agent...'),
             createdAt: new Date().toISOString().slice(0, 10),
           },
         ],
@@ -1905,6 +1907,39 @@ function WorkbenchSurface({
 
       void (async () => {
         try {
+          if (mode === 'design') {
+            const signal=controller.signal;
+            const updateMessage=(patch:Partial<AiChatMessage>)=>setChatByReq(previous=>({
+              ...previous,[activeChatKey]:(previous[activeChatKey]??[]).map(msg=>msg.id===assistantMsgId?{...msg,...patch}:msg),
+            }));
+            let conversationId=conversationIdByRequirement.current[activeChatKey];
+            if(!conversationId){
+              const response=await getWorkbenchRequirementConversation(targetProjectId,targetReq.id,{create:true,workspaceContext:projectWorkspaceContext,signal});
+              if(response.conversationId) conversationIdByRequirement.current[activeChatKey]=conversationId=response.conversationId;
+            }
+            if(signal.aborted)return;
+            const started=Date.now();
+            const answer=await runFigConversation(fig,{
+              projectId:targetProjectId,reqId:targetReq.id,agentProvider:targetAgent,
+              workspaceContext:projectWorkspaceContext,signal,locale,prompt:promptText,priorMessages,
+            },generateAll,()=>updateMessage({text:isZh?'正在保存并重新打开 FIG…':'Saving and reopening the FIG…'}));
+            if(signal.aborted)return;
+            updateMessage(answer);
+            if(answer.figRevision){
+              if(route.mode==='document')navigate({...route,mode:'prototype',contextTab:'ai'});
+              if(answer.figRevision>1)setDiffViewEnabled(true);
+              pushNotice('success',answer.text);
+            }
+            if(conversationId){
+              const options={workspaceContext:projectWorkspaceContext,createOnly:true};
+              const saved=await Promise.all([
+                saveMessage(targetProjectId,conversationId,{id:assistantMsgId+'_user',role:'user',content:promptText,createdAt:started},options),
+                saveMessage(targetProjectId,conversationId,{id:assistantMsgId+(answer.figRevision?'_fig_v'+answer.figRevision:''),role:'assistant',content:answer.text,createdAt:Date.now()},options),
+              ]);
+              if(!signal.aborted && saved.includes(null))pushNotice('warning',isZh?'本轮对话记录未完整保存。':'The chat log was not fully saved.');
+            }
+            return;
+          }
           const startingDraft = await readWorkbenchRequirementDraft(targetProjectId, originalStatus, controller.signal, projectWorkspaceContext);
           if (controller.signal.aborted) return;
           const { checkpoint } = await createWorkbenchCheckpoint(targetProjectId, targetReq.id, {
@@ -1989,7 +2024,6 @@ function WorkbenchSurface({
             feishuSynced = syncOutcome === 'synced';
           }
           if (controller.signal.aborted) return;
-          if (mode === 'design') refreshLivePrototypes(targetProjectId);
           setRequirementRefresh((value) => value + 1);
           setChatByReq((prev) => ({
             ...prev,
@@ -1998,7 +2032,7 @@ function WorkbenchSurface({
               text: finalText || (isZh ? '后台代理已完成执行。' : 'Daemon agent completed.'),
               checkpointId: checkpoint.id,
               feishuSynced,
-              prototypeSynced: mode === 'design',
+              prototypeSynced: false,
               ...(computedTurnDiff
                 ? {
                     changeSummary: {
@@ -2030,9 +2064,7 @@ function WorkbenchSurface({
           if (!feishuSynced) {
             pushNotice('success', draftChanged
               ? (isZh ? '草稿已更新，修改前的检查点已保存' : 'Draft updated and previous checkpoint saved')
-              : mode === 'design'
-                ? (isZh ? '原型生成任务已完成' : 'Prototype generation completed')
-                : (isZh ? '代理已完成，草稿内容未变更' : 'Agent completed with no draft changes'));
+              : (isZh ? '代理已完成，草稿内容未变更' : 'Agent completed with no draft changes'));
           }
         } catch (err) {
           if (controller.signal.aborted) return;
@@ -2057,7 +2089,7 @@ function WorkbenchSurface({
         }
       })();
     },
-    [activeReq, activeAgent, activeChatKey, chatByReq, disabledMemoryIdsByProject, isZh, route, locale, currentDetail, memories, projectWorkspaceContext, pushNotice, refreshFeishuComments, refreshLivePrototypes, remoteMemories, skipRemoteHydration, syncLiveDraftToFeishu],
+    [fig, navigate, activeReq, activeAgent, activeChatKey, chatByReq, disabledMemoryIdsByProject, isZh, route, locale, currentDetail, memories, projectWorkspaceContext, pushNotice, refreshFeishuComments, refreshLivePrototypes, remoteMemories, skipRemoteHydration, syncLiveDraftToFeishu],
   );
 
   useEffect(() => {
@@ -2068,10 +2100,10 @@ function WorkbenchSurface({
       intakeGeneration.current = null;
       return;
     }
-    if (!currentDetail) return;
+    if (!currentDetail || fig.loading || fig.loadingSource) return;
     intakeGeneration.current = null;
-    dispatchLiveAiRun(pending.prompt, isZh ? '生成草稿原型前' : 'Before generating the draft prototype', undefined, pending.attachmentPaths);
-  }, [currentDetail, dispatchLiveAiRun, isZh, route]);
+    dispatchLiveAiRun(pending.prompt, isZh ? '生成草稿原型前' : 'Before generating the draft prototype', undefined, pending.attachmentPaths,'design',true);
+  }, [currentDetail, dispatchLiveAiRun, fig.loading, fig.loadingSource, isZh, route]);
 
   const handleSendAiMessage = useCallback(
     (text: string, options?: { modeOverride?: 'author' | 'design' }) => {
@@ -3904,6 +3936,7 @@ function WorkbenchSurface({
                         undefined,
                         undefined,
                         'design',
+                        true,
                       );
                       return;
                     }
@@ -4206,6 +4239,20 @@ function WorkbenchSurface({
                 onAgentProviderChange={setActiveAgent}
                 onSendMessage={handleSendAiMessage}
                 isSending={isSending}
+                {...(!skipRemoteHydration && (activeMode==='prototype'||activeMode==='compare') ? {figChat:{
+                  compare:activeMode==='compare',target:figTarget(fig,isZh),selected:!!fig.selected?.node,
+                  reference:figReference(fig,isZh),
+                  revision:fig.doc?.revision??0,busy:fig.loading||fig.loadingSource,
+                  clear:()=>{clearFigHighlight();if(fig.screen)fig.open('预览',{screen:fig.screen})},
+                  diff:()=>{if(fig.doc)fig.comparison.select(fig.doc.revision-1);setDiffViewEnabled(true)},
+                  undo:async (revision:number)=>{
+                    if(isSending||revision<2||fig.doc?.revision!==revision)return;
+                    try{
+                      const restored=await fig.save({action:'restore',expected:revision,revision:revision-1});
+                      pushNotice('success',isZh?'已撤回本轮修改，保存为 FIG v'+restored.revision:'Undone as FIG v'+restored.revision);
+                    }catch(error){pushNotice('warning',String(error));void fig.reload()}
+                  },
+                }}:{})}
                 {...(activeVersion === 'draft' ? {} : { onSwitchToDraft: () => navigate({ ...route, version: 'draft', contextTab: 'ai' }) })}
                 onRollback={handleRollback}
                 onOpenSketch={() => setSketchModalOpen(true)}

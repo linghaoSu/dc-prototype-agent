@@ -400,9 +400,9 @@ function Studio({
     if (e.target) go(e.target);
     if (e.action === 'submit') message('已提交 · 模拟操作');
   }
-  const generate = (source: 'draft' | 'feishu') => {
+  const generate = (source: 'draft' | 'feishu',onlyScreen?:string) => {
     const expectedDigest=source==='feishu'?embed?.feishuDigest:embed?.draftDigest;
-    return request({ action: 'generate', source, expected: doc?.revision ?? 0, expectedDigest });
+    return request({ action: 'generate', source, expected: doc?.revision ?? 0, expectedDigest, ...(onlyScreen?{onlyScreen}:{}) });
   };
   const sources = (
     <>
@@ -575,6 +575,14 @@ function Studio({
                           : doc.library.incompatible.length
                             ? '组件待核对 · ' + doc.library.incompatible.length
                             : '升级 DCE6 · ' + doc.library.available}
+                      </button>
+                    )}
+                    {screen && (data?.linked||embed?.hasDraft||!embed) && (
+                      <button disabled={busy||embed?.loadingSource} onClick={()=>{
+                        const source=data?.linked&&(embed?.feishuDigest||!embed?.hasDraft)?'feishu':'draft';
+                        void generate(source,screen.id);
+                      }}>
+                        仅更新当前画板
                       </button>
                     )}
                     {sources}

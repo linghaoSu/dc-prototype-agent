@@ -101,3 +101,26 @@ it('separates DOM listeners from declared component events', () => {
     expect(spec.events).toBeUndefined();
   }
 });
+
+it('exports the current footer labels and clicks from the FIG into the corresponding button slots', () => {
+  const box = { x: 0, y: 0, width: 120, height: 32 };
+  const e = element('footer', 'extend/step-layout', {
+    text: 'Deploy now',
+    nativePreview: {
+      svg: '',
+      controls: [
+        { action: 'navigate', ...box, link: { label: 'Cancel', target: 'private-target' } },
+        { action: 'navigate', ...box, link: { label: 'View YAML', command: 'yaml' } },
+        { action: 'activate', ...box },
+      ],
+    },
+  });
+  const { handoff } = projectHandoff([page('example', e)]);
+  const children = handoff[0]!.children!;
+  expect(children.map((c) => [c.props.type, c.slots?.default, c.nativeEvents])).toEqual([
+    ['ghost', 'Cancel', ['click']],
+    ['secondary', 'View YAML', ['click']],
+    ['primary', 'Deploy now', ['click']],
+  ]);
+  expect(JSON.stringify(handoff)).not.toContain('private-target');
+});

@@ -1080,6 +1080,30 @@ it('compiles linked Feishu content without prototype files and preserves the las
   const unlinked = await reqJson('POST',url,{action:'link',expected:6,link,remove:true});
   expect(unlinked.body.document.requirement.links).not.toContainEqual(expect.objectContaining(link));
   expect((await reqJson('GET',url+'?revision=6')).body.document.requirement.links[0]).toMatchObject(link);
+  const plan = (scope:Record<string,string>, value:unknown, expected=7) =>
+    reqJson('POST',url,{action:'assistant',expected,scope:{source:'feishu',...scope},plan:JSON.stringify(value)});
+  const scope={screen:'新建测试',node:id};
+  const rename={action:'edit', changes:[{id,attributes:{text:'验证任务'}}]};
+  expect((await plan(scope,{action:'generate'})).status).toBe(422);
+  expect((await plan(scope,{action:'clarify',question:'哪个按钮？'})).status).toBe(422);
+  expect((await plan({...scope,screen:'模型测试列表'},rename)).status).toBe(422);
+  expect((await plan(scope,{...rename,changes:[{id,attributes:{text:'测试',action:'delete'}}]})).status).toBe(422);
+  expect((await plan(scope,rename,6)).status).toBe(409);
+  expect((await reqJson('GET',url)).body.document.revision).toBe(7);
+  const saved=(await plan(scope,rename)).body.document;
+  expect(saved).toMatchObject({revision:8,revisionInfo:{action:'edit',assistant:true}});
+  expect(saved.screens[1].elements).toContainEqual(expect.objectContaining({id,text:'验证任务'}));
+  expect(saved.requirement.digest).toBe(read.body.digest);
+  expect((await plan(scope,rename,8)).status).toBe(422);
+  expect((await reqJson('POST',url,{action:'restore',expected:8,revision:7})).body.document.fileBase64).toBe(unlinked.body.document.fileBase64);
+  markdown=read.body.markdown;
+  const refresh={action:'generate',source:'feishu',expected:9,onlyScreen:'新建测试'};
+  expect((await reqJson('POST',url,{...refresh,onlyScreen:'missing'})).status).toBe(409);
+  markdown+='\n## 测试详情';
+  expect((await reqJson('POST',url,refresh)).status).toBe(409);
+  expect((await reqJson('GET',url)).body.document.revision).toBe(9);
+  markdown=read.body.markdown;
+  expect((await reqJson('POST',url,refresh)).body.document.revisionInfo.onlyScreen).toBe('新建测试');
 });
 
 it('keeps FIG component overrides across updates and revokes locked and live review links', { timeout: 180_000 }, async () => {

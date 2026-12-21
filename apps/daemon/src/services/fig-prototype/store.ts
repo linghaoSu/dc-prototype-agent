@@ -1,3 +1,4 @@
+import { diffFig } from './diff.js';
 import { createProjectionReader } from './projection.js';
 import { journalFor, projectRequirement, setLink, type RequirementJournal } from './requirements.js';
 import {
@@ -12,6 +13,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { bindDce6, projectHandoff } from './dce6.js';
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
+import { parseFigPlan } from '@open-design/contracts';
 import type { FigElement, FigChange, FigMutation, FigPrototype, FigScreen } from '@open-design/contracts';
 import { openSketchSource } from './sketch-source.js';
 import { assembleFromSource } from './sketch-assembly.js';
@@ -423,9 +425,33 @@ export function figStore(db: Database.Database, project: string, requirement: st
     };
     if (!input || !Number.isSafeInteger(input.expected)) refuse('Expected revision required');
     check(prev);
+    // The planner never receives a file handle or writes this store. Re-check
+    // its untrusted output against the persisted revision before applying it.
+    const assistant = input.action === 'assistant';
+    if (input.action === 'assistant') {
+      if (file) refuse('请打开需求的 FIG 原型');
+      const current = prev ? await view(prev) : null;
+      try {
+        const plan = parseFigPlan(input.plan, current, input.scope);
+        if (plan.action === 'clarify') refuse(plan.question, 422);
+        input =
+          plan.action === 'generate'
+            ? {
+                action: 'generate',
+                expected: input.expected,
+                source: input.scope.source,
+                ...(plan.onlyScreen ? { onlyScreen: plan.onlyScreen } : {}),
+                ...(input.scope.expectedDigest ? { expectedDigest: input.scope.expectedDigest } : {}),
+              }
+            : { action: 'edit', expected: input.expected, changes: plan.changes };
+      } catch (error) {
+        refuse(error instanceof Error ? error.message : '无法核对 FIG 修改', 422);
+      }
+    }
     const revision = input.expected + 1;
     let next: Row;
     let reopened: FigScreen[] | undefined;
+    let protectedBefore: FigPrototype | undefined;
     const { edits, native, touched = [], requirement: source }: Stored = prev ? state(prev) : { edits: [] };
     const isSketch = (screens: FigScreen[]) =>
       !!screens.length &&
@@ -468,6 +494,13 @@ export function figStore(db: Database.Database, project: string, requirement: st
       };
     } else if (input.action === 'generate') {
       if (input.source !== 'draft' && input.source !== 'feishu') refuse('Choose Feishu or draft');
+      if (input.onlyScreen !== undefined) {
+        if (!prev || typeof input.onlyScreen !== 'string' || !input.onlyScreen) refuse('请选择已有画板');
+        protectedBefore = await view(prev);
+        const selected = input.onlyScreen;
+        if (![...protectedBefore.screens, ...(protectedBefore.states ?? [])].some((s) => s.id === selected))
+          refuse('当前版本没有此画板', 409);
+      }
       const { markdown, title } = await load(input.source);
       if (markdown.length > 2_000_000) refuse('Requirement exceeds 2 million characters');
       if (!markdown.trim()) refuse('Requirement is empty');
@@ -668,12 +701,63 @@ export function figStore(db: Database.Database, project: string, requirement: st
         ...state(next),
         revisionInfo: {
           action: input.action,
+          ...(assistant ? { assistant: true } : {}),
+          ...(input.action === 'generate' && input.onlyScreen ? { onlyScreen: input.onlyScreen } : {}),
           ...(author ? { author } : {}),
           ...(input.action === 'restore' ? { restoredFrom: input.revision } : {}),
         },
       });
     // Read the new archive before the CAS. Do not publish a broken generation.
     const result = await view(next, reopened);
+    if (protectedBefore && input.action === 'generate' && input.onlyScreen) {
+      // A scoped regeneration is transactional. Re-evaluate the source with
+      // its original Sketch placements, including cross-board actions. Never
+      // publish a mixture of stale bindings and an apparently current digest.
+      const selected = input.onlyScreen;
+      const all = [...result.screens, ...(result.states ?? [])];
+      if (!all.some((s) => s.id === selected)) refuse('需求中已找不到当前画板，请核对全部页面。', 409);
+      const included = new Set([
+        selected,
+        ...all.filter((s) => s.scene?.deployment?.owner === selected).map((s) => s.id),
+      ]);
+      const affected = diffFig(protectedBefore, result).changes.filter(
+        (change) =>
+          !included.has(change.screen) &&
+          (change.kind !== 'changed' || change.properties.some((p) => p.property !== 'anchors')),
+      );
+      if (affected.length)
+        refuse(
+          '这次更新还会改变其他画板，请核对后生成全部页面 · ' +
+            [...new Set(affected.map((row) => row.page))].slice(0, 6).join('、'),
+          409,
+        );
+      if (result.conflicts.length)
+        refuse('请先核对无法保留的图层 · ' + result.conflicts.slice(0, 6).join('、'), 409);
+    }
+    if (assistant && input.action === 'edit') {
+      const instances = new Map(
+        [...result.screens, ...(result.states ?? [])].flatMap((page) =>
+          page.elements.map((e) => [e.id, e] as const),
+        ),
+      );
+      for (const change of input.changes) {
+        const instance = instances.get(change.id);
+        for (const [key, expected] of Object.entries(change.attributes)) {
+          const actual = instance?.[key as keyof FigElement];
+          if (
+            actual !== expected &&
+            !(
+              typeof actual === 'string' &&
+              typeof expected === 'string' &&
+              (key === 'fill' || key === 'color') &&
+              actual.toLowerCase() === expected.toLowerCase()
+            )
+          ) {
+            refuse('原始组件未能保留修改，未写入新版本 · ' + change.id + ' / ' + key, 422);
+          }
+        }
+      }
+    }
     db.transaction(() => {
       check(row());
       db.prepare(

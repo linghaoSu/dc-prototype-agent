@@ -242,7 +242,7 @@ export async function runWorkbenchAiViaDaemon({
   const daemonAgentId = mapProviderToDaemonAgentId(agentProvider);
   const now = Date.now();
   const history: ChatMessage[] = [
-    ...priorMessages
+    ...(mode === 'design' ? [] : priorMessages)
       .filter((msg) => msg.text.trim().length > 0)
       .slice(-12)
       .map(
@@ -261,6 +261,7 @@ export async function runWorkbenchAiViaDaemon({
     },
   ];
 
+  let completed = false;
   await streamViaDaemon({
     agentId: daemonAgentId,
     projectId,
@@ -268,15 +269,20 @@ export async function runWorkbenchAiViaDaemon({
     conversationId: conversationId ?? null,
     ...(assistantMessageId ? { assistantMessageId } : {}),
     history,
-    ...(attachmentPaths?.length ? { attachments: attachmentPaths } : {}),
+    ...(mode === 'author' && attachmentPaths?.length ? { attachments: attachmentPaths } : {}),
     signal,
     cancelSignal: signal,
-    requirementsDoc:
-      mode === 'author' ? { mode: 'author', reqId } : { mode: 'design', reqId, version: 'draft' },
+    ...(mode === 'design'
+      ? { figPlanner: true, sessionMode: 'chat' as const, onRunStatus: value=>{completed=value==='succeeded'} }
+      : { requirementsDoc: { mode: 'author' as const, reqId } }),
     locale: locale === 'en' ? 'en' : 'zh-CN',
     handlers: {
       onDelta,
-      onDone,
+      onDone: (text) => {
+        if(mode === 'design' && !completed) {
+          onError(new Error(locale==='en'?'FIG plan was canceled or interrupted. No changes saved.':'对话已中止，未保存 FIG 修改。'));
+        } else onDone(text);
+      },
       onError,
       onAgentEvent: () => {},
     },

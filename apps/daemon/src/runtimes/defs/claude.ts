@@ -139,7 +139,8 @@ export const claudeAgentDef = {
       } else if (typeof runtimeContext.newSessionId === 'string' && runtimeContext.newSessionId) {
         args.push('--session-id', runtimeContext.newSessionId);
       }
-      args.push('--permission-mode', 'bypassPermissions');
+      if (runtimeContext.figPlanner) args.push('--tools', '', '--permission-mode', 'dontAsk', '--strict-mcp-config');
+      else args.push('--permission-mode', 'bypassPermissions');
       return args;
     },
     promptViaStdin: true,

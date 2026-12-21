@@ -184,6 +184,8 @@ export interface FigComponentSpec {
     package: string;
     component: string;
     props: NonNullable<FigElement['props']>;
+    slots?: Record<string,string>;
+    nativeEvents?: 'click'[];
     /** Dynamic component inputs, supplied by the implementing application. */
     bindings?: string[];
   }[];
@@ -256,7 +258,17 @@ export interface FigRequirement {
   unresolved: FigLink[];
 }
 
+export interface FigEditScope {
+  source: 'feishu' | 'draft';
+  expectedDigest?:string;
+  screen?:string;
+  node?:string;
+}
+
 export interface FigRevisionInfo {
+  assistant?: boolean;
+  /** A verified refresh whose design changes are confined to this board and its form states. */
+  onlyScreen?: string;
   action: FigMutation['action'];
   author?: string;
   restoredFrom?: number;
@@ -330,6 +342,7 @@ export interface FigChange {
   masterId?: string;
 }
 export type FigMutation =
+  | { action: 'assistant'; expected:number; scope:FigEditScope; plan:string }
   | {
       action: 'component';
       expected: number;
@@ -340,7 +353,7 @@ export type FigMutation =
     }
   | { action: 'capture'; expected: number; screen: FigScreen }
   | { action: 'native'; expected: number; fileBase64: string }
-  | { action: 'generate'; expected: number; source: FigPrototype['source']; expectedDigest?: string }
+  | { action: 'generate'; expected: number; source: FigPrototype['source']; expectedDigest?: string; onlyScreen?:string }
   | { action: 'link'; expected: number; link: FigLink; remove?: boolean }
   | { action: 'edit'; expected: number; changes: FigChange[] }
   | { action: 'upgrade'; expected: number; libraryRevision: string }

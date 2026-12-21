@@ -122,6 +122,8 @@ export interface ByokMediaDefaults {
 }
 
 export interface ChatRequest {
+  /** A tool-free FIG planning turn. Only the FIG mutation endpoint can apply its result. */
+  figPlanner?: boolean;
   deliveryIntent?: ProjectDocumentDeliveryIntent;
   /**
    * The runner, when the caller picks one (the explicit layer of the

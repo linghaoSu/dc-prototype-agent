@@ -352,7 +352,9 @@ export const codexAgentDef = {
       // the create turn so Codex's per-turn `turn_context` block byte-matches
       // across turns and does not break the upstream prefix cache the resume
       // is meant to reuse.
-      const sandboxArgs = needsDangerFullAccess
+      const sandboxArgs = runtimeContext.figPlanner
+        ? ['--sandbox', 'read-only', '-c', 'mcp_servers={}', '-c', 'features.shell_tool=false']
+        : needsDangerFullAccess
         ? resumeSessionId
           ? ['-c', 'sandbox_mode="danger-full-access"']
           : ['--sandbox', 'danger-full-access']
@@ -581,7 +583,7 @@ export function codexResolvedSandboxMode(): 'workspace-write' | 'danger-full-acc
  */
 function buildCodexAppServerArgs(
   extraAllowedDirs: string[] = [],
-  runtimeContext: { disablePlugins?: boolean } = {},
+  runtimeContext: { disablePlugins?: boolean; figPlanner?: boolean } = {},
 ): string[] {
   const args = ['app-server'];
   if (
@@ -594,7 +596,9 @@ function buildCodexAppServerArgs(
   // The plan tool has no `thread/start` or `turn/start` parameter, so unlike
   // the model / effort / summary knobs it stays on argv on this transport too.
   args.push(...codexUpdatePlanToolArgs());
-  if (codexResolvedSandboxMode() === 'workspace-write') {
+  if (runtimeContext.figPlanner) {
+    args.push('-c', 'mcp_servers={}', '-c', 'features.shell_tool=false');
+  } else if (codexResolvedSandboxMode() === 'workspace-write') {
     args.push('-c', 'sandbox_workspace_write.network_access=true');
     const dirs = (extraAllowedDirs || []).filter(
       (d) => typeof d === 'string' && d.length > 0,
