@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { parseRequirementSections, requirementsContentSha, type FeishuBotConfigDto, type RequirementsConfirmRequest, type RequirementsStatusResponse } from '@open-design/contracts';
+import { parseRequirementSections, requirementsContentSha, type FeishuBotConfigDto, type FigResponse, type RequirementsConfirmRequest, type RequirementsStatusResponse } from '@open-design/contracts';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetWorkspaceContextCache } from '../../src/collab/useWorkspaceContext';
@@ -646,7 +646,8 @@ describe('Wave 4A persistence & daemon hydration', () => {
         return Response.json({ linked: false, document: {
           title: '订单', revision: 4, source: 'draft', createdAt: 0, sourceDigest: 'sample',
           screens: [{ id: 'orders', name: '订单画板', elements: [], width: 1000, height: 500 }],
-        } });
+          history: [4, 3, 2, 1], conflicts: [], fileBase64: '',
+        } } satisfies FigResponse);
       }
       if (url === `${base}/pins/pin-stored/replies`) {
         return Response.json({ error: { message: '暂时无法保存回复' } }, { status: 503 });
