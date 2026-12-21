@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseDesignMd } from '../../src/runtime/design-md-parse';
+import { designColorByRole, parseDesignMd } from '../../src/runtime/design-md-parse';
 
 // The brand-generated emitter shape (apps/daemon/src/brands/design-md.ts):
 // YAML frontmatter + `## Color Palette` table + `## Typography` font lines +
@@ -139,6 +139,38 @@ describe('parseDesignMd', () => {
     expect(parsed.typography.display?.family).toBe('Playfair Display');
     expect(parsed.typography.mono?.family).toBe('JetBrains Mono');
     expect(parsed.typography.display?.weights).toEqual(expect.arrayContaining([400, 600, 700]));
+  });
+
+  it('reads action states beyond the first eight swatches and only measures buttons', () => {
+    const md = [
+      '## Measurements',
+      'Inputs have radius 2px. Text font-size 11px.',
+      ...Array.from({ length: 10 }, (_, index) => `--sample-${index} #ddd`),
+      'Text uses --primary-text #222.',
+      'Page uses `--bg #f8f9fb` and `--surface #fff`.',
+      '**Buttons** — 32px, radius 5px, padding 0 14px, 15px text.',
+      '**Buttons** (68×32 r5, sm 24; text 15px)',
+      '| Primary | `--accent #3456AB` | `--accent-hover #4567BC` | `--accent-active #23459A` |',
+      'The body is `Example Sans 15px / line-height 21px`.',
+    ].join('\n');
+    const parsed = parseDesignMd(md);
+    expect(parsed.colors.findIndex(({ role }) => role === 'accent')).toBeGreaterThan(8);
+    expect(designColorByRole(parsed.colors, 'accent', 'primary')).toBe('#3456ab');
+    expect(designColorByRole(parsed.colors, 'accent-hover')).toBe('#4567bc');
+    expect(designColorByRole(parsed.colors, 'accent-active')).toBe('#23459a');
+    expect(parsed.typography.body?.family).toBe('Example Sans');
+    expect(parsed.buttons).toEqual({ height: 32, smallHeight: 24, radius: 5, fontSize: 15, paddingX: 14 });
+    expect(designColorByRole(parseDesignMd(md.replace('#3456AB', '#5678CD')).colors, 'accent')).toBe('#5678cd');
+  });
+
+  it('keeps explicit overrides and does not reuse a later example as a normal state', () => {
+    const md = ['---', 'colors:', '  primary: "#abcdef"', '---',
+      '--accent: #123456', '--accent #aaa', '--disabled #ddd', '**按钮** (80×36 r0, sm 28; 字号 14px)'].join('\n');
+    const parsed = parseDesignMd(md);
+    expect(designColorByRole(parsed.colors, 'accent', 'primary')).toBe('#abcdef');
+    expect(designColorByRole(parsed.colors, 'accent')).toBe('#123456');
+    expect(parsed.buttons).toEqual({ height: 36, smallHeight: 28, radius: 0, fontSize: 14 });
+    expect(parseDesignMd('**Inputs** 30px, radius 2px.\n**Buttons** examples').buttons).toBeUndefined();
   });
 
   it('returns empty modules for an empty document without throwing', () => {

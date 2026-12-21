@@ -50,6 +50,14 @@ export interface ParsedLayout {
   postureRules: string[];
 }
 
+export interface ButtonMetrics {
+  height?: number;
+  smallHeight?: number;
+  radius?: number;
+  paddingX?: number;
+  fontSize?: number;
+}
+
 export interface ParsedDesignMd {
   name: string;
   tagline: string;
@@ -58,6 +66,7 @@ export interface ParsedDesignMd {
   surface: string;
   colors: ParsedColor[];
   typography: { display?: ParsedFont; body?: ParsedFont; mono?: ParsedFont };
+  buttons?: ButtonMetrics;
   voice: ParsedVoice;
   imagery: ParsedImagery;
   layout: ParsedLayout;
@@ -143,6 +152,44 @@ function titleCase(value: string): string {
     .replace(/[-_]+/g, ' ')
     .replace(/\b\w/g, (c) => c.toUpperCase())
     .trim();
+}
+
+// Measurements can be scattered across a token legend and normal/hover/pressed
+// table cells. Keep each named value, not just the first hex on each line.
+function measuredColors(body: string): ParsedColor[] {
+  const out: ParsedColor[] = [];
+  const token = /--([a-z][\w-]*)[ \t]*[:=]?[ \t]*(#[0-9a-f]{8}\b|#[0-9a-f]{6}\b|#[0-9a-f]{3}\b)/gi;
+  for (const match of body.matchAll(token)) {
+    const role = match[1]!.toLowerCase();
+    out.push({ role, name: titleCase(role), hex: match[2]!.toLowerCase(), usage: '' });
+  }
+  return out;
+}
+
+/** Only use measurements attributed to buttons, never radii of other controls. */
+function buttonMetrics(body: string): ButtonMetrics | undefined {
+  const metrics: ButtonMetrics = {};
+  for (const raw of body.split(/\r?\n/)) {
+    const line = raw.trim().replace(/^[-*]\s+/, '');
+    if (!/^\*\*(?:buttons?|按钮)[:：]?\*\*/i.test(line)) continue;
+    const text = clean(line).replace(/^(?:buttons?|按钮)\s*[—–\-:：(（]?\s*/i, '');
+    const set = (key: keyof ButtonMetrics, value: string | undefined, lo: number, hi: number) => {
+      if (value === undefined || metrics[key] !== undefined) return;
+      const number = Number(value);
+      if (number >= lo && number <= hi) metrics[key] = number;
+    };
+    set('height', text.match(/^(?:\d+\s*[x×]\s*|(?:height|高(?:度)?)\s*[:：]?\s*)?(\d+)(?:px|\b)/i)?.[1], 16, 100);
+    set('smallHeight', text.match(/(?:\bsm(?:all)?\b|小号)\s*[:：]?\s*(\d+)/i)?.[1], 12, 100);
+    set('radius', text.match(/(?:\br(?:adius)?|圆角)\s*[:：]?\s*(\d+)/i)?.[1], 0, 999);
+    set('paddingX', text.match(/(?:\bpadding|内边距)\s*[:：]?\s*\d+(?:px)?\s+(\d+)px/i)?.[1], 0, 100);
+    set('fontSize', text.match(/(?:text|font(?:-size)?|字号)\s*[:：]?\s*(\d+)px/i)?.[1]
+      ?? text.match(/(\d+)px\s*(?:text|font|文字)/i)?.[1], 8, 48);
+  }
+  return Object.keys(metrics).length ? metrics : undefined;
+}
+
+export function designColorByRole(palette: ParsedColor[], ...roles: string[]): string | undefined {
+  return palette.find(({ role }) => roles.includes(role.toLowerCase()))?.hex;
 }
 
 /** Map a human label onto one of the seven semantic roles for ordering/labels. */
@@ -398,10 +445,20 @@ export function parseDesignMd(body: string): ParsedDesignMd {
   const head = parsePreamble(preamble);
 
   const colorSection = findSection(sections, 'color', 'palette');
-  let colors = parseColors(colorSection);
-  if (colors.length === 0) colors = frontmatterColors(frontmatter);
+  // A structured palette includes usage and wins over the YAML fallback.
+  const colors = parseColors(colorSection);
+  if (colors.length === 0) colors.push(...frontmatterColors(frontmatter));
+  const defined = new Set(colors.map(({ role }) => role.toLowerCase()));
+  for (const color of measuredColors(rest)) {
+    if (defined.has(color.role)) continue;
+    colors.push(color);
+    defined.add(color.role);
+  }
 
   const typography = parseTypography(findSection(sections, 'typograph', 'type', 'font'));
+  const family = rest.match(/(?:\bbody\s+is|正文(?:字体)?[为：:])\s*\x60([^'\x60\n]{1,64}?)\s+\d+px\s*\//i)?.[1]?.trim();
+  if (family && !typography.body) typography.body = { family, weights: [], fallbacks: [] };
+  const buttons = buttonMetrics(rest);
   const voice = parseVoice(findSection(sections, 'voice', 'tone'));
   const imagery = parseImagery(findSection(sections, 'imagery', 'photograph', 'illustration'));
   const layout = parseLayout(findSection(sections, 'layout', 'spacing', 'grid', 'composition'));
@@ -414,6 +471,7 @@ export function parseDesignMd(body: string): ParsedDesignMd {
     surface: head.surface || frontmatterScalar(frontmatter, 'surface'),
     colors,
     typography,
+    ...(buttons && { buttons }),
     voice,
     imagery,
     layout,

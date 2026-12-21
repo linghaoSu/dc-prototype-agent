@@ -40,7 +40,7 @@ import {
   saveTabs,
 } from '../state/projects';
 import { appendErrorStatusEvent } from '../runtime/chat-events';
-import { parseDesignMd } from '../runtime/design-md-parse';
+import { designColorByRole, parseDesignMd } from '../runtime/design-md-parse';
 import {
   buildDesignSystemPackageAuditRepairPrompt,
   summarizeDesignSystemPackageAudit,
@@ -1339,7 +1339,9 @@ interface DesignMdPreviewModel {
   bodyFont: string;
   radius: number;
   fontSize: number;
-  colors: DesignMdPreviewColor[];
+  buttonHeight: number;
+  smallButtonHeight: number;
+  buttonPaddingX: number;
   colorPrimary: string;
   colorPrimaryBg: string;
   colorPrimaryHover: string;
@@ -1382,6 +1384,9 @@ function DesignMdComponentKitPreview({
     '--ds-md-display-font': model.displayFont,
     '--ds-md-body-font': model.bodyFont,
     '--ds-md-font-size': `${model.fontSize}px`,
+    '--ds-md-button-height': `${model.buttonHeight}px`,
+    '--ds-md-small-height': `${model.smallButtonHeight}px`,
+    '--ds-md-button-padding': `${model.buttonPaddingX}px`,
   } as CSSProperties;
   const primaryText = readableTextColor(model.colorPrimary);
 
@@ -1420,16 +1425,16 @@ function DesignMdComponentKitPreview({
               <h4>{t('dsCreate.previewButtons')}</h4>
               <small>{t('dsCreate.previewButtonsHelp')}</small>
               <div className="ds-design-md-button-row">
-                <button type="button" className="primary" style={{ color: primaryText }}>{t('dsCreate.buttonPrimary')}</button>
+                <button type="button" className="ds-md-primary" style={{ color: primaryText }}>{t('dsCreate.buttonPrimary')}</button>
                 <button type="button">{t('common.default')}</button>
                 <button type="button" className="dashed">{t('dsCreate.buttonDashed')}</button>
                 <button type="button" className="text">{t('dsCreate.buttonText')}</button>
                 <button type="button" className="link">{t('dsCreate.buttonLink')}</button>
               </div>
               <div className="ds-design-md-size-row">
-                <button type="button" className="primary small" style={{ color: primaryText }}>{t('dsCreate.sizeSmall')}</button>
-                <button type="button" className="primary" style={{ color: primaryText }}>{t('dsCreate.sizeMedium')}</button>
-                <button type="button" className="primary large" style={{ color: primaryText }}>{t('dsCreate.sizeLarge')}</button>
+                <button type="button" className="ds-md-primary small" style={{ color: primaryText }}>{t('dsCreate.sizeSmall')}</button>
+                <button type="button" className="ds-md-primary" style={{ color: primaryText }}>{t('dsCreate.sizeMedium')}</button>
+                <button type="button" className="ds-md-primary large" style={{ color: primaryText }}>{t('dsCreate.sizeLarge')}</button>
               </div>
             </section>
             <section>
@@ -1449,6 +1454,7 @@ function DesignMdComponentKitPreview({
         <DesignMdTokenChip label="colorPrimaryBg" hex={model.colorPrimaryBg} />
         <DesignMdTokenChip label="colorPrimaryHover" hex={model.colorPrimaryHover} />
         <DesignMdTokenChip label="colorPrimaryActive" hex={model.colorPrimaryActive} />
+        <DesignMdValueChip label="buttonHeight" value={String(model.buttonHeight)} />
         <DesignMdValueChip label="fontSize" value={String(model.fontSize)} />
         <DesignMdValueChip label="borderRadius" value={String(model.radius)} />
       </div>
@@ -4679,19 +4685,20 @@ function buildDesignMdPreviewModel(markdown: string, t: Translate): DesignMdPrev
       usage: color.usage,
       hex: normalizePreviewHex(color.hex),
     }))
-    .filter((color): color is DesignMdPreviewColor & { role: string; usage: string } => Boolean(color.hex))
-    .slice(0, 8);
+    .filter((color): color is DesignMdPreviewColor & { role: string; usage: string } => Boolean(color.hex));
+  const exact = (...roles: string[]) => normalizePreviewHex(designColorByRole(parsed.colors, ...roles));
   const allColors = colors.length > 0 ? colors : [
     { label: 'Primary', role: 'accent', usage: 'Primary actions', hex: '#cc6344' },
     { label: 'Background', role: 'background', usage: 'Page canvas', hex: '#ffffff' },
     { label: 'Foreground', role: 'foreground', usage: 'Text', hex: '#1f1f22' },
   ];
   const colorPrimary =
-    findPreviewColor(allColors, /(accent|primary|brand|cta|tertiary|link)/)
+    exact('accent', 'primary', 'brand', 'colorprimary')
+    ?? findPreviewColor(allColors.filter(({ role }) => !/(hover|active|pressed|disabled|text|foreground)/i.test(role)), /(accent|primary|brand|cta|tertiary|link)/)
     ?? firstNonNeutralColor(allColors)
     ?? allColors[0]!.hex;
   const lightBackground =
-    findPreviewColor(allColors, /(background|canvas|page|paper|white)/, 'light')
+    exact('bg') ?? findPreviewColor(allColors, /(background|canvas|page|paper|white)/, 'light')
     ?? '#ffffff';
   const lightForeground =
     findPreviewColor(allColors, /(foreground|text|ink|heading|body|black)/, 'dark')
@@ -4700,10 +4707,10 @@ function buildDesignMdPreviewModel(markdown: string, t: Translate): DesignMdPrev
     findPreviewColor(allColors, /(surface|card|panel|raised)/, 'light')
     ?? mixPreviewHex(lightBackground, '#f5f4f0', 0.72);
   const lightBorder =
-    findPreviewColor(allColors, /(border|divider|line|stroke|hairline)/)
+    exact('border', 'border-soft') ?? findPreviewColor(allColors, /(border|divider|line|stroke|hairline)/)
     ?? mixPreviewHex(lightForeground, lightBackground, 0.14);
   const lightMuted =
-    findPreviewColor(allColors, /(muted|secondary|caption|metadata|slate)/)
+    exact('muted', 'meta') ?? findPreviewColor(allColors, /(muted|secondary|caption|metadata|slate)/)
     ?? mixPreviewHex(lightForeground, lightBackground, 0.54);
   const darkBackground =
     findPreviewColor(allColors, /(background|canvas|page|paper)/, 'dark')
@@ -4711,19 +4718,21 @@ function buildDesignMdPreviewModel(markdown: string, t: Translate): DesignMdPrev
   const darkForeground =
     findPreviewColor(allColors, /(foreground|text|ink|heading|body)/, 'light')
     ?? mixPreviewHex(lightBackground, '#ffffff', 0.92);
-  const colorPrimaryBg = mixPreviewHex(colorPrimary, lightBackground, 0.14);
+  const colorPrimaryBg = exact('accent-soft', 'primary-soft', 'colorprimarybg') ?? mixPreviewHex(colorPrimary, lightBackground, 0.14);
   return {
     name: parsed.name || t('dsCreate.designMdPreviewFallbackName'),
     description: parsed.description || parsed.tagline,
     displayFont: cssFontFamily(parsed.typography.display?.family ?? parsed.typography.body?.family ?? fontFromMarkdown(markdown) ?? 'Inter'),
     bodyFont: cssFontFamily(parsed.typography.body?.family ?? parsed.typography.display?.family ?? fontFromMarkdown(markdown) ?? 'Inter'),
-    radius: radiusFromDesignMd(parsed.layout.radius || markdown),
-    fontSize: fontSizeFromDesignMd(markdown),
-    colors: allColors.map((color) => ({ label: color.label, hex: color.hex })),
+    radius: parsed.buttons?.radius ?? radiusFromDesignMd(parsed.layout.radius || markdown),
+    fontSize: parsed.buttons?.fontSize ?? fontSizeFromDesignMd(markdown),
+    buttonHeight: parsed.buttons?.height ?? 36,
+    smallButtonHeight: parsed.buttons?.smallHeight ?? 28,
+    buttonPaddingX: parsed.buttons?.paddingX ?? 16,
     colorPrimary,
     colorPrimaryBg,
-    colorPrimaryHover: mixPreviewHex(colorPrimary, '#ffffff', 0.86),
-    colorPrimaryActive: mixPreviewHex(colorPrimary, '#000000', 0.82),
+    colorPrimaryHover: exact('accent-hover', 'primary-hover', 'colorprimaryhover') ?? mixPreviewHex(colorPrimary, '#ffffff', 0.86),
+    colorPrimaryActive: exact('accent-active', 'primary-active', 'accent-pressed', 'primary-pressed', 'colorprimaryactive') ?? mixPreviewHex(colorPrimary, '#000000', 0.82),
     light: {
       background: lightBackground,
       surface: lightSurface,
@@ -4816,7 +4825,7 @@ function cssFontFamily(family: string): string {
   const clean = family.replace(/["'`]/g, '').trim();
   if (!clean) return '"Albert Sans", "PingFang SC", "Microsoft YaHei", sans-serif';
   const head = /\s/.test(clean) ? `'${clean}'` : clean;
-  return `${head}, ui-sans-serif, system-ui, sans-serif`;
+  return `${head}, "Noto Sans SC", ui-sans-serif, system-ui, sans-serif`;
 }
 
 function fontFromMarkdown(markdown: string): string | null {

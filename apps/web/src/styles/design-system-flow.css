@@ -564,20 +564,30 @@
 }
 .ds-design-md-button-row button,
 .ds-design-md-size-row button {
-  min-height: 34px;
-  padding: 0 16px;
+  box-sizing: border-box;
+  height: var(--ds-md-button-height);
+  min-height: 0;
+  padding: 0 var(--ds-md-button-padding);
   border: 1px solid var(--ds-md-border);
   border-radius: var(--ds-md-radius);
   background: var(--ds-md-surface);
   color: var(--ds-md-foreground);
-  font: inherit;
+  font-family: var(--ds-md-body-font);
   font-size: var(--ds-md-font-size);
-  font-weight: 700;
+  font-weight: 600;
+  line-height: 1;
 }
-.ds-design-md-button-row button.primary,
-.ds-design-md-size-row button.primary {
+.ds-design-md-specimen button.ds-md-primary {
   border-color: var(--ds-md-primary);
   background: var(--ds-md-primary);
+}
+.ds-design-md-specimen button.ds-md-primary:hover {
+  border-color: var(--ds-md-primary-hover);
+  background: var(--ds-md-primary-hover);
+}
+.ds-design-md-specimen button.ds-md-primary:active {
+  border-color: var(--ds-md-primary-active);
+  background: var(--ds-md-primary-active);
 }
 .ds-design-md-button-row button.dashed {
   border-style: dashed;
@@ -592,12 +602,12 @@
   color: var(--ds-md-primary-active);
 }
 .ds-design-md-size-row button.small {
-  min-height: 28px;
+  height: var(--ds-md-small-height);
   padding: 0 12px;
   font-size: 12px;
 }
 .ds-design-md-size-row button.large {
-  min-height: 42px;
+  height: max(42px, var(--ds-md-button-height));
   padding: 0 20px;
   font-size: 18px;
 }
