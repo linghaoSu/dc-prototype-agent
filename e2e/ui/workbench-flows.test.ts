@@ -3,11 +3,13 @@ import { mkdir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { APIResponse, Page, TestInfo } from '@playwright/test';
 import {
-  AUTH_LOGIN_PATH, mergePageDesignedFrom, pageDesignedFromRecord, projectFeishuTargetPath, projectRequirementFeishuCommentsPath, USER_FEISHU_PATH, USER_FEISHU_SPACES_PATH, userFeishuSpaceNodesPath,
+  AUTH_LOGIN_PATH, projectFeishuTargetPath, projectRequirementFeishuCommentsPath, USER_FEISHU_PATH, USER_FEISHU_SPACES_PATH, userFeishuSpaceNodesPath,
   WORKSPACE_DESIGN_SYSTEM_DEFAULT_PATH,
 } from '@open-design/contracts';
 import type {
   AutomationEvolutionProposalResponse,
+  FigResponse,
+  RequirementsListResponse,
   ConversationResponse,
   FeatureGroupResponse,
   FeatureGroupsListResponse,
@@ -41,7 +43,54 @@ async function preferChinese(page: Page) {
   });
 }
 
-clusterTest('persists Workbench settings and previews an imported project through the native Hub', async ({ browser }, testInfo) => {
+// Public CI has no private Sketch library. Supply only the two read projections
+// a saved FIG would provide. Requirement writes, project events, access checks,
+// pins and link resolution still run on the worker's real daemon. A separate
+// branch below exercises real generation or the missing-Sketch response.
+async function projectFigProjection(page: Page, projectApi: string, reqId: string) {
+  const path = projectApi + '/requirements';
+  const screens = [
+    { id: 'orders', name: '订单画板', width: 1000, height: 500, elements: [{
+      id: 'orders/open', name: '打开订单', kind: 'button' as const, text: '打开订单',
+      x: 350, y: 180, width: 280, height: 96, color: '#fff', fill: '#234567',
+      radius: 6, fontSize: 18, fontWeight: 600, action: 'navigate' as const, target: 'details',
+    }] },
+    { id: 'details', name: '详情画板', width: 1000, height: 500, elements: [{
+      id: 'details/back', name: '返回订单', kind: 'button' as const, text: '返回订单',
+      x: 40, y: 50, width: 178, height: 54, color: '#333', fill: '#eee',
+      radius: 6, fontSize: 18, fontWeight: 600, action: 'navigate' as const, target: 'orders',
+    }] },
+  ];
+  const digest = 'f'.repeat(64);
+  const projection = { linked: false, document: {
+    title: '订单原型', revision: 2, createdAt: 0, source: 'draft', sourceDigest: digest,
+    screens, history: [2, 1], conflicts: [], fileBase64: '',
+  } } satisfies FigResponse;
+  const matchList = (url: URL) => url.pathname === path;
+  const matchFig = (url: URL) => url.pathname === path + '/' + reqId + '/fig' && !url.searchParams.has('sourceHash');
+  await page.route(matchList, async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    const list = await response.json() as RequirementsListResponse;
+    for (const req of list.requirements) {
+      if (req.id !== reqId) continue;
+      req.fig = { revision: 2, count: screens.length, firstScreen: screens[0]!.id, digest,
+        pages: screens.map(({ id, name, elements }) => ({
+          id, name, links: elements.map(({ target, name: label }) => ({ target, label })),
+        })),
+      };
+    }
+    await route.fulfill({ response, json: list });
+  });
+  await page.route(matchFig,
+    route => route.request().method() === 'GET' ? route.fulfill({ json: projection }) : route.continue());
+  return async () => {
+    await page.unroute(matchList);
+    await page.unroute(matchFig);
+  };
+}
+
+clusterTest('persists Workbench settings and opens only FIG boards through the native Hub', async ({ browser }, testInfo) => {
   clusterTest.setTimeout(T.xlong * 5);
   const providerRoot = testInfo.outputPath('settings-gitlab');
   await mkdir(providerRoot, { recursive: true });
@@ -160,38 +209,32 @@ clusterTest('persists Workbench settings and previews an imported project throug
       await page.goto('/settings?section=agents');
       await expect(credentials.getByText(credentialName, { exact: true })).toBeVisible({ timeout: T.long });
       const projectPage = await clusterTest.step('open workspace-scoped imported files', () => {
-        return verifyImportedPrototypeWorkspace(page, testInfo, workspaceHeaders, systemId);
+        return verifyProjectAttachments(page, testInfo, workspaceHeaders, systemId);
       });
       await clusterTest.step('create, rename, and refresh a persisted feature group', () => {
         return verifyProjectFeatureGroups(page, projectPage, workspaceHeaders, testInfo);
       });
-      await clusterTest.step('read real prototype links in the project flow', async () => {
-        const canvas = page.getByTestId('wb-userflow-canvas');
-        await expect(canvas.getByText('3 页面 · 0 流转', { exact: true })).toBeVisible({ timeout: T.long });
-        const updatedFile = await page.request.post(`/api${projectPage}/files`, {
-          headers: workspaceHeaders,
-          data: {
-            name: 'index.html',
-            content: '<!doctype html><meta charset="utf-8"><h1>模型服务</h1><a href="details.html">查看服务详情</a>',
-          },
+      await clusterTest.step('open a specific FIG through its cross-board link, ignoring file links', async () => {
+        const projectApi = '/api' + projectPage;
+        const req = await page.request.post(projectApi + '/requirements', {
+          headers: workspaceHeaders, data: { id: 'flow', title: '订单研讨', content: '# 订单研讨\n\n订单查询' },
         });
-        expect(updatedFile.ok(), await updatedFile.text()).toBeTruthy();
-        await expect(canvas.getByText('3 页面 · 1 流转', { exact: true })).toBeVisible({ timeout: T.long });
-        const from = canvas.getByRole('article').filter({ has: page.getByRole('button', { name: 'index.html', exact: true }) });
-        await expect(from.getByText('查看服务详情', { exact: true })).toBeVisible();
-        await expect(from.getByRole('button', { name: 'details.html', exact: true })).toBeVisible();
-      });
-      await clusterTest.step('share a project prototype with engineering from the preview', async () => {
-        await page.getByRole('button', { name: 'index.html', exact: true }).click();
-        await page.getByRole('button', { name: '分享原型', exact: true }).click({ timeout: T.long });
-        const dialog = page.getByRole('dialog', { name: '分享原型' });
-        await dialog.getByRole('button', { name: '创建链接', exact: true }).click();
-        const link = dialog.getByRole('textbox', { name: '分享链接地址' });
-        await expect(link).toHaveValue(/\/share\/[A-Za-z0-9_-]+$/);
-        await page.goto(await link.inputValue());
-        const preview = page.getByRole('region', { name: '原型预览' });
-        await expect(preview.locator('iframe').contentFrame().getByRole('heading', { name: '模型服务' })).toBeVisible({ timeout: T.long });
-        await expect(page.getByRole('region', { name: '需求文档' })).toHaveCount(0);
+        expect(req.ok(), await req.text()).toBeTruthy();
+        await projectFigProjection(page, projectApi, 'flow');
+        await page.goto(projectPage);
+        const canvas = page.getByTestId('wb-userflow-canvas');
+        await expect(canvas.getByText('2 页面 · 2 流转', { exact: true })).toBeVisible({ timeout: T.long });
+        const from = canvas.getByRole('article').filter({ has: page.getByTitle('flow/orders') });
+        await expect(from.getByText('打开订单', { exact: true })).toBeVisible();
+        await expect(canvas).not.toContainText('.html');
+        await from.getByRole('list').getByRole('button', { name: '详情画板' }).click();
+        const frame = page.locator('.fs-frame');
+        await expect(frame.getByText('返回订单')).toBeVisible({ timeout: T.long });
+        await expect(page).toHaveURL(/\/req\/flow\?.*screen=details/);
+        await page.reload();
+        await frame.getByText('返回订单').click();
+        await expect(frame.getByText('打开订单')).toBeVisible();
+        await expect(page.locator('iframe[title$=".html"]')).toHaveCount(0);
       });
       await clusterTest.step('publish and revoke an anonymous snapshot of a confirmed requirement and prototype', async () => {
         const visitor = await browser.newContext({ baseURL: runtime.webUrl });
@@ -511,12 +554,12 @@ async function verifyTeamShare(page: Page, testInfo: TestInfo, teamId: number,
   return { sharePath: shareLink.url, projectPath, linkId: shareLink.id };
 }
 
-test('opens an imported HTML prototype from its project before a requirement exists', async ({ page }, testInfo) => {
+test('keeps HTML attachments out of a new project\'s FIG catalog', async ({ page }, testInfo) => {
   test.setTimeout(T.xlong);
   await preferChinese(page);
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await verifyImportedPrototypeWorkspace(page, testInfo);
+  await verifyProjectAttachments(page, testInfo);
   expect(errors).toEqual([]);
 });
 
@@ -555,11 +598,12 @@ test('renders all Workbench routes in both languages and themes at 1440×900', a
     data: { name: 'index.html', content: '<!doctype html><meta charset="utf-8"><h1>模型服务</h1><p>按团队与运行状态筛选。</p>' },
   });
   expect(file.ok(), await file.text()).toBeTruthy();
+  await projectFigProjection(page, projectApi, reqId);
   const pin = await page.request.post(`${projectApi}/pins`, {
-    data: { reqId, screenId: 'index.html', layerLabel: '模型筛选', xPct: 25, yPct: 25, body: '核对筛选入口。' },
+    data: { reqId, screenId: 'fig/2/orders', layerLabel: '模型筛选', xPct: 25, yPct: 25, body: '核对筛选入口。' },
   });
   expect(pin.status(), await pin.text()).toBe(201);
-  const createdLink = await page.request.post(`${projectApi}/share-links`, { data: { reqId, screenId: 'index.html', access: 'team' } });
+  const createdLink = await page.request.post(`${projectApi}/share-links`, { data: { reqId, documentOnly: true, access: 'team', versionMode: 'latest' } });
   expect(createdLink.status(), await createdLink.text()).toBe(201);
   const { shareLink } = await createdLink.json() as ShareLinkResponse;
 
@@ -570,8 +614,8 @@ test('renders all Workbench routes in both languages and themes at 1440×900', a
     { name: 'project', path: project, ready: heading(projectName) },
     { name: 'intake', path: `${project}/new`, ready: heading(/^(对话式梳理需求|Conversational Intake)$/u) },
     { name: 'document', path: `${requirement}?mode=document`, ready: heading(requirementTitle) },
-    { name: 'prototype', path: `${requirement}?mode=prototype&screen=index.html&tab=annotations`, ready: page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: '模型服务' }) },
-    { name: 'compare', path: `${requirement}?mode=compare&screen=index.html`, ready: page.getByRole('region', { name: /^(需求文档对照区|Requirement sections)$/u }) },
+    { name: 'prototype', path: `${requirement}?mode=prototype&screen=orders&tab=annotations`, ready: page.locator('.fs-frame [data-layer="orders/open"]') },
+    { name: 'compare', path: `${requirement}?mode=compare&screen=orders`, ready: page.getByRole('region', { name: /^(需求文档对照区|Requirement sections)$/u }) },
     { name: 'review', path: `${requirement}?mode=review`, ready: page.getByTestId('wb-verification-report') },
     { name: 'memory', path: `/memory?projectId=${projectId}`, ready: heading(/^(项目记忆库|Project Memory)$/u) },
     { name: 'automation', path: `/automation?projectId=${projectId}`, ready: heading(/^(需求与原型自动化|Workflow Automation)$/u) },
@@ -592,8 +636,9 @@ test('renders all Workbench routes in both languages and themes at 1440×900', a
       await page.goto(view.path);
       await expect(view.ready).toBeVisible({ timeout: T.long });
       if (view.name === 'prototype') {
-        await page.getByRole('button', { name: /图钉 #1|Pin #1/u }).click();
-        await expect(page.getByTestId('wb-pin-thread-popover')).toBeVisible();
+        await page.getByTitle('定位评论').click();
+        await expect(page.locator('.fs-frame').getByTitle('核对筛选入口。')).toBeVisible();
+        await expect(page.locator('iframe[title="index.html"]')).toHaveCount(0);
       }
       for (const locale of ['zh', 'en'] as const) {
         const currentControl = locale === 'zh' ? zhControl : enControl;
@@ -630,7 +675,7 @@ test('renders all Workbench routes in both languages and themes at 1440×900', a
   expect(runtimeErrors).toEqual([]);
 });
 
-async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, headers: Record<string, string> = {}, expectedDesignSystemId?: string) {
+async function verifyProjectAttachments(page: Page, testInfo: TestInfo, headers: Record<string, string> = {}, expectedDesignSystemId?: string) {
   const projectId = randomUUID();
   const projectPage = `/projects/${projectId}`;
   const projectApi = `/api${projectPage}`;
@@ -658,58 +703,18 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
 
   await page.goto(projectPage);
   await expect(page.getByRole('heading', { name: '导入的原型项目' })).toBeVisible({ timeout: T.long });
-  await expect(page.getByText(/共 0 项需求 · 3 个原型画布|0 requirements · 3 screens/)).toBeVisible({ timeout: T.long });
-  await expect(page.getByRole('button', { name: /design-system\/preview/ })).toHaveCount(0);
+  const empty = page.getByText(/共 0 项需求 · 0 个 FIG 画板|0 requirements · 0 FIG boards/);
+  await expect(empty).toBeVisible({ timeout: T.long });
   const asset = await page.request.get(`${projectApi}/raw/design-system/preview/components/button.html`, { headers });
   expect(asset.ok()).toBeTruthy();
-  await page.getByRole('button', { name: /原型工作区|Prototype Workspace/ }).click();
-  await expect(page).toHaveURL(new URL(`${projectPage}?view=prototype&screen=index.html`, page.url()).href);
-  const indexFrame = page.locator('iframe[title="index.html"]');
-  await expect(indexFrame).toHaveAttribute('sandbox', 'allow-scripts');
-  await expect(page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: files[1][1] })).toBeVisible({ timeout: T.long });
-  await expect(page.getByRole('button', { name: /放置图钉|Place a pin/ })).toHaveCount(0);
-
-  const inventory = page.getByRole('navigation', { name: /原型页面目录|Prototype pages/ });
-  await expect(inventory.getByRole('button', { name: /design-system\/preview/ })).toHaveCount(0);
-  await expect(inventory.getByRole('button', { name: 'index.html' })).toHaveAttribute('aria-current', 'page');
-  const indexEntry = inventory.getByRole('listitem').filter({
-    has: page.getByRole('button', { name: 'index.html', exact: true }),
-  });
-  await expect(indexEntry.getByRole('button', { name: files[3][0] })).toBeVisible();
-  const detailsPage = inventory.getByRole('button', { name: 'details.html' });
-  await detailsPage.click();
-  await expect(page).toHaveURL(new URL(`${projectPage}?view=prototype&screen=details.html`, page.url()).href);
-  await page.reload();
-  await expect(detailsPage).toHaveAttribute('aria-current', 'page');
-  const detail = page.frameLocator('iframe[title="details.html"]');
-  await expect(detail.getByRole('heading', { name: files[0][1] })).toBeVisible({ timeout: T.long });
-  const previewSize = page.getByRole('button', { name: /预览尺寸|Preview size/ });
-  const frameSize = () => detail.locator('body').evaluate(() => [window.innerWidth, window.innerHeight]);
-  await previewSize.click();
-  await page.getByRole('option', { name: /390 × 844/ }).click();
-  await expect.poll(frameSize).toEqual([390, 844]);
-  const freshPreview = page.waitForResponse((response) => {
-    const url = new URL(response.url());
-    return url.pathname === `${projectApi}/preview-url` && url.searchParams.get('file') === files[0][0];
-  });
-  await page.getByRole('button', { name: /重新加载预览|Reload preview/ }).click();
-  expect((await freshPreview).ok()).toBeTruthy();
-  await expect(detail.getByRole('heading', { name: files[0][1] })).toBeVisible();
-  await expect.poll(frameSize).toEqual([390, 844]);
-  await previewSize.click();
-  await page.getByRole('option', { name: /1280 × 800/ }).click();
-  await expect.poll(frameSize).toEqual([1280, 800]);
-  await expect.poll(async () => (await page.locator('iframe[title="details.html"]').boundingBox())?.width ?? 0).toBeLessThan(1280);
-  await previewSize.click();
-  await page.getByRole('option', { name: /自适应|^Fit$/ }).click();
-  const updated = await page.request.post(`${projectApi}/files`, {
-    headers,
-    data: { name: 'details.html', content: '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><h1>服务详情已更新</h1></html>' },
-  });
-  expect(updated.ok(), await updated.text()).toBeTruthy();
-  await expect(detail.getByRole('heading', { name: '服务详情已更新' })).toBeVisible({ timeout: T.long });
+  const retired = page.getByRole('button', { name: /原型工作区|Prototype Workspace|打开 FIG 原型|Open FIG prototype|index\.html/ });
+  await expect(retired).toHaveCount(0);
+  await page.goto(`${projectPage}?view=prototype&screen=index.html`);
+  await expect(empty).toBeVisible({ timeout: T.long });
+  await expect(page.locator('iframe[title$=".html"]')).toHaveCount(0);
+  await expect(page.getByTestId('wb-userflow-canvas')).toHaveCount(0);
   await page.screenshot({
-    path: testInfo.outputPath('workbench-imported-prototype-1440x900.png'),
+    path: testInfo.outputPath('workbench-attachments-no-boards-1440x900.png'),
     animations: 'disabled',
     style: 'nextjs-portal { visibility: hidden; }',
   });
@@ -717,13 +722,7 @@ async function verifyImportedPrototypeWorkspace(page: Page, testInfo: TestInfo, 
   const desktop = page.viewportSize();
   try {
     await page.setViewportSize({ width: 390, height: 844 });
-    await inventory.getByRole('button', { name: 'index.html' }).click();
-    await expect(page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: files[1][1] })).toBeVisible();
-    await expect.poll(async () => (await indexFrame.boundingBox())?.width ?? 0).toBeGreaterThan(250);
-    await expect.poll(async () => {
-      const frame = await indexFrame.boundingBox();
-      return frame ? frame.x + frame.width : Infinity;
-    }).toBeLessThanOrEqual(391);
+    await expect(empty).toBeVisible();
     await page.goto(`${projectPage}/new`);
     const editor = page.locator('main textarea').first();
     await expect(editor).toBeVisible({ timeout: T.long });
@@ -869,78 +868,56 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await expect(page.getByText(otherClientText, { exact: true })).toBeVisible({ timeout: T.long });
   await screenshot('requirement');
 
+  const stopProjection = await projectFigProjection(page, projectPath, 'orders');
   await page.goto(`${path}?mode=prototype&screen=index.html&tab=annotations`);
-  const preview = page.locator('iframe[title="index.html"]');
-  await expect(preview).toHaveAttribute('sandbox', 'allow-scripts', { timeout: T.long });
-  const previewHeading = page.frameLocator('iframe[title="index.html"]').getByRole('heading', { name: previewText });
-  await expect(previewHeading).toBeVisible({ timeout: T.long });
-  const pinPreviewSize = page.getByRole('button', { name: /预览尺寸|Preview size/ });
-  await pinPreviewSize.click();
-  await page.getByRole('option', { name: /1280 × 800/ }).click();
-  await expect.poll(() => previewHeading.evaluate(() => window.innerWidth)).toBe(1280);
-  await page.getByRole('button', { name: /放置图钉|Place a pin/ }).click();
-  const placePin = page.getByRole('button', { name: /在此处放置图钉|Place the pin here/ });
-  await expect(placePin).toBeFocused();
-  await expect(pinPreviewSize).toBeDisabled();
-  await expect(page.getByRole('button', { name: /重新加载预览|Reload preview/ })).toBeDisabled();
-  const targetHeading = await previewHeading.boundingBox();
-  if (!targetHeading) throw new Error('The element pin placement area is unavailable');
-  await page.mouse.click(targetHeading.x + 20, targetHeading.y + targetHeading.height / 2);
-  await page.getByPlaceholder(/输入针对该原型层级的修改批注|Write pin feedback/).fill(pinText);
-  await page.getByRole('button', { name: /保存标点|Save Pin/ }).click();
-  const marker = page.getByRole('button', { name: /图钉 #1|Pin #1/ });
-  const pinThread = page.getByTestId('wb-pin-thread-popover');
+  const frame = page.locator('.fs-frame');
+  const orderLayer = frame.locator('[data-layer="orders/open"]');
+  await expect(orderLayer).toBeVisible({ timeout: T.long });
+  await expect(page.locator('iframe[title="index.html"]')).toHaveCount(0);
+  await orderLayer.getByText('打开订单').click();
+  await frame.getByText('返回订单').click();
+  await page.getByTitle('定位评论').click();
+  await orderLayer.click();
+  await page.getByPlaceholder('添加评论').fill(pinText);
+  await page.getByRole('button', { name: '发送评论' }).click();
+  const marker = frame.getByTitle(pinText);
   const pinReply = '筛选操作已核对。';
   await expect(marker).toBeVisible();
   const anchoredPins = await page.request.get(`${projectPath}/pins?reqId=orders`);
   expect(anchoredPins.ok(), await anchoredPins.text()).toBeTruthy();
   expect(await anchoredPins.json()).toMatchObject({
     pins: expect.arrayContaining([expect.objectContaining({
-      uiState: expect.objectContaining({ anchor: expect.objectContaining({ elementId: 'order-query' }) }),
+      screenId: 'fig/2/orders', layerId: 'orders/open', body: pinText,
     })]),
   });
-  await pinPreviewSize.click();
-  await page.getByRole('option', { name: /390 × 844/ }).click();
-  await expect.poll(() => previewHeading.evaluate(() => window.innerWidth)).toBe(390);
-  await expect.poll(async () => {
-    const [pinBox, headingBox] = await Promise.all([marker.boundingBox(), previewHeading.boundingBox()]);
-    if (!pinBox || !headingBox) return false;
+  const markerOnLayer = async () => {
+    const [pinBox, layer] = await Promise.all([marker.boundingBox(), orderLayer.boundingBox()]);
+    if (!pinBox || !layer) return false;
     const x = pinBox.x + pinBox.width / 2;
     const y = pinBox.y + pinBox.height / 2;
-    return x >= headingBox.x && x <= headingBox.x + headingBox.width
-      && y >= headingBox.y && y <= headingBox.y + headingBox.height;
-  }).toBe(true);
-  await pinPreviewSize.click();
-  await page.getByRole('option', { name: /自适应|^Fit$/ }).click();
-  await previewHeading.evaluate((heading) => heading.ownerDocument.defaultView?.scrollTo(0, 250));
-  await expect(marker).toHaveCount(0);
-  await previewHeading.evaluate((heading) => heading.ownerDocument.defaultView?.scrollTo(0, 0));
-  await expect(marker).toBeVisible();
-  await marker.click();
-  await expect(pinThread.getByText(pinText, { exact: true })).toBeVisible();
-  await pinThread.getByRole('textbox', { name: '图钉回复' }).fill(pinReply);
-  await pinThread.getByRole('button', { name: '发送回复' }).click();
-  await expect(pinThread.getByText(pinReply, { exact: true })).toBeVisible();
-  await pinThread.getByRole('button', { name: '标记已解决' }).click();
-  await expect(pinThread.getByRole('button', { name: '重新打开' })).toBeVisible();
-
+    return x >= layer.x && x <= layer.x + layer.width && y >= layer.y && y <= layer.y + layer.height;
+  };
+  const studio = page.locator('.fig-studio');
+  const before = (await frame.boundingBox())!.width;
+  await studio.getByRole('button', { name: '＋', exact: true }).click();
+  await expect.poll(async () => (await frame.boundingBox())!.width).toBeGreaterThan(before);
+  await expect.poll(markerOnLayer).toBe(true);
+  await studio.getByRole('button', { name: '适配', exact: true }).click();
+  await expect.poll(markerOnLayer).toBe(true);
+  await studio.getByRole('textbox', { name: '回复评论' }).fill(pinReply);
+  await studio.getByRole('button', { name: '回复', exact: true }).click();
+  await expect(studio.getByText(pinReply, { exact: true })).toBeVisible();
+  await studio.getByRole('button', { name: '解决', exact: true }).click();
+  await expect(studio.getByRole('button', { name: '重新打开' })).toBeVisible();
   await page.reload();
+  await page.getByTitle('定位评论').click();
   await expect(marker).toBeVisible({ timeout: T.long });
-  const previewFrame = page.frameLocator('iframe[title="index.html"]');
-  await expect(previewFrame.getByRole('heading', { name: previewText })).toBeVisible({ timeout: T.long });
-  await marker.click();
-  await expect(pinThread.getByText(pinReply, { exact: true })).toBeVisible();
-  await expect(pinThread.getByRole('button', { name: '重新打开' })).toBeVisible();
+  await expect(studio.getByText(pinReply, { exact: true })).toBeVisible();
+  await expect(studio.getByRole('button', { name: '重新打开' })).toBeVisible();
   await screenshot('prototype-pin-thread');
-  await pinThread.getByRole('button', { name: '关闭', exact: true }).click();
-
-  const livePreviewText = '订单原型已更新';
-  const updatePreview = await page.request.post(`${projectPath}/files`, {
-    data: { name: 'index.html', content: `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><body><main><h1>${previewText}</h1><p>${livePreviewText}</p></main></body></html>` },
-  });
-  expect(updatePreview.ok(), await updatePreview.text()).toBeTruthy();
-  await expect(previewFrame.getByText(livePreviewText, { exact: true })).toBeVisible({ timeout: T.long });
+  await page.getByTitle('定位评论').click();
   await screenshot('prototype');
+  await stopProjection();
 
   await page.goto(`/automation?projectId=${projectId}`);
   await page.getByPlaceholder(/检查本项目的需求和原型是否一致|check this project’s requirements and prototypes/).fill(routinePrompt);
@@ -1021,9 +998,8 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   const openShare = page.getByRole('button', { name: /^(分享链接|Share)$/u });
   await openShare.click();
   const createShare = page.getByRole('button', { name: /创建链接|Create link/ });
-  await expect(createShare).toBeDisabled();
-  await page.getByRole('button', { name: '分享的原型页面' }).click();
-  await page.getByRole('option', { name: 'index.html', exact: true }).click();
+  await expect(page.getByRole('button', { name: '分享的原型页面' })).toHaveCount(0);
+  await expect(page.getByText('只向项目成员展示最新的需求草稿')).toBeVisible();
   await expect(createShare).toBeEnabled({ timeout: T.long });
   await createShare.click();
   const shareInput = page.getByRole('textbox', { name: /分享链接地址|Share URL/ });
@@ -1031,7 +1007,8 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   const shareUrl = await shareInput.inputValue();
   await page.goto(shareUrl);
   await expect(page.getByText(draftText, { exact: true })).toBeVisible({ timeout: T.long });
-  await expect(page.frameLocator('iframe[title="分享的原型"]').getByRole('heading', { name: previewText })).toBeVisible({ timeout: T.long });
+  await expect(page.locator('iframe[title="分享的原型"]')).toHaveCount(0);
+  await expect(page.getByText(previewText)).toHaveCount(0);
   await screenshot('share');
 
   await page.goto(path);
@@ -1134,44 +1111,14 @@ test('shows current Feishu changes and only the affected prototype from the daem
     data: { file: 'order-search.html' },
   });
   expect(aligned.ok(), await aligned.text()).toBeTruthy();
-  const prototypePath = `/projects/${projectId}?view=prototype`;
-  await page.goto(`${prototypePath}&screen=order-search.html`);
-  const dependencies = page.getByRole('navigation', { name: '关联需求' });
-  const inventory = page.getByRole('navigation', { name: '原型页面目录' });
-  const dependency = dependencies.getByRole('link', { name: '订单查询 v1' });
-  await expect(dependency).toBeVisible({ timeout: T.long });
-  await inventory.getByRole('button', { name: 'order-summary.html', exact: true }).click();
-  await expect(dependencies).toHaveCount(0);
-  await inventory.getByRole('button', { name: 'order-search.html', exact: true }).click();
-  const linkedDocument = `/projects/${projectId}/req/orders?mode=document&version=1&screen=order-search.html&tab=ai`;
-  await expect(dependency).toHaveAttribute('href', linkedDocument);
-  await dependency.click();
-  await expect(page).toHaveURL(new URL(linkedDocument, page.url()).href);
-  await expect(page.getByText('支持订单编号。', { exact: true })).toBeVisible({ timeout: T.long });
-  await page.goBack();
-  await expect(dependency).toBeVisible({ timeout: T.long });
-
-  const retired = await page.request.post(`${projectPath}/files`, {
-    data: {
-      name: 'retired-preview.html',
-      content: '<!doctype html><meta charset="utf-8"><p>订单旧原型</p>',
-      artifactManifest: {
-        kind: 'html', renderer: 'html', exports: ['html'],
-        metadata: {
-          designedFrom: mergePageDesignedFrom(undefined, [pageDesignedFromRecord({
-            reqId: 'orders', docVersion: 9, content: '# 已撤回的订单草案', at: '2026-01-01T00:00:00Z',
-          })]),
-        },
-      },
-    },
-  });
-  expect(retired.ok(), await retired.text()).toBeTruthy();
-  await page.goto(`${prototypePath}&screen=retired-preview.html`);
-  await expect(dependencies.getByRole('link', { name: /v9 不可用/ })).toHaveAttribute('href',
-    `/projects/${projectId}/req/orders?mode=document&version=1&screen=retired-preview.html&tab=ai`);
-  // Keep the synthetic retired dependency out of the Feishu impact check below.
-  const removed = await page.request.delete(`${projectPath}/files/retired-preview.html`);
-  expect(removed.ok(), await removed.text()).toBeTruthy();
+  await page.goto(`/projects/${projectId}?view=prototype&screen=order-search.html`);
+  await expect(page.getByText('共 1 项需求 · 0 个 FIG 画板')).toBeVisible({ timeout: T.long });
+  await expect(page.locator('iframe[title$=".html"]')).toHaveCount(0);
+  await page.getByRole('button', { name: '生成 FIG 原型' }).click();
+  await expect(page).toHaveURL(/\/req\/orders\?.*version=1/);
+  await expect(page.getByRole('button', { name: '从锁定需求 v1 生成 FIG' })).toBeVisible({ timeout: T.long });
+  await expect(page.getByRole('button', { name: '从需求草稿生成 FIG' })).toHaveCount(0);
+  await expect(page.locator('iframe[title$=".html"]')).toHaveCount(0);
 
   // The local browser runner has no Feishu credentials. Keep the prototype impact request on the daemon.
   await page.route(`**${requirementPath}`, async (route) => {
@@ -1321,7 +1268,10 @@ test('selects a nested Feishu directory and keeps the saved project target', asy
       const selected = route.request().postDataJSON() as FeishuProjectTargetRequest;
       savedTarget = { ...selected, setAt: '2026-12-04T00:00:00Z' };
     }
-    await route.fulfill({ json: { projectKey: projectId, target: savedTarget } });
+    const labels = new URL(route.request().url()).searchParams.get('labels') === '1';
+    const target = labels && savedTarget
+      ? { ...savedTarget, spaceName: '订单知识库', folderLabel: '订单需求' } : savedTarget;
+    await route.fulfill({ json: { projectKey: projectId, target } });
   });
 
   await page.goto(`/projects/${projectId}`);
@@ -1349,7 +1299,8 @@ test('selects a nested Feishu directory and keeps the saved project target', asy
   await expect(page.getByText('订单知识库 · 产品项目 / 订单需求')).toBeVisible();
   expect(savedTarget).toMatchObject({ spaceId, parentNodeToken: childToken });
   await page.reload();
-  await expect(page.getByText(`${spaceId} · ${childToken}`)).toBeVisible({ timeout: T.long });
+  await expect(page.getByText('订单知识库 · 订单需求', { exact: true })).toBeVisible({ timeout: T.long });
+  await expect(page.getByText(`${spaceId} · ${childToken}`)).toHaveCount(0);
 });
 
 test('saves Intake drafts, retries a Feishu write, and sends a design run for confirmed placement', async ({ page }, testInfo) => {
