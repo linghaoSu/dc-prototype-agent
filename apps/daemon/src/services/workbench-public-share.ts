@@ -113,8 +113,8 @@ export async function captureWorkbenchShareSnapshot(input: {
   }
 
   if (input.documentOnly) {
-    if (!status || page !== undefined || access !== 'public' || !version) {
-      throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'Choose a confirmed requirement without a page.');
+    if (!status || page !== undefined || (access === 'public' && !version)) {
+      throw new PublicWorkbenchSnapshotError(409, 'CONFLICT', 'Choose a saved requirement without a page.');
     }
     return { version, title: requirementTitleFromDraft(status.reqId, markdown), markdown, pages: [], files: [] };
   }

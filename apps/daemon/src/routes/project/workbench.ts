@@ -777,8 +777,9 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
       return sendApiError(res, 400, 'BAD_REQUEST', 'publishPreview is available on public links');
     }
     if (body.documentOnly !== undefined && (typeof body.documentOnly !== 'boolean' || (body.documentOnly &&
-        (body.access !== 'public' || body.fig || body.screenId !== undefined || (!body.publishPreview && body.versionMode !== 'locked'))))) {
-      return sendApiError(res, 400, 'BAD_REQUEST', 'Choose a public requirement preview without a prototype.');
+        (!body.reqId || body.fig || body.screenId !== undefined ||
+          (body.access === 'public' && !body.publishPreview && body.versionMode !== 'locked'))))) {
+      return sendApiError(res, 400, 'BAD_REQUEST', 'Choose a requirement without a prototype.');
     }
     if (body.versionMode !== undefined && body.versionMode !== 'latest' && body.versionMode !== 'locked') {
       return sendApiError(res, 400, 'BAD_REQUEST', 'versionMode must be latest or locked');

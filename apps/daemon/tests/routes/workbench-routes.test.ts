@@ -866,6 +866,18 @@ describe('workbench routes & persistence', () => {
     await lock();
     await requirementsDoc.saveDraft(ctx, { content: '# Orders\n\nDraft secret' });
     await writeFile(path.join(projectDir, 'pages', 'orders.html'), '<html>Private prototype</html>');
+    const team = { reqId: 'orders', access: 'team', documentOnly: true };
+    expect((await reqJson('POST', links, { ...team, screenId: 'pages/orders.html' })).status).toBe(400);
+    for (const versionMode of ['latest', 'locked']) {
+      const created = await reqJson('POST', links, { ...team, versionMode });
+      expect(created.status).toBe(201);
+      const path = '/api/share/' + created.body.shareLink.token;
+      const read = await reqJson('GET', path);
+      expect(read.status).toBe(200);
+      expect(read.body).toMatchObject({ pages: [], previewUrl: null, shareLink: { documentOnly: true } });
+      expect((await reqJson('GET', path + '?screen=pages%2Forders.html')).status).toBe(404);
+      expect((await reqJson('GET', path + '/files/pages/orders.html')).status).toBe(404);
+    }
     const frozen = (await reqJson('GET', frozenPath)).body;
     const latest = (await reqJson('GET', latestPath)).body;
     expect(frozen.publicRequirement.markdown).toContain('Version one');

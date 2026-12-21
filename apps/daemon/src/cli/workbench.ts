@@ -43,7 +43,8 @@ const HELP = `Usage
     Supply {mapping:{frontend,backend,qaMode,qa}}. Each repository entry is {projectId,label} or null.
     Use gitlab repos or gitlab resolve for repository IDs. This does not move the design project.
   ${CLI} workbench share-links list|create --project <id>
-    Document only: {"reqId":"<id>","access":"public","versionMode":"locked","documentOnly":true,"publishPreview":true}
+    Team document only: {"reqId":"<id>","access":"team","versionMode":"latest","documentOnly":true}
+    Public document only: {"reqId":"<id>","access":"public","versionMode":"locked","documentOnly":true,"publishPreview":true}
   ${CLI} workbench share-links revoke <linkId> --project <id>
   ${CLI} workbench share-links resolve <token> [--screen <file>]
   ${CLI} workbench memory list|add --project <id>

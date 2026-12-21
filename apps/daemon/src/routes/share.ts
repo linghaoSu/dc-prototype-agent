@@ -225,7 +225,8 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
     }
 
     const activeSnapshot = snapshot ?? liveSnapshot;
-    if (shareLink.documentOnly && (!activeSnapshot?.version || activeSnapshot.pages.length)) {
+    if (shareLink.documentOnly && ((!isTeamLink && !activeSnapshot?.version) ||
+        (isTeamLink && shareLink.versionMode === 'locked' && !activeSnapshot) || activeSnapshot?.pages.length)) {
       return sendApiError(res, 409, 'CONFLICT', 'The confirmed document is unavailable.');
     }
     if (activeSnapshot) {
@@ -297,7 +298,7 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       return sendApiError(res, 400, 'BAD_REQUEST', 'screen must be a project page');
     }
     let pages: string[] = [];
-    if (canReadWorkingTree && ctx.listProjectPages) {
+    if (!shareLink.documentOnly && canReadWorkingTree && ctx.listProjectPages) {
       try {
         pages = await ctx.listProjectPages(project, actor);
       } catch {

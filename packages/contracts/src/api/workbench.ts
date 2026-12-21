@@ -285,7 +285,7 @@ export type ShareLinkVersionMode = 'latest' | 'locked';
 
 export interface ShareLinkDto {
   fig?: boolean;
-  /** A public link limited to the confirmed document, including on future updates. */
+  /** No file previews, including on future updates. Public links only show confirmed text. */
   documentOnly?: boolean;
   /** No document or prototype was published. */
   overviewOnly?: boolean;
@@ -305,7 +305,7 @@ export interface ShareLinkDto {
 
 export interface ShareLinkCreateRequest {
   fig?: boolean;
-  /** Publish the confirmed document without any project files. */
+  /** Share just the requirement, excluding project files. Only confirmed text can be public. */
   documentOnly?: boolean;
   /** Omit for a team link that shares only project prototypes. */
   reqId?: string;

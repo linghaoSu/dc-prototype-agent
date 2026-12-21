@@ -4059,7 +4059,7 @@ function WorkbenchSurface({
         }}
       />
 
-      <HandoffExportModal
+      {skipRemoteHydration && <HandoffExportModal
         open={handoffModalOpen}
         locale={locale}
         {...(liveWorkbenchProjectId ? { liveProjectId: liveWorkbenchProjectId } : {})}
@@ -4071,7 +4071,7 @@ function WorkbenchSurface({
         boundPrototypeData={boundPrototypeDataForVersion}
         onClose={() => setHandoffModalOpen(false)}
         onExportComplete={() => pushNotice('success', isZh ? '交付包 ZIP 已导出' : 'Handoff ZIP exported')}
-      />
+      />}
 
       {activeShareLink && <ShareLinkModal
         open={shareModalOpen}

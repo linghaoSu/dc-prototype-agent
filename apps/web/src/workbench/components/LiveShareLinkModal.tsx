@@ -88,7 +88,8 @@ export function LiveShareLinkModal({
     && (versionMode === 'locked' || publishPreview)
     && confirmedVersions.length === 0;
   const publicPreview = access === 'public' && (versionMode === 'locked' || publishPreview);
-  const documentOnly = publicPreview && (screens.length === 0 || selectedScreen === DOCUMENT_ONLY);
+  const teamDocument = access === 'team' && !!reqId && screenStatus === 'ready' && !screens.length;
+  const documentOnly = teamDocument || (publicPreview && (screens.length === 0 || selectedScreen === DOCUMENT_ONLY));
   const scopeSelected = (access === 'public' && (!publicPreview || documentOnly) && !!reqId)
     || (screenStatus === 'ready' && (screens.length === 0 ? Boolean(reqId)
       : selectedScreen === ALL_PAGES || screens.some((screen) => screen.id === selectedScreen)));
@@ -232,7 +233,8 @@ export function LiveShareLinkModal({
                 <span className="wb-chip wb-chip--live">{isZh ? '实时' : 'Live'}</span>
               </span>
               <span className="wb-share-mode-desc">
-                {documentOnly ? (isZh ? '只展示最新锁定需求' : 'Show only the latest confirmed document') : access === 'public'
+                {teamDocument ? (isZh ? '只向项目成员展示最新的需求草稿' : 'Show members only the latest requirement draft')
+                  : documentOnly ? (isZh ? '只展示最新锁定需求' : 'Show only the latest confirmed document') : access === 'public'
                   ? (isZh ? '自动同步最新发布确认版本与原型' : 'Follows newest confirmed requirement & prototype')
                   : (isZh ? '打开时自动展示最新草稿与最新原型' : 'Always resolves latest requirement & prototype')}
               </span>
