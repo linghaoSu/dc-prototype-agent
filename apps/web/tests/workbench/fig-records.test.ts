@@ -48,11 +48,15 @@ const form = (code: string, option: string) =>
   formRecord(flow, rows, [choice, key], (n) => (n === key ? code : option));
 
 it('validates typed fields and preserves the requirement defaults independently of order', () => {
-  expect(form('  ', '表格')).toEqual({ error: '请填写编号' });
-  expect(form('C1 ', '文档')).toEqual({ error: '编号已存在，请使用其他名称' });
-  expect(form('1234', '文档')).toEqual({ error: '编号最多 3 个字符' });
-  expect(form('C2', '')).toEqual({ error: '请选择类型' });
-  expect(form('C2', '旧值')).toEqual({ error: '请重新选择类型' });
+  expect(form('  ', '')).toEqual({
+    error: '请选择类型',
+    errors: { 'type-select': '请选择类型', 'code-input': '请填写编号' },
+  });
+  expect(form('  ', '表格')).toEqual({ error: '请填写编号', errors: { 'code-input': '请填写编号' } });
+  expect(form('C1 ', '文档')).toMatchObject({ error: '编号已存在' });
+  expect(form('1234', '文档')).toMatchObject({ error: '编号最多 3 个字符' });
+  expect(form('C2', '')).toMatchObject({ error: '请选择类型' });
+  expect(form('C2', '旧值')).toMatchObject({ error: '请重新选择类型' });
   expect(form(' A3 ', '文档')).toEqual({
     record: { number: 'A3', type: '文档', owner: '成员一', state: '待处理' },
   });

@@ -291,6 +291,23 @@ describe('W1.3 Unified Workspace Stage Components', () => {
     expect(screen.getByText('统一收银台改版')).toBeTruthy();
   });
 
+  it('keeps lock and generation unavailable during Feishu readback without claiming FIG generation', () => {
+    const onLock = vi.fn();
+    const onGenerate = vi.fn();
+    render(
+      <DocumentStage
+        requirement={requirements[0]!} version="draft" completeness={incompletePrd}
+        linkedScreens={[]} comments={[]} onSyncFeishu={vi.fn()} feishuSyncBusy
+        onLockRequirement={onLock} onGeneratePrototype={onGenerate}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '锁定需求' }));
+    fireEvent.click(screen.getByRole('button', { name: 'AI 生成 FIG' }));
+    expect(onLock).not.toHaveBeenCalled();
+    expect(onGenerate).not.toHaveBeenCalled();
+    expect(screen.queryByText(/正在生成原型/)).toBeNull();
+  });
+
   it('DocumentStage renders read-only Feishu PRD, completeness CTA, quick chips, and comment anchors', () => {
     const onAiCompletePrd = vi.fn();
     const onOpenCompare = vi.fn();

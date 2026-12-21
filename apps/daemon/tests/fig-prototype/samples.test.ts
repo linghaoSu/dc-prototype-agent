@@ -37,7 +37,7 @@ const catalogue = [
   shell('none'),
   shell('selector'),
   grid,
-  sample('details', ['键值摘要', '面包屑与主操作']),
+  sample('details', ['键值摘要', '面包屑与主操作', '面包屑']),
   sample('form', ['返回式页标题', '表单容器', '单行输入', '单选下拉', '取消与提交']),
   sample('confirm', ['二次确认', '对话框遮罩']),
   sample('empty', ['表格空态'], { emptyBody: { width: 1010, height: 160 } }),
@@ -99,6 +99,84 @@ it('recognizes record pages inside a discussion document and keeps acceptance ta
   expect(pages).toHaveLength(5);
   expect(pages.every((p) => p.selections.length && !p.blockers.length)).toBe(true);
   expect(recordPlan(markdown + '\n## 另一列表\n按编号搜索\n|编号|名称|\n|---|---|\n|X|Y|')).toBeUndefined();
+});
+
+// Fictional record data. Freezing a discussion preserves the PRD wrapper
+// and its acceptance table. Neither one is another screen.
+const registration = `# 器材借用登记与查询
+## 需求描述
+# 器材借用管理
+工作空间「创意工作室」需要登记拍摄设备的借用情况。左侧导航包含「借用记录」。
+## 借用记录列表
+按借用编号搜索，按状态筛选。点击借用编号查看详情，点击「登记借用」进入录入页。
+| 借用编号 | 设备 | 借用人 | 状态 |
+| --- | --- | --- | --- |
+| B001 | 相机 | 小林 | 借用中 |
+| B002 | 补光灯 | 小周 | 已归还 |
+| B003 | 三脚架 | 小方 | 借用中 |
+## 登记借用
+- 点击「提交登记」时，先去掉借用编号和借用人的首尾空格。去除后为空，按必填未填处理；非空再检查长度。借用编号最多 12 个字符，借用人最多 8 个字符。
+- 使用去掉首尾空格后的借用编号在全部借用记录中查重。借用编号必须唯一，已归还的 B002 也不可复用。重复时统一提示「借用编号已存在」。
+- 设备必选，可选相机、补光灯或三脚架。
+- 校验失败时，留在当前表单，保留已填值和已选设备，提示对应错误，不新增记录。
+- 校验通过后，保存去掉首尾空格的借用编号和借用人，返回列表，在顶部新增一条「借用中」记录。
+- 点击「取消」直接返回列表，不保存本次登记。
+**验收条件**
+以下场景独立验证。
+| 场景 | 操作 | 预期结果 |
+| --- | --- | --- |
+| 正常登记 | 输入未使用的12字符借用编号和8字借用人 | 登记成功，列表顶部新增一条「借用中」记录 |
+| 重复 | 输入 B002 | 借用编号已存在，列表保持不变 |
+## 借用详情
+展示所选记录的借用编号、设备、借用人和状态。可以返回列表。`;
+const noWrapper = (s: string) => s.replace('## 需求描述\n', '');
+const noTable = (s: string) => s.replace(/\| 场景 [\s\S]*?## 借用详情/, '重复时列表不变。\n## 借用详情');
+const splitFields = (s: string) => s.replace(/- 点击「提交登记」[^\n]+/, `- 借用编号必填，最多 12 个字符，不能重复。
+- 借用人必填，最多 8 个字符。
+- 点击「提交登记」时去除首尾空格。`);
+
+it.each([
+  ['locked PRD', registration],
+  ['without introduction', noWrapper(registration)],
+  ['prose checks', noTable(registration)],
+  ['split fields', splitFields(registration)],
+  ['reformatted', noTable(splitFields(noWrapper(registration))).replace('**验收条件**', '### 验收条件')],
+] as const)('matches the same verified slots for %s', (_, source) => {
+  const plan = recordPlan(source);
+  expect(plan).toMatchObject({
+    product: '器材借用管理', navigation: '借用记录', workspace: '创意工作室',
+    search: '借用编号', filters: ['状态'], defaults: { field3: '借用中' },
+    submit: '提交登记', issues: [],
+    fields: [
+      { key: 'field0', label: '借用编号', required: true, unique: true, limit: 12 },
+      { key: 'field1', label: '设备', required: true, unique: false, options: ['相机', '补光灯', '三脚架'] },
+      { key: 'field2', label: '借用人', required: true, unique: false, limit: 8 },
+    ],
+  });
+  expect(plan?.rows.map((r) => r[0])).toEqual(['B001', 'B002', 'B003']);
+  const pages = suggestSamples(catalogue, source, '登记');
+  expect(pages.flatMap((p) => p.blockers)).toEqual([]);
+  expect(pages.map((p) => [p.name, p.selections[0]?.board])).toEqual([
+    ['借用记录列表', 'table'], ['登记借用', 'form'], ['借用详情', 'details'], ['表格空态', 'empty'],
+  ]);
+});
+
+it('separates the visible action from its submit command and binds the requested record attributes', () => {
+  const v2 = splitFields(noTable(registration)) + `
+- 仅当记录状态为「借用中」时，详情页显示「归还设备」按钮。点击后弹出二次确认框，提示当前记录的借用编号和设备名称。
+- 点击「取消」后关闭确认框，仍停留在原借用详情页，记录状态不变。
+- 点击「确认归还」后，当前记录的状态变为「已归还」，显示「归还成功」，详情页隐藏「归还设备」按钮。已归还的设备不得在同一条借用记录中再次归还。
+- 返回列表时保留原搜索关键词和状态筛选条件，按最新状态显示结果。`;
+  expect(recordPlan(v2)).toMatchObject({
+    issues: [],
+    transition: {
+      action: '归还设备', confirm: '确认归还', from: '借用中', to: '已归还',
+      context: ['field0', 'field1'], success: '归还成功', hideWhenUnavailable: true,
+    },
+  });
+  expect(suggestSamples(catalogue, v2, '').map((p) => p.name)).toEqual([
+    '借用记录列表', '登记借用', '借用详情', '归还设备', '表格空态',
+  ]);
 });
 
 it('composes by slot capacity and workspace scope, never by a product title', () => {
