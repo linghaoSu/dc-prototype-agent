@@ -22,6 +22,7 @@ export type FigPane = {
   data: FigResponse;
   readonly: boolean;
   baseline?: number;
+  confirmedDigest?: string;
   memory: JourneyMemory;
   intent?: FigIntent;
   selected?: FigFocus;
@@ -148,6 +149,7 @@ export function useWorkbenchFig(input: {
   requirement?: string;
   context?: WorkspaceCollabContext | null;
   hash?: string;
+  currentBaseline?: boolean;
   item: RequirementItem;
   ready: boolean;
   draft: boolean;
@@ -221,6 +223,10 @@ export function useWorkbenchFig(input: {
   }, [reload]);
   const data = entry?.data;
   const doc = data?.document;
+  // A filtered GET can legitimately be empty even when an earlier version
+  // already has a FIG. Only a new generation may build on that revision.
+  const confirmedDigest = !draft && input.currentBaseline ? hash : undefined;
+  const editable = draft || Boolean(confirmedDigest && (!doc || !data?.headRevision || data.headRevision === doc.revision));
   const selected = selection?.key === key ? selection.focus : undefined;
   const request = intent?.key === key ? intent.value : undefined;
   const focus = useCallback((value: FigFocus) => setSelection({ key, focus: value }), [key]);
@@ -237,7 +243,7 @@ export function useWorkbenchFig(input: {
   );
   const save = useCallback(
     async (mutation: FigMutation, signal?: AbortSignal) => {
-      if (!url || !draft) throw Error('请打开当前需求草稿');
+      if (!url || !editable) throw Error('请打开当前需求草稿或最新锁定版');
       const ticket = ++seq.current;
       const next = await requestFig(url, headers, mutation, signal);
       if (signal?.aborted || ticket !== seq.current) throw Error('本次操作已结束，请重新加载');
@@ -246,7 +252,7 @@ export function useWorkbenchFig(input: {
       update(next);
       return next.document;
     },
-    [url, headers, draft, update],
+    [url, headers, editable, update],
   );
   const comparison = useFigDiff(key, url, headers, doc, input.diff);
   const source = doc?.requirement;
@@ -278,7 +284,7 @@ export function useWorkbenchFig(input: {
   }, [readSource, url, sourceId, headers]);
   const linked = readSource && live?.id === sourceId ? live : undefined;
   const visible = linked?.source ?? (!hasDraft ? source : undefined);
-  const digest = visible?.digest ?? item.contentSha256 ?? undefined;
+  const digest = !draft ? hash : visible?.digest ?? item.contentSha256 ?? undefined;
   const stale = Boolean(draft && source && digest && digest !== source.digest);
   const screens = useMemo(() => (doc ? figScreenList(doc, item, stale) : []), [doc, item, stale]);
   const active = useMemo(
@@ -291,6 +297,8 @@ export function useWorkbenchFig(input: {
   );
   return {
     doc,
+    editable,
+    confirmedDigest,
     data,
     url,
     key,

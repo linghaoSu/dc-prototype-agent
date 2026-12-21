@@ -312,7 +312,7 @@ export function DocumentStage({
                     : '正在生成原型…'
                   : locale === 'en'
                     ? 'Generate Prototype'
-                    : '生成 HTML'}
+                    : 'AI 生成 FIG'}
               </button>
             )}
             <button

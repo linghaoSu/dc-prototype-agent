@@ -422,6 +422,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
     input: FigMutation,
     load: (source: FigPrototype['source']) => Promise<Source>,
     author?: string | null,
+    checkBaseline?: (digest: string | undefined) => Promise<void>,
   ) {
     const prev = row();
     const check = (latest: Row | undefined) => {
@@ -506,7 +507,10 @@ export function figStore(db: Database.Database, project: string, requirement: st
         (await projectScreens(prev.document, !!native)).some((s) => s.libraryRevision !== libraryRevision)
       )
         refuse('请先确认组件库升级，再重新生成。', 409);
-      if (input.source !== 'draft' && input.source !== 'feishu') refuse('Choose Feishu or draft');
+      if (input.source !== 'draft' && input.source !== 'feishu' && input.source !== 'confirmed')
+        refuse('Choose Feishu, draft or confirmed');
+      if (input.source === 'confirmed' && !input.expectedDigest)
+        refuse('请先读取已锁定需求再生成。');
       if (input.onlyScreen !== undefined) {
         if (!prev || typeof input.onlyScreen !== 'string' || !input.onlyScreen) refuse('请选择已有画板');
         protectedBefore = await view(prev);
@@ -770,6 +774,8 @@ export function figStore(db: Database.Database, project: string, requirement: st
         }
       }
     }
+    // Recheck the active baseline after rendering, before the revision CAS.
+    if (checkBaseline) await checkBaseline(result.requirement?.digest);
     db.transaction(() => {
       check(row());
       if (!file && currentLibrary(db).id !== release.id) refuse('组件库已更新，请重新加载后再保存。', 409);

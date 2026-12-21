@@ -1033,6 +1033,49 @@ it('derives the DCE handoff and preview from the selected native FIG revision', 
   expect(restored.body.document.handoff).toEqual(created.body.document.handoff);
 });
 
+it('generates and edits the latest locked FIG without reading a newer draft, and keeps prior versions immutable', { timeout: 180_000 }, async () => {
+  await sketchFixture(true);
+  const { projectId, requirementsDoc, reqJson } = await setupHarness();
+  const ctx = { projectId, metadata: null, actor: null, workspace: null, reqId: 'tests' };
+  const content = '# 模型测试\n## 模型测试列表\n## 新建测试\n- 测试任务名称：输入\n- 目标服务：选择';
+  await requirementsDoc.create(ctx, { id: 'tests', title: '模型测试', content });
+  const url = '/api/projects/' + projectId + '/requirements/tests/fig';
+  const source = () => reqJson('GET', url + '/source?source=confirmed');
+  const lock = async () => {
+    const draft = await requirementsDoc.status(ctx);
+    await requirementsDoc.confirm(ctx, { mode: 'direct', expectedContentSha256: draft.contentSha256! }, null);
+    return draft.contentSha256!;
+  };
+  expect((await source()).status).toBe(409);
+  const v1 = await lock();
+  const one = url + '?sourceHash=' + v1;
+  expect((await reqJson('GET', one)).body).toMatchObject({ headRevision: 0, document: null });
+  await requirementsDoc.saveDraft(ctx, { content: content + '\n## 测试详情' });
+  expect((await source()).body).toMatchObject({ digest: v1, source: 'confirmed' });
+  const make = { action: 'generate', source: 'confirmed', expected: 0 };
+  expect((await reqJson('POST', one, make)).status).toBe(400);
+  const first = await reqJson('POST', one, { ...make, expectedDigest: v1 });
+  expect(first.body.document).toMatchObject({ revision: 1, source: 'confirmed', requirement: { digest: v1 } });
+  expect(first.body.document.screens).toHaveLength(2);
+  const id = '新建测试/submit';
+  const edit = { action: 'edit', expected: 1, changes: [{ id, attributes: { text: '提交测试' } }] };
+  expect((await reqJson('POST', one, edit)).status).toBe(200);
+  const v2 = await lock();
+  const two = url + '?sourceHash=' + v2;
+  expect(v2).not.toBe(v1);
+  expect((await reqJson('GET', two)).body).toMatchObject({ headRevision: 2, document: null });
+  expect((await reqJson('POST', one, { ...edit, expected: 2 })).status).toBe(409);
+  expect((await reqJson('POST', two, { ...make, expectedDigest: v1, expected: 2 })).status).toBe(409);
+  const next = await reqJson('POST', two, {
+    action: 'assistant', expected: 2, scope: { source: 'confirmed', expectedDigest: v2 }, plan: '{"action":"generate"}',
+  });
+  expect(next.body.document).toMatchObject({ revision: 3, requirement: { digest: v2 } });
+  expect(next.body.document.screens).toHaveLength(3);
+  expect(next.body.document.screens[1].elements).toContainEqual(expect.objectContaining({ id, text: '提交测试' }));
+  expect((await reqJson('POST', two, { action: 'restore', expected: 3, revision: 2 })).status).toBe(409);
+  expect((await reqJson('GET', one)).body).toMatchObject({ headRevision: 3, document: { revision: 2 } });
+});
+
 it('compiles linked Feishu content without prototype files and preserves the last FIG on read failure', { timeout: 180_000 }, async () => {
   await sketchFixture(true);
   const doc = { spaceId: 'sp_1', nodeToken: 'wikcn_1', docToken: 'doxcn_1', url: null, title: '模型测试', revision: 1, hasChild: false };

@@ -10,19 +10,20 @@ const HELP = `Usage
     Pass {expected,master?} for the library FIG. Preview a fileBase64 or restore release id and publish the reviewed body with approvedSha256.
   ${CLI} workbench library impact|sync --project <id> --request-file <path|->
     Review {expected,affected?} and sync {expected,items:[{requirement,revision}]} against the same release.
-  ${CLI} workbench fig ai --project <id> --requirement <reqId> --prompt-file <path|-> [--source feishu|draft] [--screen <id>] [--node <id>] [--agent codex|claude]
+  ${CLI} workbench fig ai --project <id> --requirement <reqId> --prompt-file <path|-> [--source feishu|draft|confirmed] [--screen <id>] [--node <id>] [--agent codex|claude]
   ${CLI} workbench fig deliveries --project <id> --requirement <reqId>
   ${CLI} workbench fig freeze --project <id> --requirement <reqId> --request-file <path|->
     Use {revision, requirementDigest, requirementVersion, libraryRevision}. An explicit null version freezes a draft.
   ${CLI} workbench fig delivery <id> --project <id> --requirement <reqId> [--include fig]
   ${CLI} workbench fig diff --project <id> --requirement <reqId> --from <revision> --to <revision>
-  ${CLI} workbench fig source --project <id> --requirement <reqId> [--source feishu|draft]
+  ${CLI} workbench fig source --project <id> --requirement <reqId> [--source feishu|draft|confirmed]
   ${CLI} workbench fig toolbars --project <id> --requirement <reqId> [--include fig]
-  ${CLI} workbench fig samples --project <id> --requirement <reqId> [--source draft|feishu]
+  ${CLI} workbench fig samples --project <id> --requirement <reqId> [--source draft|feishu|confirmed]
   ${CLI} workbench fig show --project <id> --requirement <reqId> [--screen <file>] [--revision <n> | --source-hash <sha256>]
-  ${CLI} workbench fig save --project <id> --requirement <reqId> [--screen <file>] --request-file <path|->
+  ${CLI} workbench fig save --project <id> --requirement <reqId> [--screen <file> | --source-hash <confirmed-sha256>] --request-file <path|->
     First page capture with --screen: {"action":"capture","expected":0,"screen":<FigScreen>}
     Generate with the configured DCE6 library: {"action":"generate","expected":0,"source":"feishu"}
+    Use the current locked version: {"action":"generate","expected":0,"source":"confirmed","expectedDigest":"<digest from fig source --source confirmed>"}
     Refresh one board and verify the others are unchanged: {"action":"generate","expected":1,"source":"draft","onlyScreen":"<id>"}
     Link a document block: {"action":"link","expected":1,"link":{"section":"<id>","block":{"granularity":"subheading","id":"<id>::b1"},"screen":"<screen>","node":"<id>"}}
     Omit block for a whole section. Set remove=true on the request to unlink.
@@ -120,7 +121,7 @@ const OPERATIONS = new Map<string, Operation>([
   ['fig toolbars', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig/samples/toolbars`, query: { include: 'include' } }],
   ['fig samples', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig/samples`, query: { source: 'source' } }],
   ['fig show', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig`, query: { revision: 'revision', screen: 'screen', 'source-hash': 'sourceHash' } }],
-  ['fig save', { method: 'POST', path: `${PROJECT}/requirements/:requirement/fig`, query: { screen: 'screen' }, body: 'required' }],
+  ['fig save', { method: 'POST', path: `${PROJECT}/requirements/:requirement/fig`, query: { screen: 'screen', 'source-hash': 'sourceHash' }, body: 'required' }],
   ['feature-groups list', { method: 'GET', path: FEATURE_GROUPS }],
   ['feature-groups create', { method: 'POST', path: FEATURE_GROUPS, body: 'required' }],
   ['feature-groups replace', { method: 'PUT', path: FEATURE_GROUPS, body: 'required' }],
@@ -230,7 +231,7 @@ export async function runWorkbenchCli(args: string[], deps: WorkbenchCliDeps): P
   let figPrompt='';
   if(ai){
     if(!values['prompt-file']||values['request-file']!==undefined)return usage('Use --prompt-file <path|-> for a FIG request.');
-    if(values.source!==undefined&&values.source!=='feishu'&&values.source!=='draft')return usage('Choose feishu or draft.');
+    if(values.source!==undefined&&values.source!=='feishu'&&values.source!=='draft'&&values.source!=='confirmed')return usage('Choose feishu, draft or confirmed.');
     if(values.agent!==undefined && values.agent!=='codex' && values.agent!=='claude')return usage('Choose codex or claude.');
     if(values.node!==undefined&&(!values.screen?.trim()||!values.node.trim()))return usage('Provide --screen <id> with --node <id>.');
     try {figPrompt=(await deps.readRequestFile(values['prompt-file'])).trim()}catch{return usage('Could not read --prompt-file.')}
@@ -272,7 +273,7 @@ export async function runWorkbenchCli(args: string[], deps: WorkbenchCliDeps): P
       const {planAndSaveFig}=await import('./fig-ai.js');
       response=await planAndSaveFig({
         fetch:deps.fetch??fetch,base,endpoint,headers,project:values.project!.trim(),prompt:figPrompt,agent:values.agent??'codex',
-        ...(values.source==='feishu'||values.source==='draft'?{source:values.source}:{}),
+        ...(values.source==='feishu'||values.source==='draft'||values.source==='confirmed'?{source:values.source}:{}),
         ...(values.screen?{screen:values.screen}:{}),
         ...(values.node?{node:values.node}:{}),
       });

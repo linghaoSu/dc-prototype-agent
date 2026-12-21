@@ -349,7 +349,7 @@ export type FigSource = {
   title: string;
   markdown: string;
   digest: string;
-  source: 'feishu' | 'draft';
+  source: 'feishu' | 'draft' | 'confirmed';
 };
 export interface FigRequirement {
   markdown: string;
@@ -359,7 +359,7 @@ export interface FigRequirement {
 }
 
 export interface FigEditScope {
-  source: 'feishu' | 'draft';
+  source: 'feishu' | 'draft' | 'confirmed';
   expectedDigest?:string;
   screen?:string;
   node?:string;
@@ -419,7 +419,7 @@ export interface FigPrototype {
   handoffIndex?: Record<string, number>;
   revision: number;
   createdAt: number;
-  source: 'feishu' | 'draft';
+  source: 'feishu' | 'draft' | 'confirmed';
   sourceDigest: string;
   title: string;
   screens: FigScreen[];
@@ -459,6 +459,8 @@ export type FigMutation =
   | { action: 'upgrade'; expected: number; libraryRevision: string }
   | { action: 'restore'; expected: number; revision: number };
 export interface FigResponse {
+  /** The write precondition even when the requested requirement has no FIG yet. */
+  headRevision?: number;
   /** Deployment setting for the editor. A rejected setting disables the build fallback. */
   editorUrl?: string | null;
   document: FigPrototype | null;

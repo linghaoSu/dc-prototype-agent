@@ -4,7 +4,7 @@ import type { FigSample, FigSamplePage, FigSampleReport, FigToolbarReport } from
 type Props = {
   url: string;
   headers: HeadersInit;
-  source: 'draft' | 'feishu';
+  source: 'draft' | 'feishu' | 'confirmed';
   digest?: string | undefined;
   onClose: () => void;
 };
@@ -142,7 +142,7 @@ export function FigSamples({ url, headers, source, digest, onClose }: Props) {
     >
       <div className="fs-sample-heading">
         <div>
-          <strong>按结构匹配样板</strong>　{source === 'draft' ? '需求草稿' : '飞书正文'}
+          <strong>按结构匹配样板</strong>　{source === 'confirmed' ? '已锁定需求' : source === 'draft' ? '需求草稿' : '飞书正文'}
         </div>
         <div className="fs-sample-tools">
           <button type="button" aria-pressed={!bars} onClick={() => showBars(false)}>

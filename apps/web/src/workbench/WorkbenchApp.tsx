@@ -1347,10 +1347,12 @@ function WorkbenchSurface({
     ?? projectRequirements.find((item) => item.id === liveReqId)
     ?? projectRequirements[0]
     ?? INITIAL_REQUIREMENTS[0]!;
+  const selectedBaseline = currentDetail?.status.versions.find(v => v.version === liveVersion);
   const fig = useWorkbenchFig({
     project:liveProjectId,requirement:liveReqId,context:projectWorkspaceContext,
     item:sourceReq,ready:!!currentDetail&&!skipRemoteHydration,
-    hash:currentDetail?.status.versions.find(v=>v.version===liveVersion)?.contentSha256,
+    hash:selectedBaseline?.contentSha256,
+    currentBaseline:liveVersion === currentDetail?.status.current && selectedBaseline?.state === 'current' && !!selectedBaseline.confirmed,
     draft:liveVersion==='draft',screen:requirementRoute?.screenId,diff:diffViewEnabled,
   });
   const activeReq = fig.active;
@@ -1864,7 +1866,7 @@ function WorkbenchSurface({
       generateAll = false,
     ) => {
       if (!currentDetail || currentDetail.item.projectId !== activeReq.projectId || currentDetail.item.id !== activeReq.id) return;
-      if (route.page !== 'requirement' || route.version !== 'draft') {
+      if (route.page !== 'requirement' || (route.version !== 'draft' && !(modeOverride === 'design' && fig.editable))) {
         pushNotice('info', isZh ? '打开当前草稿后再运行 AI 修改。' : 'Open the current draft before running AI changes.');
         return;
       }
@@ -2107,7 +2109,7 @@ function WorkbenchSurface({
 
   const handleSendAiMessage = useCallback(
     (text: string, options?: { modeOverride?: 'author' | 'design' }) => {
-      if (route.page !== 'requirement' || route.version !== 'draft') return;
+      if (route.page !== 'requirement' || (route.version !== 'draft' && !(options?.modeOverride === 'design' && fig.editable))) return;
       const userMsg: AiChatMessage = {
         id: `usr_${Date.now().toString(36)}`,
         role: 'user',
@@ -2163,6 +2165,7 @@ function WorkbenchSurface({
     [
       activeReq,
       activeChatKey,
+      fig.editable,
       applyAiRequirementUpdate,
       dispatchLiveAiRun,
       isZh,
@@ -2942,7 +2945,9 @@ function WorkbenchSurface({
   }, [activeVersionSections, activeReq.id, activeScreen?.id, locale]);
 
   const [designFile, setDesignFile] = useState('');
-  const showFig = !!fig.doc || Boolean(!skipRemoteHydration && requirementRoute && !activeScreen);
+  const showFig = !!fig.doc || Boolean(!skipRemoteHydration && requirementRoute &&
+    (!activeScreen || (!requirementRoute.screenId && (liveVersion !== 'draft' || !htmlLinkedScreens.length))));
+  const canChatOnFig = !skipRemoteHydration && fig.editable && showFig && (activeMode === 'prototype' || activeMode === 'compare');
   const openFigAction=(target:'设计'|'分享'|'交付'|'预览')=>{
     if(route.page!=='requirement')return;
     if(activeMode!=='compare'&&activeMode!=='prototype') navigate({...route,mode:'prototype'});
@@ -2970,7 +2975,8 @@ function WorkbenchSurface({
       <Suspense fallback={<div className="wb-fig-loading" role="status">{isZh?'正在打开交互原型…':'Opening interactive prototype…'}</div>}>
         <WorkbenchFigStage key={fig.key} project={activeReq.projectId} req={activeReq.id} review={null}
           initialPage={fig.screen} headers={fig.headers} embed={{
-            data:fig.data,readonly:activeVersion!=='draft',baseline:activeVersion==='draft'?undefined:activeVersion,memory:fig.memory,
+            data:fig.data,readonly:!fig.editable,baseline:activeVersion==='draft'?undefined:activeVersion,memory:fig.memory,
+            confirmedDigest:fig.confirmedDigest,
             intent:fig.request,selected:fig.selected,onFocus:fig.focus,onExit:fig.resetIntent,onSaved:fig.saved,
             arrival:fig.arrival,onVisit:(reqId,screenId,arrival)=>{
               fig.transfer(reqId,screenId,arrival);
@@ -3817,10 +3823,10 @@ function WorkbenchSurface({
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                {!skipRemoteHydration && currentDetail && activeMode !== 'review' && (
-                  <button type="button" className="wb-btn wb-btn-sm wb-btn-primary" disabled={fig.loading||activeVersion!=='draft'} onClick={openDesign}>
+                {!skipRemoteHydration && currentDetail && activeMode !== 'review' && (!showFig || fig.doc || activeMode === 'document') && (
+                  <button type="button" className="wb-btn wb-btn-sm wb-btn-primary" disabled={fig.loading||!fig.editable} onClick={openDesign}>
                     <PenTool size={13} aria-hidden="true" />
-                    <span>{isZh ? '设计模式' : 'Design mode'}</span>
+                    <span>{showFig && !fig.doc ? (isZh ? '生成 FIG 原型' : 'Generate FIG') : (isZh ? '设计模式' : 'Design mode')}</span>
                   </button>
                 )}
                 <button type="button" className="wb-btn wb-btn-sm" onClick={() => setSketchModalOpen(true)}>
@@ -3925,12 +3931,12 @@ function WorkbenchSurface({
                   activeCommentId={activeCommentId}
                   onAiCompletePrd={handleAiCompleteMissingPrd}
                   generatePrototypeBusy={isSending}
-                  figHref={skipRemoteHydration ? undefined : '?' + new URLSearchParams({ figProject: activeReq.projectId, figRequirement: activeReq.id })}
-                  onGeneratePrototype={() => {
+                  figHref={skipRemoteHydration ? undefined : buildWorkbenchPath({ ...route, mode: 'prototype' })}
+                  onGeneratePrototype={(!skipRemoteHydration && !fig.editable) ? undefined : () => {
                     if (isSending) return;
                     if (!skipRemoteHydration) {
                       setContextPanelOpen(true);
-                      navigate({ ...route, contextTab: 'ai' });
+                      navigate({ ...route, mode:'prototype', contextTab: 'ai' });
                       dispatchLiveAiRun(
                         isZh
                           ? `请基于当前需求文档「${activeReq.title.zh || activeReq.title.en}」及已选参考样板，生成或更新对应的可交互原型页面。`
@@ -4243,7 +4249,7 @@ function WorkbenchSurface({
                 onSendMessage={handleSendAiMessage}
                 isSending={isSending}
                 {...(!skipRemoteHydration && (activeMode==='prototype'||activeMode==='compare') ? {figChat:{
-                  compare:activeMode==='compare',target:figTarget(fig,isZh),selected:!!fig.selected?.node,
+                  compare:activeVersion==='draft' && activeMode==='compare',target:figTarget(fig,isZh),selected:!!fig.selected?.node,
                   reference:figReference(fig,isZh),
                   revision:fig.doc?.revision??0,busy:fig.loading||fig.loadingSource,
                   clear:()=>{clearFigHighlight();if(fig.screen)fig.open('预览',{screen:fig.screen})},
@@ -4256,7 +4262,7 @@ function WorkbenchSurface({
                     }catch(error){pushNotice('warning',String(error));void fig.reload()}
                   },
                 }}:{})}
-                {...(activeVersion === 'draft' ? {} : { onSwitchToDraft: () => navigate({ ...route, version: 'draft', contextTab: 'ai' }) })}
+                {...(activeVersion === 'draft' || canChatOnFig ? {} : { onSwitchToDraft: () => navigate({ ...route, version: 'draft', contextTab: 'ai' }) })}
                 onRollback={handleRollback}
                 onOpenSketch={() => setSketchModalOpen(true)}
                 sketchSummary={pendingSketchSummary}

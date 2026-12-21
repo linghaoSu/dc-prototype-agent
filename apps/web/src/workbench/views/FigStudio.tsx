@@ -183,13 +183,14 @@ function Studio({
 }: Props & { headers: HeadersInit; journey?: Journey }) {
   const url =
     '/api/projects/' + encodeURIComponent(project) + '/requirements/' + encodeURIComponent(req) + '/fig';
+  const writeUrl = embed?.confirmedDigest ? url + '?sourceHash=' + encodeURIComponent(embed.confirmedDigest) : url;
   const [remoteData, setData] = useState<FigResponse | undefined>(shared ?? journey?.route?.data),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const data=embed?.data??remoteData;
   const doc = data?.document;
   const [libraryOpen,showLibrary]=useState(false);
-  const [samples,showSamples]=useState<'draft'|'feishu'>();
+  const [samples,showSamples]=useState<'draft'|'feishu'|'confirmed'>();
   const sharing=useRef<HTMLDetailsElement>(null);
   const tools=useRef<HTMLElement>(null);
   useEffect(()=>{
@@ -251,7 +252,7 @@ function Studio({
     setError('');
     try {
       const res = await fetch(
-        url + (review !== null ? '?revision=' + encodeURIComponent(review) : ''),
+        body ? writeUrl : url + (review !== null ? '?revision=' + encodeURIComponent(review) : ''),
         body
           ? {
               method: 'POST',
@@ -412,11 +413,21 @@ function Studio({
     if (e.target) go(e.target);
     if (e.action === 'submit') message('已提交 · 模拟操作');
   }
-  const generate = (source: 'draft' | 'feishu',onlyScreen?:string) => {
-    const expectedDigest=source==='feishu'?embed?.feishuDigest:embed?.draftDigest;
-    return request({ action: 'generate', source, expected: doc?.revision ?? 0, expectedDigest, ...(onlyScreen?{onlyScreen}:{}) });
-  };
-  const sources = (
+  const sourceDigest = (source: 'draft' | 'feishu' | 'confirmed') =>
+    source === 'confirmed' ? embed?.confirmedDigest : source === 'feishu' ? embed?.feishuDigest : embed?.draftDigest;
+  const generate = (source: 'draft' | 'feishu' | 'confirmed', onlyScreen?: string) =>
+    request({ action: 'generate', source, expected: doc?.revision ?? data?.headRevision ?? 0,
+      expectedDigest: sourceDigest(source), ...(onlyScreen ? { onlyScreen } : {}) });
+  const sources = embed?.confirmedDigest ? (
+    <>
+      <button disabled={busy} onClick={() => generate('confirmed')}>
+        {busy ? '正在生成 FIG…' : '从锁定需求 v' + embed.baseline + ' 生成 FIG'}
+      </button>
+      <button className="fs-check-samples" type="button" disabled={busy} onClick={() => showSamples('confirmed')}>
+        核对 v{embed.baseline} 样板
+      </button>
+    </>
+  ) : (
     <>
       {data?.linked && (
         <button disabled={busy||embed?.loadingSource} onClick={() => generate('feishu')}>
@@ -480,8 +491,8 @@ function Studio({
   if (mode === '设计' && doc && screen && !readOnly)
     return (
       <NativeEditor
-        key={url}
-        url={url}
+        key={writeUrl}
+        url={writeUrl}
         headers={headers}
         initial={doc}
         editorUrl={data?.editorUrl}
@@ -500,7 +511,7 @@ function Studio({
   return (
     <div className={'fig-studio'+(compact?' fs-embedded':'')+(showLinks?' fs-with-links':'')} data-fig-revision={doc?.revision} data-fig-screen={screen?.id}>
       {samples&&!readOnly&&!publicView&&<FigSamples key={url+samples} url={url} headers={headers} source={samples}
-        digest={samples==='draft'?embed?.draftDigest:embed?.feishuDigest} onClose={()=>showSamples(undefined)}/>}
+        digest={sourceDigest(samples)} onClose={()=>showSamples(undefined)}/>}
       {libraryOpen&&!readOnly&&!publicView&&doc&&<Suspense fallback={<div role="status">正在打开共享组件库…</div>}>
         <FigLibrary headers={headers} projects={[{id:project,name:doc.title+' 所在项目'}]}
           defaultSource={parent?.librarySource?.symbolId??parent?.librarySource?.groupId}
@@ -522,7 +533,7 @@ function Studio({
               <ChevronDown size={14} />
             </button>
             <small>{embedded?'FIG ':''}v{doc.revision}</small>
-            <small className="fs-source">{doc.source === 'feishu' ? '飞书' : '草稿'}</small>
+            <small className="fs-source">{embed?.baseline ? '需求 v' + embed.baseline : doc.source === 'confirmed' ? '已锁定需求' : doc.source === 'feishu' ? '飞书' : '草稿'}</small>
             {embed?.stale&&<small className="fs-stale">需求有变更</small>}
             <div className="fs-spacer" />
             {preview&&!comments&&screen.elements.filter(e=>e.hints?.importTemplate===true&&e.nativePreview?.fields?.some(f=>f.dataKey==='YAML')).map(e=>(
@@ -604,9 +615,9 @@ function Studio({
                             : '升级 DCE6 · ' + doc.library.available}
                       </button>
                     )}
-                    {screen && (data?.linked||embed?.hasDraft||!embed) && (
+                    {screen && (data?.linked||embed?.hasDraft||embed?.confirmedDigest||!embed) && (
                       <button disabled={busy||embed?.loadingSource} onClick={()=>{
-                        const source=data?.linked&&(embed?.feishuDigest||!embed?.hasDraft)?'feishu':'draft';
+                        const source=embed?.confirmedDigest?'confirmed':data?.linked&&(embed?.feishuDigest||!embed?.hasDraft)?'feishu':'draft';
                         void generate(source,screen.id);
                       }}>
                         仅更新当前画板
@@ -736,7 +747,7 @@ function Studio({
           <h2>{!data ? '正在读取需求…' : readOnly?'暂无匹配设计':'生成交互原型'}</h2>
           {data && (readOnly ? <p>当前需求版本没有对应的 FIG，请切换需求版本。</p> :
             <>
-              <p>{busy?'正在核对原稿与组件库，请稍候。':embed&&!data.linked&&!embed.hasDraft?'请先关联飞书或填写需求草稿。':embed ? '可在 AI 对话中描述原型，或直接从需求生成。' : '生成的 FIG 版本将对项目成员可见。'}</p>
+              <p>{busy?'正在核对原稿与组件库，请稍候。':embed?.confirmedDigest?'生成将使用已锁定的正文。保留已有组件微调，旧版可在历史记录中查看。':embed&&!data.linked&&!embed.hasDraft?'请先关联飞书或填写需求草稿。':embed ? '可在 AI 对话中描述原型，或直接从需求生成。' : '生成的 FIG 版本将对项目成员可见。'}</p>
               {sources}
             </>
           )}

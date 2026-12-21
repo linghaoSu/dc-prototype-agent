@@ -182,7 +182,8 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     const info = req.query.revision === undefined ? await figSource(context) : null;
     if (!document && !info) throw new RequirementsDocError('REQ_NOT_FOUND', 404, 'Requirement not found');
     if (document) res.set('ETag',store.etag(document.revision));
-    return res.json({ document, linked: Boolean(info?.binding), editorUrl: openPencilEndpoint() });
+    return res.json({ document, linked: Boolean(info?.binding), editorUrl: openPencilEndpoint(),
+      ...(req.query.sourceHash !== undefined ? { headRevision: store.currentRevision() ?? 0 } : {}) });
   }, { reqScoped: true }));
 
   const readFigSource = (
@@ -190,6 +191,17 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     info: Awaited<ReturnType<typeof figSource>>,
   ) => async (source: FigSource['source']) => {
       if (!info) throw new RequirementsDocError('REQ_NOT_FOUND', 404, 'Source not available on your line');
+      if (source === 'confirmed') {
+        // The team version can advance between these reads. Never use the working
+        // copy or a live remote document in place of the confirmed contents.
+        const { current } = await ctx.requirementsDoc.status(context);
+        if (!current) throw new RequirementsDocError('REQ_DOC_CHANGED', 409, '请先锁定需求版本。');
+        const snapshot = await ctx.requirementsDoc.version(context, current);
+        if (snapshot.state !== 'current' || !snapshot.confirmed ||
+            requirementsContentSha(snapshot.content) !== snapshot.contentSha256)
+          throw new RequirementsDocError('REQ_DOC_CHANGED', 409, '已锁定需求发生变化，请刷新后重试。');
+        return { title: info.title, markdown: snapshot.content };
+      }
       if (source === 'draft') return { title: info.title, markdown: info.working ?? '' };
       if (info.binding && !ctx.multiUser && ctx.requirementsDoc.readLocalFeishu) {
         const {markdown} = await ctx.requirementsDoc.readLocalFeishu(context.projectId, String(req.params.reqId), info.binding, req.method === 'GET');
@@ -203,8 +215,8 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
   // as generation. Never copy a remote document into a local draft on read.
   app.get(figPath + '/source', handle('read', async (req, res, context) => {
     const source = req.query.source ?? 'feishu';
-    if (source !== 'feishu' && source !== 'draft')
-      throw new RequirementsDocError('BAD_REQUEST', 400, 'Choose Feishu or draft');
+    if (source !== 'feishu' && source !== 'draft' && source !== 'confirmed')
+      throw new RequirementsDocError('BAD_REQUEST', 400, 'Choose Feishu, draft or confirmed');
     const info = await figSource(context);
     const result = await readFigSource(req, res, context, info)(source);
     if (!result.markdown.trim() || result.markdown.length > 2_000_000)
@@ -228,8 +240,8 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
   app.get(figPath + '/samples', handle('read', async (req, res, context) => {
     res.set('Cache-Control','private, no-store');
     const source = req.query.source ?? 'draft';
-    if (source !== 'feishu' && source !== 'draft')
-      throw new RequirementsDocError('BAD_REQUEST',400,'Choose Feishu or draft');
+    if (source !== 'feishu' && source !== 'draft' && source !== 'confirmed')
+      throw new RequirementsDocError('BAD_REQUEST',400,'Choose Feishu, draft or confirmed');
     const {title,markdown} = await readFigSource(req,res,context,await figSource(context))(source);
     if (!markdown.trim() || markdown.length > 2_000_000)
       throw new RequirementsDocError('BAD_REQUEST',422,'需求正文为空或超出长度限制，请检查来源。');
@@ -263,7 +275,18 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
   app.post(figPath, handle('writeFiles', async (req, res, context) => {
     const { figStore } = await import('../../services/fig-prototype/store.js');
     const info = await figSource(context);
-    const document = await figStore(ctx.db, context.projectId, String(req.params.reqId), req.query.screen).save(req.body, readFigSource(req, res, context, info), ctx.callerDisplayName?.(req)??ctx.callerUserId?.(req));
+    const sourceHash = req.query.sourceHash;
+    if (sourceHash !== undefined && (typeof sourceHash !== 'string' || !/^[a-f0-9]{64}$/.test(sourceHash) || req.query.screen !== undefined))
+      throw new RequirementsDocError('BAD_REQUEST', 400, 'Invalid confirmed source');
+    const document = await figStore(ctx.db, context.projectId, String(req.params.reqId), req.query.screen).save(
+      req.body, readFigSource(req, res, context, info), ctx.callerDisplayName?.(req) ?? ctx.callerUserId?.(req),
+      sourceHash === undefined ? undefined : async digest => {
+        const status = await ctx.requirementsDoc.status(context);
+        if (digest !== sourceHash || !status.versions.some(v =>
+          v.version === status.current && v.state === 'current' && v.confirmed && v.contentSha256 === sourceHash))
+          throw new RequirementsDocError('REQ_DOC_CHANGED', 409, '当前操作与锁定的需求版本不符，请刷新后重试。');
+      },
+    );
     return res.json({ document, linked: Boolean(info?.binding), editorUrl: openPencilEndpoint() });
   }, { reqScoped: true }));
 

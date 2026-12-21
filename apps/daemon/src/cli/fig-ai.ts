@@ -15,7 +15,7 @@ type Input = {
   project: string;
   prompt: string;
   agent: string;
-  source?: 'draft' | 'feishu';
+  source?: FigSource['source'];
   screen?: string;
   node?: string;
 };
@@ -58,9 +58,17 @@ export async function planAndSaveFig(opts: Input): Promise<Response> {
     });
   const first = await request(endpoint);
   if (!first.ok) return first;
-  const { document: doc, linked } = (await first.json()) as FigResponse;
+  const { document: head, linked } = (await first.json()) as FigResponse;
+  let doc = head;
   const expected = doc?.revision ?? 0;
   const source = opts.source ?? doc?.source ?? (linked ? 'feishu' : 'draft');
+  let confirmed: FigSource | undefined;
+  if (source === 'confirmed') {
+    const snapshot = await request(endpoint + '/source?source=confirmed');
+    if (!snapshot.ok) return snapshot;
+    confirmed = (await snapshot.json()) as FigSource;
+    if (doc?.requirement?.digest !== confirmed.digest) doc = null;
+  }
   const screen = opts.screen ?? doc?.screens[0]?.id;
   const page = doc && [...doc.screens, ...(doc.states ?? [])].find((s) => s.id === screen);
   if ((screen && !page) || (opts.node && !page?.elements.some((e) => e.id === opts.node)))
@@ -71,7 +79,10 @@ export async function planAndSaveFig(opts: Input): Promise<Response> {
     ...(opts.node ? { node: opts.node } : {}),
   };
   let title = doc?.title ?? '';
-  if (!doc || opts.source) {
+  if (confirmed) {
+    title = confirmed.title;
+    scope.expectedDigest = confirmed.digest;
+  } else if (!doc || opts.source) {
     const preview = await request(endpoint + '/source?source=' + source);
     if (!preview.ok) return preview;
     const current = (await preview.json()) as FigSource;
@@ -105,9 +116,10 @@ export async function planAndSaveFig(opts: Input): Promise<Response> {
     const action = parseFigPlan(plan, doc ?? null, scope);
     if (action.action === 'clarify') return Response.json({ ...action, revision: expected });
     if (action.action === 'generate' && !scope.expectedDigest)
-      return invalid('Choose --source feishu or draft.');
+      return invalid('Choose --source feishu, draft or confirmed.');
   } catch (err) {
     return invalid(err instanceof Error ? err.message : 'Invalid FIG plan.');
   }
-  return request(endpoint, { action: 'assistant', expected, scope, plan } satisfies FigMutation);
+  const target = confirmed ? endpoint + '?sourceHash=' + encodeURIComponent(confirmed.digest) : endpoint;
+  return request(target, { action: 'assistant', expected, scope, plan } satisfies FigMutation);
 }

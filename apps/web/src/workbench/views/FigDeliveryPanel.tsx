@@ -138,7 +138,7 @@ export function FigDeliveryPanel({
         <small>DCE6 · {library}</small>
       </div>
       <small title={digest}>
-        {doc.source === 'feishu' ? '飞书' : '本地'} · {digest?.slice(0, 12)} · {doc.handoff?.length ?? 0}{' '}
+        {doc.source === 'confirmed' ? '已锁定需求' : doc.source === 'feishu' ? '飞书' : '本地'} · {digest?.slice(0, 12)} · {doc.handoff?.length ?? 0}{' '}
         项规格
       </small>
       {list && digest && library && (
@@ -204,7 +204,7 @@ export function FigDeliveryPanel({
             {new Date(item.createdAt).toLocaleString()}
           </small>
           <small title={item.requirementDigest}>
-            {item.source === 'feishu' ? '飞书' : '本地'} · {item.requirementDigest.slice(0, 12)}
+            {item.source === 'confirmed' ? '已锁定需求' : item.source === 'feishu' ? '飞书' : '本地'} · {item.requirementDigest.slice(0, 12)}
           </small>
           <small>DCE6 · {item.libraryRevision}</small>
           {item.unmapped.length > 0 && <p>未映射 · {item.unmapped.join('、')}</p>}

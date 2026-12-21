@@ -18,8 +18,8 @@ type Turn = Pick<
 export type FigReply = Pick<AiChatMessage, 'text' | 'figRevision'>;
 
 export function figChatScope(fig: FigModel, all = false): FigEditScope {
-  const source = fig.live || (!fig.hasDraft && fig.data?.linked) ? 'feishu' : 'draft';
-  const expectedDigest = source === 'feishu' ? fig.visible?.digest : fig.draftDigest;
+  const source = fig.confirmedDigest ? 'confirmed' : fig.live || (!fig.hasDraft && fig.data?.linked) ? 'feishu' : 'draft';
+  const expectedDigest = fig.confirmedDigest ?? (source === 'feishu' ? fig.visible?.digest : fig.draftDigest);
   const screen =
     fig.doc && !all && [...fig.doc.screens, ...(fig.doc.states ?? [])].find((s) => s.id === fig.screen);
   return {
@@ -61,7 +61,7 @@ export async function runFigConversation(
   const { signal, locale } = input;
   const zh = locale !== 'en';
   const { doc } = fig;
-  const expected = doc?.revision ?? 0;
+  const expected = doc?.revision ?? fig.data?.headRevision ?? 0;
   const scope = figChatScope(fig, all);
   if (fig.loading || fig.loadingSource || !fig.data)
     throw Error(

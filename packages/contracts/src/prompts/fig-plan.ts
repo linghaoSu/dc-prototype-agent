@@ -78,7 +78,8 @@ export function parseFigPlan(raw: string, doc: FigPrototype | null, scope: FigEd
     typeof raw !== 'string' ||
     raw.length > 32000 ||
     !object(scope) ||
-    !['feishu', 'draft'].includes(scope.source)
+    !['feishu', 'draft', 'confirmed'].includes(scope.source) ||
+    (scope.source === 'confirmed' && !scope.expectedDigest)
   )
     return bad();
   if (
