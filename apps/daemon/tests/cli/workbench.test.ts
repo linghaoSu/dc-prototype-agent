@@ -46,6 +46,10 @@ describe('od workbench', () => {
   it.each([
     { args:['library','impact'],method:'POST',path:'/fig-library/impact',body:true },
     { args:['library','sync'],method:'POST',path:'/fig-library/sync',body:true },
+    { args: ['fig','samples','--requirement','orders','--source','feishu'], method:'GET', path:'/requirements/orders/fig/samples?source=feishu' },
+    { args: ['fig','samples','--requirement','orders','--source','draft'], method:'GET', path:'/requirements/orders/fig/samples?source=draft' },
+    { args: ['fig','toolbars','--requirement','orders','--include','fig'], method:'GET', path:'/requirements/orders/fig/samples/toolbars?include=fig' },
+    { args: ['fig','toolbars','--requirement','orders'], method:'GET', path:'/requirements/orders/fig/samples/toolbars' },
     { args: ['fig','deliveries','--requirement','orders'],method:'GET',path:'/requirements/orders/fig/deliveries' },
     { args: ['fig','delivery','pinned','--requirement','orders','--include','fig'],method:'GET',path:'/requirements/orders/fig/deliveries/pinned?include=fig' },
     { args: ['fig','freeze','--requirement','orders'],method:'POST',path:'/requirements/orders/fig/deliveries',body:true },

@@ -17,6 +17,8 @@ import type Database from 'better-sqlite3';
 import { parseFigPlan } from '@open-design/contracts';
 import type { FigElement, FigChange, FigMutation, FigPrototype, FigScreen } from '@open-design/contracts';
 import { openSketchSource } from './sketch-source.js';
+import { recordPlan } from './record-plan.js';
+import { buildRecordScreens, verifyRecordScreens } from './record-assembly.js';
 import { assembleFromSource } from './sketch-assembly.js';
 import { composeScreens } from './compose.js';
 import { readDraft, encode, readNative, prepareDraft } from './codec.js';
@@ -524,8 +526,12 @@ export function figStore(db: Database.Database, project: string, requirement: st
       let screens: FigScreen[];
       try {
         const original = await openSketchSource();
-        screens = composeScreens(markdown, title);
-        await assembleFromSource(original, screens);
+        const plan = recordPlan(markdown);
+        if (plan) screens = await buildRecordScreens(original,plan);
+        else {
+          screens = composeScreens(markdown, title);
+          await assembleFromSource(original, screens);
+        }
         await prepareDraft(screens, asset());
       } catch (error) {
         refuse(error instanceof Error ? error.message : '无法解析组件库', 422);
@@ -565,7 +571,8 @@ export function figStore(db: Database.Database, project: string, requirement: st
         // Revalidate the current references on upgrade. Do not overwrite
         // designer-edited text or geometry with the suggested defaults.
         const checked = structuredClone(migrated);
-        await assembleFromSource(original, checked);
+        if (checked.some(s=>s.scene?.records)) await verifyRecordScreens(original,checked);
+        else await assembleFromSource(original, checked);
         for (const s of checked) {
           const existing = migrated.find((page) => page.id === s.id);
           if (existing) existing.scene = s.scene!;

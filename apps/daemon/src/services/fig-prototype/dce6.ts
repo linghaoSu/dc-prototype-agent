@@ -26,6 +26,36 @@ const dependencies: Record<string, string[]> = {
   'dao-radio': ['value'],
 };
 
+// Keep the downloadable toolbar samples and the table inspector on the
+// same Vue contract. Only the filter slot supplies the sized widget class.
+export function toolbarSpec(options: {
+  compact: boolean;
+  filter: boolean;
+  search: boolean;
+  placeholder?: string;
+  conditions?: boolean;
+}): FigComponentSpec {
+  const { compact, filter, search, placeholder, conditions } = options;
+  return {
+    package: '@dao-style/core',
+    component: 'dao-toolbar',
+    designKey: 'core/toolbar',
+    props: { compact, hideSearch: !search, ...(search && placeholder ? { searchPlaceholder: placeholder } : {}) },
+    events: search ? ['update:search', 'search', 'refresh'] : ['refresh'],
+    ...(search ? { bindings: ['search', 'fuzzy', ...(conditions ? ['searchOptions'] : [])] } : {}),
+    ...(filter ? {
+      slotComponents: {
+        filter: {
+          component: 'dao-select',
+          props: { size: compact ? 'sm' : 'md' },
+          bindings: { class: 'classNames.widget' },
+          labelClassBinding: 'classNames.label',
+        },
+      },
+    } : {}),
+  };
+}
+
 export function bindDce6(e: FigElement): Partial<FigElement> {
   const key = e.designKey;
   if (typeof key !== 'string' || !Object.hasOwn(tags, key)) return {};
@@ -59,6 +89,9 @@ export function bindDce6(e: FigElement): Partial<FigElement> {
       break;
     case 'dao-text-button':
       props.tag = choice('tag', ['a', 'button']);
+      break;
+    case 'dao-empty':
+      props.type = 'normal';
       break;
     case 'dao-input':
       Object.assign(props, { size, disabled, type: choice('type', ['text', 'search', 'number']) });
@@ -117,6 +150,10 @@ export function bindDce6(e: FigElement): Partial<FigElement> {
       break;
     case 'dao-toolbar':
       props.compact = h.compact === true;
+      if (h.tableToolbar) {
+        props.hideSearch = h.hideSearch === true;
+        string('searchPlaceholder');
+      }
       break;
     case 'dao-tabs':
       props.type = choice('type', ['line', 'card', 'pill']);
@@ -192,6 +229,7 @@ function collectSpecs(screen: FigScreen, add: (id: string, spec: FigComponentSpe
       content
     )
       spec.slots = { default: content };
+    if (component === 'dao-empty' && content) spec.props.title = content;
     if (component === 'dao-input' && content) spec.attrs = { placeholder: content };
     // DaoSelect takes its choices in the default slot. The implementing app
     // supplies labels and values, never the prototype's sample data.
@@ -240,6 +278,14 @@ function collectSpecs(screen: FigScreen, add: (id: string, spec: FigComponentSpe
     }
     if (clicks.has(component)) spec.nativeEvents = ['click'];
     if (component === 'dao-code-editor' && !props.readonly) spec.events = ['update:content'];
+    if (component === 'dao-toolbar' && e.hints?.tableToolbar) {
+      const toolbar = toolbarSpec({
+        compact: props.compact === true,
+        search: props.hideSearch !== true,
+        filter: e.hints.hasFilter === true,
+      });
+      Object.assign(spec, toolbar, { props: { ...toolbar.props, ...props } });
+    }
     if (component === 'dao-pagination') spec.events = ['page-change', 'size-change'];
     const bindings = (dependencies[component] ?? []).filter((key) => !(key in spec.props));
     if (models.has(component)) {

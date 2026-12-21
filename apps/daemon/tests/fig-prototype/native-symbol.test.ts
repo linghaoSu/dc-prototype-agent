@@ -49,7 +49,7 @@ async function fixture() {
       },
     };
     Object.assign(e, bindDce6(e));
-    expected.set(name, renderSymbol(g, g.getPages()[0]!.id, n, outlines));
+    expected.set(name, renderSymbol(g, g.getPages()[0]!.id, n, outlines, undefined, e.id));
     return { name, id: name, width, height, elements: [e] };
   });
   return { screens, expected };
@@ -188,6 +188,21 @@ it('preserves Sketch border bounds, shadow-only content, and text slots without 
   const nodes = [...g.getAllNodes()];
   const snapshot = JSON.stringify(nodes);
   const svg = renderSymbol(g, '', table);
+  // Two instances of one master in a composed screen must never share
+  // viewport clips or filter definitions when exported as inline SVG.
+  const second = renderSymbol(g, '', table, undefined, undefined, '另一张表/2');
+  const ids = (drawing: string) => new Set(Array.from(drawing.matchAll(/\sid="([^"]+)"/g), match => match[1]));
+  const firstIds = ids(svg);
+  const secondIds = ids(second);
+  expect(firstIds.size).toBeGreaterThan(1);
+  expect(secondIds.size).toBe(firstIds.size);
+  for (const id of firstIds) expect(secondIds.has(id)).toBe(false);
+  for (const drawing of [svg, second]) {
+    const local = ids(drawing);
+    const refs = Array.from(drawing.matchAll(/url\(#([\w-]+)\)/g), match => match[1]);
+    expect(refs.length).toBeGreaterThan(1);
+    for (const id of refs) expect(local.has(id)).toBe(true);
+  }
   expect(svg).toContain('filterUnits="userSpaceOnUse"');
   expect(svg).toContain('stdDeviation="3.44"');
   expect(svg).toContain('slope="' + 26 / 256 + '"');

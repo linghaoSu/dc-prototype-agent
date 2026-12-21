@@ -5,6 +5,7 @@ import {
   isDraftPrototypeData,
   requirementsContentSha,
   type FigSource,
+  type FigSampleReport,
   isLocalizedTextDto,
   isValidRequirementId,
   isWorkbenchRequirementSectionDto,
@@ -210,6 +211,42 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
       throw new RequirementsDocError('BAD_REQUEST', 422, '需求正文为空或超出长度限制，请检查来源。');
     return res.json({ ...result, source, digest: requirementsContentSha(result.markdown) } satisfies FigSource);
   }, { reqScoped: true }));
+
+  app.get(figPath + '/samples/toolbars', handle('read', async (req, res) => {
+    res.set('Cache-Control','private, no-store');
+    if (req.query.include !== undefined && req.query.include !== 'fig')
+      throw new RequirementsDocError('BAD_REQUEST',400,'include 仅支持 fig');
+    const {openSketchSource} = await import('../../services/fig-prototype/sketch-source.js');
+    const {toolbarReport} = await import('../../services/fig-prototype/toolbar-samples.js');
+    try {
+      return res.json(await toolbarReport(await openSketchSource(),req.query.include==='fig'));
+    } catch(error) {
+      throw new RequirementsDocError('BAD_REQUEST',422,error instanceof Error?error.message:'无法核验工具栏样板');
+    }
+  },{reqScoped:true}));
+
+  app.get(figPath + '/samples', handle('read', async (req, res, context) => {
+    res.set('Cache-Control','private, no-store');
+    const source = req.query.source ?? 'draft';
+    if (source !== 'feishu' && source !== 'draft')
+      throw new RequirementsDocError('BAD_REQUEST',400,'Choose Feishu or draft');
+    const {title,markdown} = await readFigSource(req,res,context,await figSource(context))(source);
+    if (!markdown.trim() || markdown.length > 2_000_000)
+      throw new RequirementsDocError('BAD_REQUEST',422,'需求正文为空或超出长度限制，请检查来源。');
+    const [{openSketchSource},{sampleInventory},{suggestSamples}] = await Promise.all([
+      import('../../services/fig-prototype/sketch-source.js'),
+      import('../../services/fig-prototype/sample-inventory.js'),
+      import('../../services/fig-prototype/sample-fit.js'),
+    ]);
+    try {
+      const sketch = await openSketchSource();
+      const { samples } = await sampleInventory(sketch);
+      return res.json({digest:requirementsContentSha(markdown),sourceDigest:sketch.sha256,
+        samples,pages:suggestSamples(samples,markdown,title)} satisfies FigSampleReport);
+    } catch(error) {
+      throw new RequirementsDocError('BAD_REQUEST',422,error instanceof Error?error.message:'无法核验原稿样板');
+    }
+  }, {reqScoped:true}));
 
   app.get(figPath+'/diff',handle('read',async(req,res,context)=>{
     const {figStore}=await import('../../services/fig-prototype/store.js');

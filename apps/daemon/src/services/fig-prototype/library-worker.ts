@@ -1,12 +1,12 @@
 import { Worker } from 'node:worker_threads';
 import type { FigLibraryMaster, FigLibraryPreview } from '@open-design/contracts';
-import type { LibraryJob, ReviewedArchive } from './library-graph.js';
+import type { LibraryJob, ReviewedArchive, ToolbarPreviews } from './library-graph.js';
 
 const workerUrl = new URL(
   import.meta.url.endsWith('.ts') ? './library-graph.ts' : './library-graph.js',
   import.meta.url,
 );
-type Result<J extends LibraryJob> = J extends { kind: 'index' }
+type Result<J extends LibraryJob> = J extends { kind: 'toolbars' } ? ToolbarPreviews : J extends { kind: 'index' }
   ? FigLibraryMaster[]
   : J extends { kind: 'review' }
     ? ReviewedArchive

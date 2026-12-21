@@ -1,5 +1,5 @@
 import { FigSelect } from './FigSelect';
-import type { FigElement } from '@open-design/contracts';
+import type { FigElement, FigScreen } from '@open-design/contracts';
 import { useLayoutEffect, useRef, type ReactNode, type CSSProperties } from 'react';
 
 export interface TablePlayback {
@@ -7,7 +7,7 @@ export interface TablePlayback {
   value: (field: FigElement)=>string;
   change: (field: FigElement,value: string)=>void;
   options: (field:FigElement)=>string[];
-  page: {data:Record<string,string>[];total:number;pageSize:number;currentPage:number;pageCount:number};
+  page: {data:Record<string,string>[];total:number;pageSize:number;currentPage:number;pageCount:number;empty?:FigScreen};
 }
 type Box=Pick<FigElement,'x'|'y'|'width'|'height'>;
 function area(f:Box,dy=0):CSSProperties{
@@ -27,11 +27,12 @@ function label(n:FigElement,value:string,dy=0){
 // Match filtered rows to their original FIG instances. The hit targets and the
 // graphics move together, even if the author moved a column or swapped a cell.
 // No table layout, header, icon, background or pager is recreated in HTML.
-export function NativeTablePreview({element,fields,playback,children}:{
+export function NativeTablePreview({element,fields,playback,children,emptyBody}:{
   element:FigElement;
   fields:FigElement[];
   playback:TablePlayback;
   children:ReactNode;
+  emptyBody?:ReactNode;
 }){
   const host=useRef<HTMLDivElement>(null);
   const page=playback.page;
@@ -40,17 +41,28 @@ export function NativeTablePreview({element,fields,playback,children}:{
   const count=rows.length;
   const step=rows[1]?rows[1].y-rows[0]!.y:(rows[0]?.height??0);
   const pagination=fields.find(f=>f.component==='dao-pagination');
+  const body=emptyBody && !page.total && rows.length ? page.empty : undefined;
+  const bodyTop=rows[0]?.y??0;
   const extra=element.hints?.resourceGrid?0:step*Math.max(0,page.data.length-count);
   const blanks=new Set<string>();
   const rendered:ReactNode[]=[];
   const used=new Set<number>();
   const role=element.hints?.resourceGrid?rows[0]?.dataset?.角色:undefined;
   const placedRows=role?page.data.filter(item=>item.角色===role):page.data;
+  const recordTable = element.hints?.recordRole === 'table';
+  const statusKey = recordTable && typeof element.hints?.statusIndex === 'number'
+    ? 'field' + element.hints.statusIndex : '状态';
   const placements=(count?placedRows:[]).map((data,index)=>{
-    const matching=rows.findIndex((f,i)=>!used.has(i)&&f.dataset?.任务名称===data.任务名称&&f.dataset?.资源名称===data.资源名称&&f.dataset?.状态===data.状态);
-    const status=rows.findIndex((f,i)=>!used.has(i)&&f.dataset?.状态===data.状态);
-    const source=matching>=0?matching:status>=0?status:rows.findIndex((_,i)=>!used.has(i));
-    const row=rows[source]??rows.find(f=>f.dataset?.状态===data.状态)??rows[0]!;
+    const sameStatus = (f: FigElement) => f.dataset?.[statusKey] === data[statusKey];
+    const matching = rows.findIndex((f, i) => !used.has(i) && sameStatus(f) && (recordTable
+      ? f.dataset?.field0 === data.field0
+      : f.dataset?.任务名称 === data.任务名称 && f.dataset?.资源名称 === data.资源名称));
+    const status = rows.findIndex((f, i) => !used.has(i) && sameStatus(f));
+    // Repeated statuses must reuse the corresponding authored marker.
+    // Borrowing the next unused row could show a completed dot on a pending item.
+    const source = matching >= 0 ? matching : status >= 0 ? status :
+      recordTable && rows.some(sameStatus) ? -1 : rows.findIndex((_,i)=>!used.has(i));
+    const row=rows[source]??rows.find(sameStatus)??rows[0]!;
     if(source>=0)used.add(source);
     const dy=(rows[index]?.y??(rows.at(-1)!.y+step*(index-count+1)))-row.y;
     const edits:string[]=[];
@@ -70,7 +82,7 @@ export function NativeTablePreview({element,fields,playback,children}:{
     return {source:row,dy,edits,repeat:source<0};
   });
   for(const f of fields){
-    if(rowIds.has(f.parent??'')||f.kind==='panel')continue;
+    if(rowIds.has(f.parent??'')||f.kind==='panel'||(body&&f.y>=bodyTop))continue;
     const dy=pagination&&f.y>=pagination.y?extra:0;
     const name=slot(f);
     if(f.kind==='text'){
@@ -117,7 +129,8 @@ export function NativeTablePreview({element,fields,playback,children}:{
     }
     for (const name of blanks)hide(els.get(name));
     const footer=els.get('pagination');
-    if(footer)move(footer,extra);
+    if(body)hide(footer);
+    else if(footer)move(footer,extra);
     const originals=new Map(rows.map(r=>[r.id,els.get(slot(r))]));
     // Reuse another instance only for runtime rows beyond the designed
     // page. Clean clones up before the next update and on navigation.
@@ -132,7 +145,15 @@ export function NativeTablePreview({element,fields,playback,children}:{
     }
     return ()=>{for(const fn of restore.reverse())fn()};
   });
-  return <div ref={host} style={{position:'relative',width:element.width,height:element.height+extra}}>
-    {children}{rendered}
+  // The enclosing FIG frame centers ordinary controls. Keep the header
+  // anchored when the body's height changes after a search or insertion.
+  return <div ref={host} style={{position:'relative',alignSelf:'flex-start',width:element.width,height:body?bodyTop+body.height:element.height+extra}}>
+    {/* Keep the search field and the original header mounted while switching
+        between the two FIG bodies. A paginator isn't present in the empty sample. */}
+    <div style={body?{height:bodyTop,overflow:'hidden'}:undefined}>{children}</div>
+    {body && <div style={{position:'absolute',left:0,top:bodyTop,width:body.width,height:body.height,background:body.background}}>
+      {emptyBody}
+    </div>}
+    {rendered}
   </div>
 }

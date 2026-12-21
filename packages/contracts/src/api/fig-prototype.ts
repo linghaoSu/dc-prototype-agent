@@ -35,6 +35,8 @@ export type FigCommand =
   | 'rollback'
   | 'yaml'
   | 'copy'
+  | 'changeStatus'
+  | 'confirmStatus'
   | 'nextPage'
   | 'prevPage'
   | 'filters'
@@ -146,14 +148,105 @@ export interface FigElement extends FigAppearance {
   masterId?: string;
 }
 
+/** A verified Sketch occurrence inventory. Names identify provenance only.
+ * Represent content, chrome and overlays independently so two products can
+ * share a table without sharing navigation, labels or destination routes. */
+export interface FigToolbarLayout {
+  compact: boolean;
+  selectWidth: number;
+  labelGap: number;
+  gap: number;
+  searchMin: number;
+  searchMax: number;
+}
+export interface FigToolbarTemplate {
+  title: string;
+  symbolId: string;
+  sourceName: string;
+  width: number;
+  height: number;
+  rules: FigToolbarLayout;
+  handoff: FigComponentSpec;
+  original: { select: number[]; search: number; svg: string; maxDelta: number; sketchOver16: number };
+  frontend: { select: number[]; search: number; svg: string; maxDelta: number };
+  // A detached example establishes a layout only. An instance can prove the
+  // placement of this exact Symbol. Neither is blanket authorisation to place it.
+  precedents: { board: string; name: string; layer: string; rect: number[]; type: 'group'|'instance' }[];
+}
+export interface FigToolbarReport {
+  sourceDigest: string;
+  sha256: string;
+  templates: FigToolbarTemplate[];
+  fileBase64?: string;
+}
+export interface FigSample {
+  board: string;
+  sourceName: string;
+  width: number;
+  height: number;
+  navigation?: FigNavigationPattern;
+  patterns: string[];
+  parts: {
+    area: '框架' | '内容' | '操作' | '浮层';
+    label: string;
+    symbolId?: string;
+    groupId?: string;
+    rect: number[];
+  }[];
+  grid?: { columns: number; rows: number; filters: number };
+  toolbar?: FigToolbarLayout & {
+    width: number;
+    height: number;
+    sourceSelectWidths: number[];
+    actions: number;
+    /** Placed button width and the text metrics of its verified Symbol master. */
+    primary?: { width: number; padding: number; fontSize: number };
+    search: boolean;
+  };
+  emptyBody?: { width: number; height: number };
+  /** An observed pattern alone cannot authorize instance construction. */
+  unavailable?: string;
+}
+export interface FigSampleFit {
+  board: string;
+  matched: string[];
+  adjustments: string[];
+  missing: string[];
+}
+export interface FigSamplePage {
+  name: string;
+  needs: string[];
+  candidates: FigSampleFit[];
+  /** Bindings are assigned only after all required slots can be filled. */
+  selections: { area: string; board: string; parts: string[] }[];
+  blockers: string[];
+}
+export interface FigSampleReport {
+  digest: string;
+  sourceDigest: string;
+  samples: FigSample[];
+  pages: FigSamplePage[];
+}
+export interface FigRecordFlow {
+  view: 'list' | 'create' | 'detail' | 'confirm' | 'empty';
+  /** Stable field keys survive changes to the displayed column labels. */
+  key: string;
+  status?: string;
+  search?: string;
+  filters?: string[];
+  defaults?: Record<string, string>;
+  transition?: { from: string; to: string };
+}
 export interface FigScreen {
   background?: string;
   scene?: {
     board: string;
     terms: string[];
     origin?: FigSceneOrigin;
+    composition?: FigSamplePage;
+    records?: FigRecordFlow;
     /** Auxiliary artboard in the same FIG, available to the native editor and player. */
-    state?: 'sync' | 'pause' | 'retry' | 'delete' | 'status' | 'deployment' | 'yaml';
+    state?: 'sync' | 'pause' | 'retry' | 'delete' | 'status' | 'deployment' | 'yaml' | 'confirm' | 'empty';
     /** A complete form state, anchored to the route that owns the submission. */
     deployment?: { owner: string; method: '通用模板' | '预置模板' | '导入 YAML'; hydra: boolean };
   };
@@ -194,6 +287,13 @@ export interface FigComponentSpec {
   /** Native DOM listeners forwarded by Vue to the component root. */
   nativeEvents?: 'click'[];
   slots?: Record<string, string>;
+  /** Scoped-slot values are expressions from the parent, never literal CSS classes. */
+  slotComponents?: Record<string, {
+    component: string;
+    props: Record<string, string>;
+    bindings?: Record<string, string>;
+    labelClassBinding?: string;
+  }>;
   bindings?: string[];
 }
 

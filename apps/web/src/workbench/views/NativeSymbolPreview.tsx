@@ -313,7 +313,14 @@ export function NativeSymbolPreview({
   const names = { previous: '上一页', next: '下一页', size: '每页条数', navigate: '导航', activate: element.action==='submit' && element.text || element.name };
   const fields=preview.fields??[];
   const grid=preview.columns?.length && fields.some(f=>f.rowIndex!==undefined);
-  if((grid||element.hints?.collection&&(element.component==='dao-toolbar'||element.component==='dao-pagination'))&&playback)return <NativeTablePreview element={element} fields={fields} playback={playback}>
+  const empty=grid && element.hints?.recordRole==='table'
+    ? playback?.page.empty?.elements.find(f=>f.hints?.recordRole==='empty') : undefined;
+  if((grid||element.hints?.collection&&(element.component==='dao-toolbar'||element.component==='dao-pagination'))&&playback)return <NativeTablePreview element={element} fields={fields} playback={playback}
+    emptyBody={empty?.nativePreview && <div role="status" aria-label={empty.text} data-layer={empty.id}
+      style={{position:'absolute',left:empty.x,top:empty.y,width:empty.width,height:empty.height}}>
+      <NativeDrawing prepare={undefined} states={undefined} grid={0} gutter={false} top={empty.y}
+        svg={empty.nativePreview.svg} name={empty.text} editing="" expanded/>
+    </div>}>
     <NativeDrawing prepare={playback?.prepare} states={playback?.states} grid={Number(element.hints?.cardGrid??0)} grouped={!!element.hints?.resourceGrid} gutter={element.hints?.interactionDialog ? 24 : (!element.hints?.cardGrid && element.designKey==='core/form' && !!element.hints?.section)} top={element.y} svg={svg} name={element.name} editing="" expanded/>
   </NativeTablePreview>;
   const statusTag=(field:FigElement)=>{
@@ -334,9 +341,11 @@ export function NativeSymbolPreview({
     return focus===field.id || (field.dataKey==='YAML'?value!==field.text:!!value);
   }
   const radio = playback && fields.some(field=>field.hints?.nativeRadio);
-  const prepare = radio ? (fragment: DocumentFragment) => {
+  const unavailable = playback && fields.some(f => f.command === 'changeStatus' && playback.locked(f));
+  const prepare = radio || unavailable ? (fragment: DocumentFragment) => {
     playback.prepare?.(fragment);
-    applyChoiceState(fragment, fields, playback.pressed);
+    if (radio) applyChoiceState(fragment, fields, playback.pressed);
+    if (unavailable) fragment.querySelector('[data-loom-slot="trigger"]')?.setAttribute('opacity', '0.45');
   } : playback?.prepare;
   const editing=fields.filter(f=>active(f)||(playback&&!playback.visible(f)) ||
     (f.hints?.templateTip && hover!==undefined && f.hints.templateTip!==hover)).map(f=>String(f.hints?.slot)).join(' ');
@@ -375,7 +384,7 @@ export function NativeSymbolPreview({
               onFocus:()=>setHover(slot),onBlur:()=>setHover(''),
             } : {})}
             disabled={locked} aria-pressed={slot==='expand'?undefined:pressed} aria-expanded={slot==='expand'?pressed:undefined} aria-haspopup={field.command==='actions'?'menu':undefined} aria-label={label}
-            title={originalState?label:undefined}
+            title={locked && field.command === 'changeStatus' ? '当前状态不支持此操作' : originalState ? label : undefined}
             style={{...area,cursor:locked?'not-allowed':'pointer',outline:pressed&&!originalState&&!field.caseName&&!field.hints?.healthCheck&&!field.choice?.selected?'2px solid var(--fig-field-accent)':undefined,outlineOffset:-2}}
             onClick={()=>playback.play(field)}/>
         }

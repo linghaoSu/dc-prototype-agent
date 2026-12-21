@@ -33,7 +33,7 @@ export function slotProjection(
       kind: 'panel',
       // The three Sketch accordions have the same slot names. Their
       // interactions and handoff entries belong to individual instances.
-      id: (element.hints?.collection || element.hints?.interactionState ? element.id + '/' : prefix) + key,
+      id: (element.hints?.collection || element.hints?.interactionState || element.hints?.recordRole ? element.id + '/' : prefix) + key,
       parent: element.id,
       fill: 'transparent',
       radius: 0,
@@ -121,10 +121,10 @@ export function tableProjection(
     for (const [j, entry] of items.entries()) {
       const txt = firstText(entry),
         column = columns[j]!;
-      const key = column.header;
+      const key = element.hints?.recordRole?'field'+j:column.header;
       data[key] = txt.node.text;
       add('cell-' + i + '-' + j, txt, {
-        name: key,
+        name: column.header,
         dataKey: key,
         kind: 'text',
         parent: record.id,
@@ -135,8 +135,8 @@ export function tableProjection(
       });
     }
     samples.push(data);
-    record.name = data.任务名称 ?? record.name;
-    record.dataset = {
+    record.name = element.hints?.recordRole?data.field0??record.name:data.任务名称??record.name;
+    record.dataset = element.hints?.recordRole?data:{
       ...element.dataset,
       ...data,
       报告生成时间: data.状态 === '已完成' ? (data.创建时间 ?? '') : '',
@@ -154,9 +154,18 @@ export function tableProjection(
         hints: { size: 'sm', tooltipContent: '更多操作' },
       });
   }
-  add('tools', toolbar, { name: '工具栏', designKey: 'core/toolbar' });
   const items = all(toolbar);
-  for (const group of items.filter((n) => n.node.name.startsWith('label-select-'))) {
+  const compact = toolbar.node.height === 42;
+  const groups = items.filter(({node}) => /^label-select(-\d+)?$/.test(node.name));
+  const search = items.find((p) => p.node.type === 'INSTANCE' && p.node.name.startsWith('Search / 01'));
+  add('tools', toolbar, {
+    name: '工具栏', designKey: 'core/toolbar',
+    hints: {
+      tableToolbar: true, compact, hideSearch: !search, hasFilter: groups.length > 0,
+      ...(search ? { searchPlaceholder: firstText(search).node.text } : {}),
+    },
+  });
+  for (const group of groups) {
     const label = children(group).find((p) => p.node.type === 'TEXT')?.node.text;
     const input = children(group).find((p) => p.node.type === 'INSTANCE');
     if (!label || !input) continue;
@@ -168,29 +177,32 @@ export function tableProjection(
           string
         >
       )[label] ?? group.node.name;
+    const index = group.node.name === 'label-select' ? 0 : Number(group.node.name.slice('label-select-'.length))-1;
+    const fieldKey=element.hints?.['filterKey'+index];
+    const dataKey=typeof fieldKey==='string'?fieldKey:label;
     const options = Array.from(
-      new Set([value.node.text, ...samples.map((s) => s[label]).filter((x): x is string => !!x)]),
+      new Set([value.node.text, ...samples.map((s) => s[dataKey]).filter((x): x is string => !!x)]),
     );
     add(
       key + '-filter',
       input,
-      { kind: 'select', name: label, dataKey: label, action: 'filter', designKey: 'core/select', options },
+      { kind: 'select', name: label, dataKey, action: 'filter', designKey: 'core/select', options,
+        hints:{size:compact?'sm':'md', ...(element.hints?.recordRole?{choicesFromRows:true}:{})} },
       value,
     );
   }
-  const search = items.find((p) => p.node.type === 'INSTANCE' && p.node.name.startsWith('Search / 01'));
   if (search) {
     const value = firstText(search);
     add('filter', value, {
       kind: 'input',
-      name: '搜索任务名称',
+      name: element.hints?.recordRole?'搜索'+element.hints.search:'搜索任务名称',
       action: 'filter',
       required: false,
       designKey: 'core/input',
     });
   }
   const create = items.find((p) => p.node.type === 'INSTANCE' && p.node.name.startsWith('Button /'));
-  const link = element.links?.find((c) => c.label === '新建测试');
+  const link = element.links?.find((c) => c.label === (element.hints?.recordRole?element.hints.create:'新建测试'));
   if (create && link) {
     const label = firstText(create).node.text;
     add(link.target ? 'create' : 'start-test', create, {

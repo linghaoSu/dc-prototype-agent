@@ -6,7 +6,16 @@ import { promisify } from 'node:util';
 
 type Entry = Pick<
   FigComponentSpec,
-  'package' | 'component' | 'props' | 'bindings' | 'events' | 'nativeEvents' | 'slots' | 'attrs' | 'children'
+  | 'package'
+  | 'component'
+  | 'props'
+  | 'bindings'
+  | 'events'
+  | 'nativeEvents'
+  | 'slots'
+  | 'attrs'
+  | 'children'
+  | 'slotComponents'
 >;
 const literal = (value: unknown) =>
   JSON.stringify(value).replace(/[&'<>]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
@@ -24,6 +33,12 @@ function example(tag: string, key: string) {
     case 'label':
     case 'value':
       return 'test';
+    case 'search':
+      return { keyword: ['test'] };
+    case 'fuzzy':
+      return { key: 'keyword' };
+    case 'searchOptions':
+      return [{ key: 'name', label: '名称' }];
     case 'columns':
     case 'data':
       return [];
@@ -33,13 +48,14 @@ function example(tag: string, key: string) {
 }
 function usage(specs: FigComponentSpec[]) {
   const tags = new Map<string, string>();
-  function component(entry: Entry): string {
+  function component(entry: Entry, filterWidget = false): string {
     const { component: tag, package: pkg } = entry;
     if (!/^dao-[a-z][a-z0-9-]*$/.test(tag) || !['@dao-style/core', '@dao-style/extend'].includes(pkg))
       throw Error('Invalid component import');
     if (tags.has(tag) && tags.get(tag) !== pkg) throw Error('Conflicting package for ' + tag);
     tags.set(tag, pkg);
     const attrs = Object.entries(entry.props).map(([k, v]) => ':' + name(k) + "='" + literal(v) + "'");
+    if (filterWidget) attrs.push(':class="classNames.widget"');
     for (const k of entry.bindings ?? []) {
       if (Object.hasOwn(entry.props, k)) throw Error('Duplicate bound prop ' + k);
       attrs.push(':' + name(k) + "='" + literal(example(tag, k)) + "'");
@@ -50,6 +66,22 @@ function usage(specs: FigComponentSpec[]) {
     }
     if (entry.attrs) attrs.push("v-bind='inputAttrs(" + literal(entry.attrs) + ")'");
     for (const event of entry.events ?? []) attrs.push('@' + name(event) + '="dispatch"');
+    let filterSlot = '';
+    const filter = entry.slotComponents?.filter;
+    if (filter) {
+      if (
+        tag !== 'dao-toolbar' ||
+        filter.component !== 'dao-select' ||
+        filter.bindings?.class !== 'classNames.widget' ||
+        filter.labelClassBinding !== 'classNames.label'
+      )
+        throw Error('Unexpected toolbar filter mapping');
+      const select = component({ package: pkg, component: filter.component, props: filter.props }, true);
+      filterSlot =
+        '<template #filter="{ classNames }"><span :class="classNames.label">状态</span>' +
+        select +
+        '</template>';
+    }
     const content = entry.slots?.default ? "<span v-text='" + literal(entry.slots.default) + "'></span>" : '';
     return (
       '<' +
@@ -58,13 +90,14 @@ function usage(specs: FigComponentSpec[]) {
       attrs.join(' ') +
       '>' +
       content +
-      (entry.children ?? []).map(component).join('') +
+      filterSlot +
+      (entry.children ?? []).map((entry) => component(entry)).join('') +
       '</' +
       tag +
       '>'
     );
   }
-  const elements = specs.map(component);
+  const elements = specs.map((entry) => component(entry));
   const imports = Array.from(
     tags,
     ([k, pkg]) =>

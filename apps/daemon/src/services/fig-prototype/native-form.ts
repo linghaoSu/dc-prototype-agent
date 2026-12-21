@@ -121,7 +121,7 @@ export function formProjection(
     }
     if(at('0.2.4').node.visible)action('0.2.4','关闭','cancel-icon');
     action('0.1.2.0','取消','cancel');
-    action('0.1.2.1',retry?'确认重新执行':'确认暂停更新','confirm');
+    action('0.1.2.1',element.hints?.recordRole?slot('0.1.2.1.0').node.text:retry?'确认重新执行':'确认暂停更新','confirm');
     return fields;
   }
   if(kind==='SyncDialog'){

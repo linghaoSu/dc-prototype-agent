@@ -5,6 +5,7 @@ import type {FigPane} from './useWorkbenchFig';
 import { NativeSymbolPreview } from './NativeSymbolPreview';
 import { FigDeliveryPanel } from './FigDeliveryPanel';
 import { FigScenes } from './FigScenes';
+import { FigSamples } from './FigSamples';
 import { useProjectWorkspaceScope, projectWorkspaceContext } from '../../collab/useProjectWorkspaceScope';
 import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
 import { useWorkspaceContext } from '../../collab/useWorkspaceContext';
@@ -188,6 +189,7 @@ function Studio({
   const data=embed?.data??remoteData;
   const doc = data?.document;
   const [libraryOpen,showLibrary]=useState(false);
+  const [samples,showSamples]=useState<'draft'|'feishu'>();
   const sharing=useRef<HTMLDetailsElement>(null);
   const tools=useRef<HTMLElement>(null);
   useEffect(()=>{
@@ -394,7 +396,7 @@ function Studio({
     embed.onFocus({screen:screen.id,node:selected||undefined});
   },[screen?.id,selected,embed?.onFocus]);
   function play(e: FigElement) {
-    if (e.action === 'submit' && !playback.importing) {
+    if (e.action === 'submit' && !screen?.scene?.records && !playback.importing) {
       const inputs = playback.previewElements.filter(n=>playback.shown(n)).flatMap(n=>[n,...(n.nativePreview?.fields??[])])
         .filter(n=> n.kind==='input' && n.action!=='filter' && playback.slotVisible(n) && !playback.locked(n));
       if(inputs.some(n=>n.required!==false&&!playback.value(n)?.trim())){
@@ -424,6 +426,8 @@ function Studio({
       {(!embed||embed.hasDraft||!data?.linked)&&<button disabled={busy||!!(embed&&!embed.hasDraft)} onClick={() => generate('draft')}>
         从需求草稿生成 FIG
       </button>}
+      {data?.linked&&<button className="fs-check-samples" type="button" disabled={busy||embed?.loadingSource} onClick={()=>showSamples('feishu')}>核对飞书样板</button>}
+      {(!embed||embed.hasDraft||!data?.linked)&&<button className="fs-check-samples" type="button" disabled={busy||!!(embed&&!embed.hasDraft)} onClick={()=>showSamples('draft')}>核对草稿样板</button>}
     </>
   );
   const reviewUrl = new URL(location.href);
@@ -495,6 +499,8 @@ function Studio({
     );
   return (
     <div className={'fig-studio'+(compact?' fs-embedded':'')+(showLinks?' fs-with-links':'')} data-fig-revision={doc?.revision} data-fig-screen={screen?.id}>
+      {samples&&!readOnly&&!publicView&&<FigSamples key={url+samples} url={url} headers={headers} source={samples}
+        digest={samples==='draft'?embed?.draftDigest:embed?.feishuDigest} onClose={()=>showSamples(undefined)}/>}
       {libraryOpen&&!readOnly&&!publicView&&doc&&<Suspense fallback={<div role="status">正在打开共享组件库…</div>}>
         <FigLibrary headers={headers} projects={[{id:project,name:doc.title+' 所在项目'}]}
           defaultSource={parent?.librarySource?.symbolId??parent?.librarySource?.groupId}
@@ -1023,6 +1029,7 @@ function Studio({
                 <FigScenes
                   key={screen.id}
                   library={doc.sceneLibrary}
+                  composition={screen.scene?.composition}
                   screen={screen.id}
                   save={() =>
                     download(

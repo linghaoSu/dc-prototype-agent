@@ -21,6 +21,8 @@ const tableModule = new URL(
   import.meta.url.endsWith('.ts') ? './native-table.ts' : './native-table.js',
   import.meta.url,
 );
+const recordModule = new URL(import.meta.url.endsWith('.ts') ? './native-record.ts' : './native-record.js',import.meta.url);
+const { fillRecord, recordProjection, sizeToolbarFilters }: typeof import('./native-record.js') = await import(recordModule.href);
 const formModule = new URL(
   import.meta.url.endsWith('.ts') ? './native-form.ts' : './native-form.js',
   import.meta.url,
@@ -144,6 +146,11 @@ function crumbs(g: SceneGraph, root: SceneNode) {
 // The header of a Table is its own caption, not one of the column labels.
 export function symbolLabel(graph: SceneGraph, root: SceneNode, e: FigElement) {
   const kind = nativeKind(e);
+  if (kind === 'TableEmpty') {
+    const slot = child(graph, root, 0, 'INSTANCE');
+    const title = child(graph, slot, 0, 'TEXT');
+    return slot.visible && title.visible ? title : undefined;
+  }
   if (kind === 'ScaleSimple')
     return graph.getChildren(graph.getChildren(graph.getChildren(root.id)[0]!.id)[1]!.id)[2];
   if (kind === 'GlobalBar' || kind === 'Sidebar' || kind === 'TemplateSettings' || kind === 'TemplateYaml')
@@ -208,7 +215,8 @@ export function instantiateSymbol(graph: SceneGraph, master: SceneNode, parent: 
     !kind ||
     !Number.isFinite(dx) ||
     (flow ? e.width < 400 : pager ? e.width < 520 : header ? e.width < 600 : dx !== 0) ||
-    (sidebar || kind === 'ScaleBackdrop' ? !Number.isFinite(dy) || e.height < 400 : dy !== 0) ||
+    (sidebar || kind === 'ScaleBackdrop' || (e.hints?.recordRole==='surface'&&kind==='NewTestSurface')
+      ? !Number.isFinite(dy) || e.height < 400 : e.hints?.recordRole==='summary'&&kind==='TestDetails' ? false : dy !== 0) ||
     e.variant
   )
     throw Error(
@@ -223,6 +231,30 @@ export function instantiateSymbol(graph: SceneGraph, master: SceneNode, parent: 
         '×' +
         master.height,
     );
+  if (kind === 'TableEmpty') {
+    // The initial conversion baked the Sketch canvas into this otherwise
+    // transparent Symbol. The source excludes it in both export and instances.
+    const [fill] = master.fills;
+    if (master.fills.length === 1 && fill?.type === 'SOLID' && fill.visible && fill.opacity === 1 &&
+        fill.color.r === 1 && fill.color.g === 1 && fill.color.b === 1 && fill.color.a === 1)
+      graph.updateNode(master.id, { fills: [] });
+    // The original text export measures y=14. Preserve published overrides
+    // and allow other type settings to use their own line metrics.
+    const text = symbolLabel(graph, master, e);
+    if (!text) throw Error('表格空态缺少原始文字插槽');
+    for (const node of [text, text.componentId && graph.getNode(text.componentId)]) {
+      if (!node || node.type !== 'TEXT' ||
+          node.pluginData.some(p => p.pluginId === 'design-loom' && p.key === 'sketch-baseline')) continue;
+      // Text overrides in FIG resolve a named face ahead of semantic weight.
+      // The imported PingFangSC-Semibold incorrectly carried "Regular".
+      graph.updateNode(node.id, {
+        ...(node.fontStyle === 'Regular' && node.fontWeight === 600 ? { fontStyle: 'SemiBold' } : {}),
+        pluginData: [...node.pluginData, {
+        pluginId: 'design-loom', key: 'sketch-baseline',
+        value: '14|["Noto Sans SC",13,600,20,{"value":20,"unit":"PIXELS"},"CENTER","NONE"]',
+      }] });
+    }
+  }
   const root = graph.createInstance(master.id, parent);
   if (!root) throw Error('无法创建 Sketch 实例');
   function change(n: SceneNode, patch: Partial<SceneNode>) {
@@ -238,7 +270,7 @@ export function instantiateSymbol(graph: SceneGraph, master: SceneNode, parent: 
   if (dx !== 0 && root.layoutMode !== 'NONE')
     change(root, { primaryAxisSizing: 'FIXED', counterAxisSizing: 'FIXED' });
   if (dx !== 0) change(root, { width: e.width });
-  if (kind === 'ConfirmDialog' && e.hints?.interactionDialog) {
+  if (kind === 'ConfirmDialog' && e.hints?.interactionDialog && !e.hints.recordRole) {
     const dialog = child(graph, root, 0, 'INSTANCE');
     text(child(graph, child(graph, dialog, 2, 'INSTANCE'), 1, 'TEXT'), '暂停更新');
     text(child(graph, dialog, 3, 'TEXT'), '确认暂停当前服务的更新？暂停后，服务的资源状态将变为资源异常。');
@@ -280,6 +312,8 @@ export function instantiateSymbol(graph: SceneGraph, master: SceneNode, parent: 
     change(surface, { height: root.height });
     change(footer, { y: root.height - footer.height });
     text(caption, e.text);
+  } else if (e.hints?.recordRole && !header && !sidebar) {
+    fillRecord(graph,root,e,change);
   } else if (sidebar) {
     const bg = graph.getChildren(root.id).find((c) => c.name === 'nav-bg-p' && c.type === 'RECTANGLE');
     if (!bg) throw Error('整栏导航缺少原始背景');
@@ -299,6 +333,7 @@ export function instantiateSymbol(graph: SceneGraph, master: SceneNode, parent: 
       if (typeof e.hints?.object === 'string' && node.name === 'Text' && node.text.includes('deepseek'))
         text(node, e.hints.object);
     }
+    if(e.hints?.recordRole)fillRecord(graph,root,e,change);
   } else if (header) {
     if (dx) {
       const inner = graph.getChildren(root.id)[0]!;
@@ -345,8 +380,8 @@ export function instantiateSymbol(graph: SceneGraph, master: SceneNode, parent: 
         }
       }
       if (delta) change(stack, { x: stack.x - delta, width: stack.width + delta });
-    } else if (kind === 'Breadcrumb' && e.text) {
-      const wrap = graph.getChildren(root.id).find((c) => c.name.startsWith('PageTitle / 03_'));
+    } else if ((kind === 'Breadcrumb'|| (kind==='ServiceTitle'&&e.hints?.recordRole)) && e.text) {
+      const wrap = visibleDescendants(graph,root).find((c) => c.node.name.startsWith('PageTitle / 03_'))?.node;
       if (!wrap) throw Error('缺少原始面包屑');
       const [a, b] = graph.getChildren(wrap.id);
       if (!a || !b) throw Error('缺少面包屑标题与分隔线');
@@ -367,6 +402,21 @@ export function instantiateSymbol(graph: SceneGraph, master: SceneNode, parent: 
       change(a, { ...fixed, width: left });
       change(b, { ...fixed, x: a.x + left + gap, width: labelX + right });
       change(wrap, { ...fixed, width: a.x + left + gap + labelX + right });
+      if(kind==='ServiceTitle'&&e.hints?.recordRole) {
+        const frame=child(graph,root,0,'INSTANCE');
+        const button=graph.getChildren(frame.id).find(n=>n.visible&&n.name.startsWith('Button / 01_Big'));
+        if(typeof e.hints.trigger==='string'&&button) {
+          const title=child(graph,button,0,'TEXT');
+          const prev=title.width;
+          const delta=fit(title,e.hints.trigger)-prev;
+          const bg=child(graph,button,1,'INSTANCE');
+          const width=button.width+delta;
+          change(button,{x:button.x-delta,width});
+          change(bg,{width});
+          change(child(graph,bg,0,'RECTANGLE'),{width});
+        } else if(e.hints.trigger)throw Error('原稿标题缺少操作按钮');
+        else for(const n of graph.getChildren(frame.id)) if(n.visible&&n.x>frame.width/2)change(n,{visible:false});
+      }
     } else if ((kind === 'PageTitle' || kind === 'CreateTitle') && e.text) {
       const slot = symbolLabel(graph, root, e);
       if (!slot) throw Error('缺少可见的标题插槽');
@@ -374,6 +424,9 @@ export function instantiateSymbol(graph: SceneGraph, master: SceneNode, parent: 
       else text(slot, e.text);
     }
   } else if (kind === 'ModelTests' || kind === 'ServiceTests') {
+    const toolbar = graph.getChildren(root.id).find(c=>c.visible && c.name.startsWith('Toolbar /'));
+    if (!toolbar) throw Error('原始表格缺少工具栏');
+    sizeToolbarFilters(graph,toolbar,change);
     const rows = graph.getChildren(root.id).filter((c) => c.visible && /^row/i.test(c.name));
     const pager = graph
       .getChildren(root.id)
@@ -556,11 +609,42 @@ function glyphOutline(blob: Uint8Array, size: number, scale: number) {
   return paths.join('');
 }
 
+// OpenPencil numbers clips, gradients and filters from zero on every SVG
+// export. A document containing several inline SVGs otherwise resolves each
+// url(#clip0) against the first component, even across SVG viewport boundaries.
+// Scope definitions after Sketch paint correction, never alter authored labels
+// or paths. Reusing a master twice must still yield independent definitions.
+function scopeDefinitions($: ReturnType<typeof load>, instance: string) {
+  const defs = $('[id]');
+  if (!defs.length) return;
+  const prefix = 'fig_' + Buffer.from(instance).toString('base64url') + '_';
+  const ids = new Map<string, string>();
+  defs.each((_, node) => {
+    const id = node.attribs.id!;
+    ids.set(id, prefix + id);
+    node.attribs.id = prefix + id;
+  });
+  $('[clip-path],[mask],[filter],[fill],[stroke],[style],[href],[xlink\\:href],[marker-start],[marker-mid],[marker-end]').each((_, node) => {
+    for (const [key, value] of Object.entries(node.attribs)) {
+      if (key === 'href' || key === 'xlink:href') {
+        const target = value.startsWith('#') && ids.get(value.slice(1));
+        if (target) node.attribs[key] = '#' + target;
+      } else if (value.includes('url(#')) {
+        node.attribs[key] = value.replace(/url\(#([\w.:-]+)\)/g, (ref, id: string) => {
+          const target = ids.get(id);
+          return target ? 'url(#' + target + ')' : ref;
+        });
+      }
+    }
+  });
+}
+
 function sketchPaints(
   graph: SceneGraph,
   root: SceneNode,
   svg: string,
   layers: Map<string, SceneNode>,
+  instance: string,
   outlines?: SketchOutlines,
   slots?: Map<string, string>,
 ) {
@@ -920,6 +1004,7 @@ function sketchPaints(
       tint.attr('in2', result);
     }
   });
+  scopeDefinitions($, instance);
   return $.xml();
 }
 
@@ -930,6 +1015,7 @@ export function renderSymbol(
   n: SceneNode,
   booleanOutlines?: SketchOutlines,
   slots?: Map<string, string>,
+  instance = n.id,
 ) {
   // Use the upstream layerIds option without renaming any designer layers.
   // The exported id tags are private to this projection and are stripped below.
@@ -951,7 +1037,7 @@ export function renderSymbol(
   });
   if (!svg) throw Error('无法渲染 Sketch Symbol');
   // Preserve the family and explicitly resolve fallback in isolated SVG images.
-  return sketchPaints(graph, n, svg, layers, booleanOutlines, slots)
+  return sketchPaints(graph, n, svg, layers, instance, booleanOutlines, slots)
     .replaceAll('font-family="PingFang SC"', 'font-family="PingFang SC, Noto Sans SC, system-ui, sans-serif"')
     .replaceAll('font-family="Nunito"', 'font-family="Nunito, Noto Sans SC, system-ui, sans-serif"')
     .replaceAll(
@@ -1061,6 +1147,7 @@ export function nativeProjection(
       : undefined;
   let fields =
     tableView?.fields ??
+    (e.hints?.recordRole?recordProjection(n,e,slotProjection(graph,n,e,slots,bindDce6)):undefined) ??
     (e.hints?.section
       ? formProjection(graph, n, e, kind, slotProjection(graph, n, e, slots, bindDce6))
       : undefined) ??
@@ -1078,7 +1165,7 @@ export function nativeProjection(
   }
   // The title and the context block are separate components. In playback
   // both display the service selected on the originating list.
-  if (kind === 'ServiceTitle' || (kind === 'Sidebar' && e.hints?.level === 'detail')) {
+  if (!e.hints?.recordRole && (kind === 'ServiceTitle' || (kind === 'Sidebar' && e.hints?.level === 'detail'))) {
     const prefix = kind === 'ServiceTitle' ? '模型服务：' : '';
     const at = visibleDescendants(graph, n).find(
       ({ node }) => node.type === 'TEXT' && (prefix ? node.text.startsWith(prefix) : node.name === 'Text'),
@@ -1093,7 +1180,7 @@ export function nativeProjection(
       fields = [...(fields ?? []), ...context.fields];
     }
   }
-  const svg = renderSymbol(graph, pageId, n, booleanOutlines, slots);
+  const svg = renderSymbol(graph, pageId, n, booleanOutlines, slots, e.id);
   const controls: NonNullable<FigElement['nativePreview']>['controls'] = [];
   if (kind === 'StepFooter' || e.hints?.section === 'Footer') {
     const actions = footerActions(graph, sectionFooter(graph, n, e));
@@ -1127,7 +1214,7 @@ export function nativeProjection(
         y,
         width: node.width,
         height: node.height,
-        selected: /selected/i.test(master.name),
+        selected: /(?:^|[-_@])selected$/i.test(master.name) && !/(?:no|un)[-_]?selected$/i.test(master.name),
         disabled: !link || /disabled/i.test(master.name),
       });
     }

@@ -1,14 +1,17 @@
 import { FigPrecedents, navigationLabel } from './FigPrecedents';
 import { useState } from 'react';
-import type { FigPrototype } from '@open-design/contracts';
+import { SampleDecision } from './FigSamples';
+import type { FigPrototype, FigSamplePage } from '@open-design/contracts';
 
 export function FigScenes({
   library,
+  composition,
   screen,
   save,
 }: {
   library: NonNullable<FigPrototype['sceneLibrary']>;
   screen: string;
+  composition?: FigSamplePage | undefined;
   save: () => void;
 }) {
   const [references, setReferences] = useState(false);
@@ -31,6 +34,8 @@ export function FigScenes({
         场景样板 · {matches.some((m) => m.applied) ? '已复用 · ' : ''}
         {matches.length} 条推荐
       </summary>
+      {composition && <div className="fs-sample-parts"><SampleDecision page={composition}
+        names={new Map(library.templates.map(t=>[t.board,t.name]))}/></div>}
       {origin && evidence && <details>
         <summary>当前画板的 Sketch 依据 · {evidence.width} × {evidence.height}</summary>
         {nav&&<p>{navigationLabel(nav)}</p>}

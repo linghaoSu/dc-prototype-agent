@@ -1,0 +1,195 @@
+{
+  "sha256": "ff6d0e684d383d4da50f89e30266814b160b3022c2ca7d4f1272d8517fcaa104",
+  "entries": [
+    {
+      "title": "复杂搜索 · 条件标签与清除",
+      "id": "1D7B08FC-E6CF-455C-B6FE-BA31EC3D3B22",
+      "master": "647561DE-02AE-494C-AA98-7873F93269A7",
+      "fingerprint": "778a1367700236f300be3ef08ee00612760b37703d04753390e1ceae7c49b2a1",
+      "width": 1010,
+      "height": 86,
+      "original": {
+        "select": [],
+        "search": 450
+      },
+      "frontend": {
+        "select": [],
+        "search": 450
+      },
+      "maxSource": 2,
+      "maxFrontend": 2,
+      "sourceOver16": 447,
+      "predecessors": [
+        {
+          "board": "1358C5F5-E4AC-40BD-8A9F-84EB7616BB38",
+          "layer": "C43676B2-C1F9-422B-AB27-6FE20915BA49",
+          "rect": [
+            1420,
+            4073,
+            1010,
+            86
+          ],
+          "reference": "group"
+        },
+        {
+          "board": "BD1D64C1-B5B0-480A-8A13-AEB23D493697",
+          "layer": "01BD81E4-F058-4269-AC47-85292568DF65",
+          "rect": [
+            240,
+            200,
+            1010,
+            86
+          ],
+          "reference": "group"
+        }
+      ]
+    },
+    {
+      "title": "紧凑 · 单项筛选",
+      "id": "3C6E097A-D4CA-4EF3-B136-4D854D2522C2",
+      "master": "5C71460F-32CC-4335-AF91-236FD517DC77",
+      "fingerprint": "64d05239b2d5281800bea1d0a77383988d6bb21588dadb35e449125485799924",
+      "width": 790,
+      "height": 42,
+      "original": {
+        "select": [
+          170
+        ],
+        "search": 260
+      },
+      "frontend": {
+        "select": [
+          140
+        ],
+        "search": 260
+      },
+      "maxSource": 2,
+      "maxFrontend": 1,
+      "sourceOver16": 343,
+      "predecessors": [
+        {
+          "board": "5A02717E-90A4-4C5C-BAC8-0056F26991D8",
+          "layer": "21BB0278-3ECF-4133-A920-39BC8B555DB5",
+          "rect": [
+            440,
+            293,
+            780,
+            42
+          ],
+          "reference": "instance"
+        }
+      ]
+    },
+    {
+      "title": "紧凑 · 两项筛选",
+      "id": "44BB7277-2D04-47E4-A8F5-E8C17FA0EA42",
+      "master": "1FEC203E-C817-44C2-BD7B-E72E0E9055C1",
+      "fingerprint": "2aa7fb5a40049ab51c6dc257763c03cc2a3f8f7ebd1167866a5c7a93411ade95",
+      "width": 790,
+      "height": 42,
+      "original": {
+        "select": [
+          160,
+          160
+        ],
+        "search": 170
+      },
+      "frontend": {
+        "select": [
+          140,
+          140
+        ],
+        "search": 200
+      },
+      "maxSource": 11,
+      "maxFrontend": 1,
+      "sourceOver16": 637,
+      "predecessors": []
+    },
+    {
+      "title": "标准 · 两项筛选与操作",
+      "id": "E3519100-A268-43AA-946C-6EAFB8C08CF6",
+      "master": "032693C7-91B4-4938-A1C6-06FEB6CC89FC",
+      "fingerprint": "aedb61b74e994a53b10a2fbf8723d1e38675201de92b68ba374a18ce207d7571",
+      "width": 1010,
+      "height": 54,
+      "original": {
+        "select": [
+          170,
+          170
+        ],
+        "search": 260
+      },
+      "frontend": {
+        "select": [
+          160,
+          160
+        ],
+        "search": 260
+      },
+      "maxSource": 3,
+      "maxFrontend": 3,
+      "sourceOver16": 684,
+      "predecessors": [
+        {
+          "board": "1AEBD900-9090-42B0-870C-345EA13A6067",
+          "layer": "58B8FBC1-826A-457B-9FF3-872682D84CA0",
+          "rect": [
+            240,
+            204,
+            1010,
+            54
+          ],
+          "reference": "instance"
+        },
+        {
+          "board": "7BA05911-C4FC-4C3C-99F0-ACB05429ACF1",
+          "layer": "66C9DCD3-A644-4DFB-836B-F1E8A8719F42",
+          "rect": [
+            240,
+            195,
+            1010,
+            54
+          ],
+          "reference": "instance"
+        }
+      ]
+    },
+    {
+      "title": "标准 · 单项筛选与操作",
+      "id": "E3E5F457-BFEB-46F7-870D-161B14A1C66C",
+      "master": "99F78B84-DC3F-4DE0-94BB-A1D69BB35738",
+      "fingerprint": "2bfa690221e4124ed1d2cc98a31e7cf23b14a183c7b3e31b302bba671677b909",
+      "width": 1010,
+      "height": 54,
+      "original": {
+        "select": [
+          170
+        ],
+        "search": 280
+      },
+      "frontend": {
+        "select": [
+          160
+        ],
+        "search": 280
+      },
+      "maxSource": 3,
+      "maxFrontend": 3,
+      "sourceOver16": 539,
+      "predecessors": [
+        {
+          "board": "B78D6078-AFAA-48D4-8C69-A28D9A953FF3",
+          "layer": "A21A8EEE-E62C-4657-B546-B29E3FEB7959",
+          "rect": [
+            240,
+            204,
+            1010,
+            54
+          ],
+          "reference": "instance"
+        }
+      ]
+    }
+  ]
+}

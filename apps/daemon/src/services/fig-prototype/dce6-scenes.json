@@ -1635,5 +1635,35 @@
     ],
     "width": 1280,
     "height": 1720
+  },
+  {
+    "scene": "表格状态",
+    "name": "表格筛选空态",
+    "board": "58A0AE11-3A3B-44C4-93E6-2897A2908642",
+    "terms": [],
+    "designKeys": [
+      "core/empty"
+    ],
+    "components": [
+      {
+        "name": "表格空态",
+        "symbolID": "BC63F91A-C4F3-4D07-9B46-9E8349463AA5",
+        "designKeys": [
+          "core/empty"
+        ],
+        "width": 80,
+        "height": 80,
+        "slots": [
+          [
+            705,
+            282,
+            80,
+            80
+          ]
+        ]
+      }
+    ],
+    "width": 1280,
+    "height": 520
   }
 ]

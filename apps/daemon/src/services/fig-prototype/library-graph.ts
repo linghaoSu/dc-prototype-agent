@@ -378,7 +378,29 @@ export async function reviewLibrary(current: Buffer, candidate: Buffer, selectio
   };
 }
 
+// The palette has two named pages of real instances. Resolve both through
+// their master, never by the frame name, thumbnail or position in the file.
+function previewToolbarsAfterOpen(graph: SceneGraph) {
+  const pages = graph.getPages();
+  const samples = pages.filter(p=>p.name==='原始尺寸'||p.name==='前端规格');
+  if(samples.length!==2)libraryError('工具栏样板应包含原始尺寸与前端规格');
+  return sketchOutlines(graph, pages).then(outlines => samples.flatMap(page=>
+    graph.getChildren(page.id).map(frame=>{
+      const [instance,...extra]=graph.getChildren(frame.id);
+      const master=instance?.componentId && graph.getNode(instance.componentId);
+      const binding=master && master.pluginData.find(p=>p.pluginId==='design-loom'&&p.key==='dce6');
+      if(!instance||instance.type!=='INSTANCE'||!instance.visible||!binding||extra.length)
+        libraryError('工具栏缺少已绑定的原始实例');
+      const {symbolID}=JSON.parse(binding.value);
+      return {id:String(symbolID),page:page.name,width:instance.width,height:instance.height,
+        svg:renderSymbol(graph,frame.id,instance,outlines)};
+    })
+  ));
+}
+export type ToolbarPreviews = Awaited<ReturnType<typeof previewToolbarsAfterOpen>>;
+
 export type LibraryJob =
+  | { kind: 'toolbars' }
   | { kind: 'index' }
   | { kind: 'master' | 'focus'; id: string }
   | { kind: 'review'; candidate: Uint8Array; selected?: string };
@@ -390,6 +412,7 @@ async function processJob(bytes: Buffer, job: LibraryJob) {
   setIdSession(1703311061);
   if (job.kind === 'review') return reviewLibrary(bytes, Buffer.from(job.candidate), job.selected);
   const graph = await openLibrary(bytes);
+  if (job.kind === 'toolbars') return previewToolbarsAfterOpen(graph);
   if (job.kind === 'index') return catalogue(graph);
   if (job.kind === 'master') return previewMaster(graph, job.id);
   return focusMaster(graph, job.id);

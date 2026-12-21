@@ -859,6 +859,30 @@ async function sketchFixture(isolateAssembly: boolean) {
   return file;
 }
 
+it('inspects current Sketch samples without writing a FIG or trusting missing assets', async () => {
+  const {projectId, requirementsDoc, reqJson} = await setupHarness();
+  await requirementsDoc.create({ projectId, metadata:null, actor:null, workspace:null },
+    { id:'samples', title:'Samples', content:'## 清单\n展示分页表格' });
+  const url = '/api/projects/'+projectId+'/requirements/samples/fig';
+  const file = await sketchFixture(false);
+  expect((await reqJson('GET',url+'/samples?source=file')).status).toBe(400);
+  expect((await reqJson('GET',url+'/samples/toolbars?include=source')).status).toBe(400);
+  const result = await reqJson('GET',url+'/samples?source=draft');
+  expect(result.status).toBe(200);
+  expect(result.body.samples.length).toBeGreaterThan(0);
+  expect(result.body.samples.every((s: {unavailable?:string})=>!!s.unavailable)).toBe(true);
+  expect(result.body.pages[0].selections).toEqual([]);
+  expect(result.body.pages[0].blockers.length).toBeGreaterThan(0);
+  vi.stubEnv('OD_FIG_TOOLBAR_FILE', file);
+  vi.stubEnv('OD_FIG_TOOLBAR_URL', '');
+  const toolbar = await reqJson('GET',url+'/samples/toolbars?include=fig');
+  expect(toolbar.status).toBe(422);
+  expect(toolbar.body).not.toHaveProperty('fileBase64');
+  await writeFile(file,'broken archive');
+  expect((await reqJson('GET',url+'/samples')).status).toBe(422);
+  expect((await reqJson('GET',url)).body.document).toBeNull();
+});
+
 it('refuses to publish a freehand draft without a verified Sketch precedent', async () => {
   const { projectId, requirementsDoc, reqJson } = await setupHarness();
   await requirementsDoc.create({ projectId, metadata:null, actor:null, workspace:null },

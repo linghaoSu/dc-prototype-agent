@@ -1,3 +1,4 @@
+import { canTransition, formRecord, transitionRecord } from './FigRecords';
 import { presetCards, presetParameters } from './FigPresets';
 import {deploymentFrame, deploymentValues, roleSlots, roles, serviceNameFromModel} from './FigDeploymentState';
 import {FigInteraction} from './FigInteraction';
@@ -15,6 +16,7 @@ import { config, workspaceTemplate } from './FigConfiguration';
 import { historyKey, taskForm, receiveTask, replaceTask, resumeTask, serviceForTask, taskVersion,
 type JourneyMemory, type Row, type Tables } from './FigTasks';
 const labels: Record<FigCommand, string> = {
+  changeStatus:'更改状态', confirmStatus:'确认变更',
   deployment: '模型与资源配置',
   monitor: '运行监控',
   kpanda: '前往 Kpanda',
@@ -247,6 +249,13 @@ export function useFigPlayback(
   const elements = screen?.elements ?? [];
   const rows = elements.filter((e) => e.rowIndex !== undefined);
   const getRows = (s: FigScreen) => tables[s.id] ?? initialRows.get(s.id) ?? [];
+  const listPage = screens.find(s => s.scene?.records?.view === 'list');
+  const flow = listPage?.scene?.records;
+  const recordRows = listPage ? getRows(listPage) : [];
+  const focused = flow && current?.table === listPage?.id && current
+    ? recordRows.find(r => r[flow.key] === current.row[flow.key])
+    : recordRows[0];
+  const canChange = !!flow && canTransition(flow, focused) && !!session.states?.some(s => s.scene?.state === 'confirm');
   const templateOverview=elements.some(n=>n.hints?.templateOverview===true);
   const editingTemplate =
     elements.some((n) => n.hints?.editTemplate === true) ||
@@ -327,12 +336,13 @@ export function useFigPlayback(
       query.every((e) =>
         e.kind === 'select'
           ? r[e.dataKey!] === values[e.id]
-          : [identity(r),r.测试范围,r.状态,r.目标服务,r.模型名称].some(v=>v?.toLowerCase().includes(values[e.id]!.trim().toLowerCase())),
+          : (flow?.search ? [r[flow.search]] : [identity(r),r.测试范围,r.状态,r.目标服务,r.模型名称]).some(v=>v?.toLowerCase().includes(values[e.id]!.trim().toLowerCase())),
       ),
   );
   const sizeField = elements.find(n=>n.hints?.pageSize===true);
   const pageSize = sizeField ? Math.min(100,Math.max(1,parseInt(value(sizeField),10)||rows.length)) : Math.max(1,rows.length);
   const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
+  const emptyBody = flow && !items.length ? session.states?.find(s=>s.scene?.state==='empty') : undefined;
   const offset = Math.min(requestedOffset, (pageCount - 1) * pageSize);
 
   const resourceDetail = elements.some((e) => e.hints?.resourceDetail || e.command==='kpanda'&&!e.parent);
@@ -502,6 +512,7 @@ export function useFigPlayback(
     return (e.hints?.prefix??'')+String(service[e.name]||'—');
   }
   function value(e: FigElement) {
+    if (flow && e.hints?.recordValue && e.dataKey) return focused?.[e.dataKey] || '—';
     if (e.hints?.templateSlot) return presets.text(e);
     if(e.hints?.yamlPreview&&yamlEditor){
       if(values[yamlEditor.id]===undefined&&!current?.row.服务名称)return e.text;
@@ -764,6 +775,47 @@ export function useFigPlayback(
     void session.visit(target, outgoing);
   }
   function run(e: FigElement) {
+    if (flow && listPage && screen?.scene?.records) {
+      if (e.action === 'submit' && screen.scene.records.view === 'create') {
+        const result = formRecord(flow, recordRows, fields, value);
+        if ('error' in result) {
+          message(result.error);
+          return true;
+        }
+        setTables({ ...tables, [listPage.id]: [result.record, ...recordRows] });
+        select({ row: result.record, table: listPage.id });
+        setValues({});
+        filter({});
+        move(0);
+        go(listPage.id);
+        message('已提交');
+        return true;
+      }
+      if (e.command === 'changeStatus') {
+        if (canChange && focused) {
+          select({ row: focused, table: listPage.id });
+          open({ kind: e.command, node: e });
+        }
+        return true;
+      }
+      const target = e.target && screens.find(s => s.id === e.target);
+      if (target && target.scene?.records) {
+        if (target.scene.records.view === 'detail') {
+          const index = e.hints?.visibleIndex;
+          const match = typeof index === 'number' ? visibleRows[index] : e.parent ? byParent.get(e.parent) : undefined;
+          if (!match) { message('请先选择一条记录'); return true; }
+          select({ row: match, table: listPage.id });
+        }
+        if (screen.scene.records.view === 'create' || target.scene.records.view === 'create') {
+          const formPage = screen.scene.records.view === 'create' ? screen : target;
+          const remaining = { ...values };
+          for (const field of formPage.elements) if (field.hints?.recordField) delete remaining[field.id];
+          setValues(remaining);
+        }
+        go(target.id);
+        return true;
+      }
+    }
     if(scaleSheet&&e.parent===scaleSheet.id){
       const slot=e.hints?.slot;
       if(slot==='dismiss'||slot==='close'){
@@ -1222,6 +1274,16 @@ export function useFigPlayback(
   }
   function execute(c: FigCommand) {
     if (blocked(c) || !modal) return;
+    if (c === 'changeStatus' && modal.kind === c && flow && listPage) {
+      const changed = transitionRecord(flow, recordRows, current?.row);
+      if (changed) {
+        setTables({ ...tables, [listPage.id]: changed.records });
+        select({ row: changed.updated, table: listPage.id });
+        message('状态已更新');
+      }
+      open(undefined);
+      return;
+    }
     if (c === 'complete' && row.任务名称) return complete('');
     if (c === 'delete' && modal.kind === 'delete') {
       if(!key||confirm!==key)return;
@@ -1299,6 +1361,7 @@ export function useFigPlayback(
     // Overlay commands reuse their authored mask and dialog only. Never
     // interpret the first complete deployment frame as an advanced dialog.
     if(kind==='deployment' || !kind) return;
+    if (kind === 'changeStatus') return session.states?.find(s => s.scene?.state === 'confirm');
     if(previewYaml){
       const owner=screen?.scene?.deployment?.owner ?? screen?.id;
       const source=session.states?.find(s=>s.scene?.state==='yaml'||(
@@ -1683,7 +1746,8 @@ export function useFigPlayback(
     pressed:(e:FigElement)=>e.hints?.healthCheck?true:e.caseName?choices.includes(e.caseName):e.choice?active(e):typeof e.hints?.filterKey==='string'?filters[e.hints.filterKey]===e.hints.filterValue:
        undefined,
     paged,
-    page:{data:visibleRows,total:items.length,pageSize,currentPage:Math.floor(offset/pageSize)+1,pageCount},
+    page:{data:visibleRows,total:items.length,pageSize,currentPage:Math.floor(offset/pageSize)+1,pageCount,
+      ...(emptyBody ? {empty:emptyBody} : {})},
     markerFill,
     previewElements,previewHeight,cardStates,top:menu.top,
     menuDisabled:(c?:FigCommand)=> !!c&&(menu.serviceMenu?(!service||blocked(c,service)):menu.index===undefined||!visibleRows[menu.index]||blocked(c,visibleRows[menu.index])),
@@ -1707,6 +1771,7 @@ export function useFigPlayback(
     value,
     importing,
     locked: (e: FigElement) =>
+      (e.command === 'changeStatus' && !canChange) ||
       (typeof e.hints?.monitorIndex === 'number' && !monitorOptions[e.hints.monitorIndex]) ||
       (!!e.hints?.availableOnly && !!serviceNotice) ||
       (!!e.hints?.availableOnly && elements.some(f=>f.operation==='update')) ||

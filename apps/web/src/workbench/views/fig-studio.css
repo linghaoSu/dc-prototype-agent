@@ -721,3 +721,91 @@
   & .fs-delivery-line > button {width: auto; border: 1px solid var(--border);}
   & details > summary {display: list-item; padding: 2px;}
 }
+
+.fig-studio article button.fs-check-samples {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--fig-text);
+}
+.fig-studio dialog.fs-samples {
+  width: min(930px, 94vw);
+  max-height: 86dvh;
+  padding: 0 20px 20px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--fig-text);
+  border-radius: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  box-shadow: 0 12px 46px var(--fig-shadow);
+  &::backdrop { background: var(--fig-popup-shadow); }
+  & .fs-sample-heading, & .fs-sample-tabs, & .fs-sample-tools {
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
+    gap: 6px;
+  }
+  & .fs-sample-heading {
+    position:sticky;
+    z-index:1;
+    top:0;
+    padding:12px 0;
+    justify-content:space-between;
+    background:var(--panel);
+  }
+  & .fs-sample-heading strong {font-size:16px;}
+  & .fs-sample-tabs {padding-bottom:12px;border-bottom:1px solid var(--border);}
+  & .fs-sample-grid {
+    display:grid;
+    gap:24px;
+    margin-top:16px;
+    grid-template-columns:minmax(200px, 1fr) minmax(0, 2fr);
+  }
+  & button[aria-pressed=true] { background:var(--fig-hover);color:var(--lime); }
+  & small, & code {font-size:12px; opacity:.78;}
+  & input {
+    flex:1;
+    min-width:130px;
+    width:140px;
+    padding:6px 10px;
+    background:var(--fig-canvas);
+    border:1px solid var(--border);
+    border-radius:6px;
+    color:inherit;
+  }
+  & input:focus { outline:1px solid var(--lime); }
+  & .fs-sample-card {
+    padding:10px 14px;
+    margin:10px 0;
+    border:1px solid var(--border);
+    border-radius:8px;
+    background:var(--fig-canvas);
+  }
+  & summary { padding:4px 0;display:list-item; }
+  & .fs-sample-role {
+    float:right;
+    color:var(--lime);
+    font-size:12px;
+    padding:1px 8px;
+    background:var(--fig-hover);
+    border-radius:4px;
+  }
+  & .fs-sample-parts {border-top:1px solid var(--border);}
+  & .fs-sample-parts span {display:inline-block; opacity:.7; width:48px;}
+  @media (max-width: 720px) {
+    & .fs-sample-grid {grid-template-columns:minmax(0, 1fr);}
+  }
+}
+.fig-studio .fs-sample-gap {color:var(--fig-warning);}
+
+
+.fig-studio dialog.fs-samples[data-toolbar="true"] {
+  width: min(1106px, 94vw);
+  scrollbar-gutter: stable;
+  & .fs-toolbar-modes { padding: 0 0 8px; }
+  & .fs-toolbar-modes a { padding: 4px 8px; color: var(--lime); }
+  & .fs-toolbar-scroll { margin: 12px 0; overflow: auto; }
+  & .fs-toolbar-scroll img { display: block; max-width: none; }
+  & .fs-toolbar-card .fs-sample-role { margin-left:auto; }
+  & .fs-toolbar-card summary { cursor: pointer; opacity: .8; }
+}

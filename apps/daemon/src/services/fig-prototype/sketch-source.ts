@@ -24,7 +24,10 @@ export interface SketchLayer {
     }[];
   };
   layers?: SketchLayer[];
-  attributedString?: { string: string };
+  attributedString?: {
+    string: string;
+    attributes?: { attributes?: { MSAttributedStringFontAttribute?: { attributes?: { size?: number } } } }[];
+  };
   overrideValues?: { overrideName: string; value: unknown }[];
 }
 export function boardBackground(layer: SketchLayer) {
@@ -320,12 +323,13 @@ async function trustedAsset(
   endpoint: string | undefined,
   request: typeof fetch,
   kind: 'fig' | 'json',
+  toolbar = false,
 ) {
-  const name = kind === 'fig' ? 'DCE6 组件库' : 'DCE6 Preview';
-  const flag = kind === 'fig' ? 'OD_FIG_LIBRARY' : 'OD_FIG_PREVIEW';
+  const name = toolbar ? '工具栏样板' : kind === 'fig' ? 'DCE6 组件库' : 'DCE6 Preview';
+  const flag = toolbar ? 'OD_FIG_TOOLBAR' : kind === 'fig' ? 'OD_FIG_LIBRARY' : 'OD_FIG_PREVIEW';
   if (!file && !endpoint) throw Error('未配置 ' + name + '，请设置 ' + flag + '_FILE 或 ' + flag + '_URL');
   const key = JSON.stringify([expected, file || endpoint]);
-  const hit = verifiedAssets.get(kind);
+  const hit = verifiedAssets.get(flag);
   if (hit?.key === key) return hit.bytes;
   let bytes: Buffer;
   if (file) {
@@ -345,7 +349,7 @@ async function trustedAsset(
     bytes = await remoteAsset(endpoint!, request, maxFigArchiveBytes, name);
   }
   if (!bytes.length || digest(bytes) !== expected) throw Error(name + '与已验收的母版摘要不一致');
-  verifiedAssets.set(kind, { key, bytes });
+  verifiedAssets.set(flag, { key, bytes });
   return bytes;
 }
 
@@ -356,6 +360,14 @@ export async function loadFigLibrary(
   request: typeof fetch = fetch,
 ): Promise<ArrayBuffer> {
   return Uint8Array.from(await trustedAsset(expected, file, endpoint, request, 'fig')).buffer;
+}
+
+export function loadToolbarFile(expected: string) {
+  const env = process.env;
+  const endpoint = env.OD_FIG_TOOLBAR_URL;
+  const file = env.OD_FIG_TOOLBAR_FILE ||
+    (!endpoint && env.OD_FIG_LIBRARY_FILE ? join(dirname(env.OD_FIG_LIBRARY_FILE), 'toolbar.fig') : undefined);
+  return trustedAsset(expected, file, endpoint, fetch, 'fig', true);
 }
 
 export async function loadPreviewSamples(expected: string) {

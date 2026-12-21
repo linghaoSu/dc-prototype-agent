@@ -21,7 +21,10 @@ export function FigSelect({ field, value, choices, style, disabled, onChange }: 
         ariaLabel={field.name}
         triggerProps={{ 'data-layer': field.id, 'aria-required': field.required, style: text }}
         value={value}
-        options={options.map(option => ({ value: option, label: option }))}
+        options={[
+          ...(field.hints?.recordField && !value ? [{ value: '', label: field.text, disabled: true }] : []),
+          ...options.map(option => ({ value: option, label: option })),
+        ]}
         onChange={onChange}
         disabled={disabled}
       />

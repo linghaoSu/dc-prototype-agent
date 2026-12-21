@@ -17,6 +17,8 @@ const HELP = `Usage
   ${CLI} workbench fig delivery <id> --project <id> --requirement <reqId> [--include fig]
   ${CLI} workbench fig diff --project <id> --requirement <reqId> --from <revision> --to <revision>
   ${CLI} workbench fig source --project <id> --requirement <reqId> [--source feishu|draft]
+  ${CLI} workbench fig toolbars --project <id> --requirement <reqId> [--include fig]
+  ${CLI} workbench fig samples --project <id> --requirement <reqId> [--source draft|feishu]
   ${CLI} workbench fig show --project <id> --requirement <reqId> [--screen <file>] [--revision <n> | --source-hash <sha256>]
   ${CLI} workbench fig save --project <id> --requirement <reqId> [--screen <file>] --request-file <path|->
     First page capture with --screen: {"action":"capture","expected":0,"screen":<FigScreen>}
@@ -115,6 +117,8 @@ const OPERATIONS = new Map<string, Operation>([
   ['fig delivery', { method:'GET',path:`${PROJECT}/requirements/:requirement/fig/deliveries/:id`,query:{include:'include'} }],
   ['fig diff', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig/diff`, query: {from:'from',to:'to'} }],
   ['fig source', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig/source`, query: { source: 'source' } }],
+  ['fig toolbars', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig/samples/toolbars`, query: { include: 'include' } }],
+  ['fig samples', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig/samples`, query: { source: 'source' } }],
   ['fig show', { method: 'GET', path: `${PROJECT}/requirements/:requirement/fig`, query: { revision: 'revision', screen: 'screen', 'source-hash': 'sourceHash' } }],
   ['fig save', { method: 'POST', path: `${PROJECT}/requirements/:requirement/fig`, query: { screen: 'screen' }, body: 'required' }],
   ['feature-groups list', { method: 'GET', path: FEATURE_GROUPS }],

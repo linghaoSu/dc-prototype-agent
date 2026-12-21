@@ -3007,6 +3007,21 @@
         "master": 0
       },
       "designKey": "extend/code-editor"
+    },
+    {
+      "kind": "TableEmpty",
+      "name": "Placeholder / 01_Nodata Style / 1_nodata @icon+text",
+      "sourceId": "AA42E67F-66ED-46D0-A5A1-1DD17B0DC225",
+      "symbolId": "BC63F91A-C4F3-4D07-9B46-9E8349463AA5",
+      "designKey": "core/empty",
+      "width": 80,
+      "height": 80,
+      "verified": {
+        "max": 0,
+        "sketch": 700,
+        "saved": true,
+        "master": 0
+      }
     }
   ]
 }

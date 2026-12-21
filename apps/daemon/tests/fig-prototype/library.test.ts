@@ -120,8 +120,9 @@ it('matches scenario intent without learning private form text or suggesting rej
   const { sceneLibrary } = await import('../../src/services/fig-prototype/scenes.js');
   const page = { id: 'one', name: '新建部署', width: 1040, height: 652, elements: [] };
   const { templates, recommendations } = sceneLibrary([page]);
-  expect(new Set(templates.map((t) => t.board)).size).toBe(25);
-  expect(new Set(templates.flatMap((t) => t.components.map((c) => c.symbolID))).size).toBe(24);
+  expect(new Set(templates.map((t) => t.board)).size).toBe(26);
+  expect(new Set(templates.flatMap((t) => t.components.map((c) => c.symbolID))).size).toBe(25);
+  expect(templates.find((t) => t.scene === '表格状态')?.designKeys).toEqual(['core/empty']);
   expect(recommendations.map((r) => templates.find((t) => t.board === r.board)?.name)).toEqual([
     '优选模板部署',
     '通用模板部署',

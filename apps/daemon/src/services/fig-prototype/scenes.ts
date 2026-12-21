@@ -9,6 +9,13 @@ import templates from './dce6-scenes.json' with { type: 'json' };
 // project text as a global recommendation. Shared design keys break ties.
 export function sceneLibrary(screens: FigScreen[]): NonNullable<FigPrototype['sceneLibrary']> {
   const recommendations = screens.flatMap((screen) => {
+    const composition=screen.scene?.composition;
+    if(composition) return composition.candidates.map(candidate=>({
+      screen:screen.id, board:candidate.board, terms:candidate.matched,
+      sharedKeys:[...new Set(screen.elements.flatMap(e=>e.designKey?[e.designKey]:[]))],
+      ...(composition.selections.some(s=>s.board===candidate.board)?{applied:screen.scene!.origin!.placements
+        .filter(p=>(p.sourceBoard??screen.scene!.board)===candidate.board).map(p=>p.groupId??p.symbolId!)}:{}),
+    }));
     if (screen.scene?.state) return [];
     const keys = new Set(screen.elements.map((e) => e.designKey));
     const actions = new Set(screen.elements.flatMap((e) => e.commands ?? (e.command ? [e.command] : [])));
@@ -54,6 +61,8 @@ export function sceneLibrary(screens: FigScreen[]): NonNullable<FigPrototype['sc
 }
 
 export function sceneCompatible(screen: FigScreen) {
+  if (screen.scene?.records) return !!screen.scene.origin?.placements.length &&
+    screen.scene.composition?.selections.every(s=>templates.some(t=>t.board===s.board));
   if (screen.scene?.state) return compatibleState(screen);
   const template = templates.find((t) => t.board === screen.scene?.board);
   return (
