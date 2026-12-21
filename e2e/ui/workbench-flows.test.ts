@@ -8,8 +8,6 @@ import {
 } from '@open-design/contracts';
 import type {
   AutomationEvolutionProposalResponse,
-  FigResponse,
-  RequirementsListResponse,
   ConversationResponse,
   FeatureGroupResponse,
   FeatureGroupsListResponse,
@@ -25,6 +23,7 @@ import type {
   WorkbenchPinResponse,
   WorkspaceDirectoryResponse,
 } from '@open-design/contracts';
+import { seedOrderBoards } from '@/playwright/fig-boards';
 import { figBrief, hasSketch } from '@/playwright/fig-project';
 import { startFakeGitLab } from '@/collab-hub-core/fake-gitlab';
 import { activeArtifactPreviewFrame } from '@/playwright/artifact-preview';
@@ -41,53 +40,6 @@ async function preferChinese(page: Page) {
     const key = 'od.workbench.prefs.v1';
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ locale: 'zh' }));
   });
-}
-
-// Public CI has no private Sketch library. Supply only the two read projections
-// a saved FIG would provide. Requirement writes, project events, access checks,
-// pins and link resolution still run on the worker's real daemon. A separate
-// branch below exercises real generation or the missing-Sketch response.
-async function projectFigProjection(page: Page, projectApi: string, reqId: string) {
-  const path = projectApi + '/requirements';
-  const screens = [
-    { id: 'orders', name: '订单画板', width: 1000, height: 500, elements: [{
-      id: 'orders/open', name: '打开订单', kind: 'button' as const, text: '打开订单',
-      x: 350, y: 180, width: 280, height: 96, color: '#fff', fill: '#234567',
-      radius: 6, fontSize: 18, fontWeight: 600, action: 'navigate' as const, target: 'details',
-    }] },
-    { id: 'details', name: '详情画板', width: 1000, height: 500, elements: [{
-      id: 'details/back', name: '返回订单', kind: 'button' as const, text: '返回订单',
-      x: 40, y: 50, width: 178, height: 54, color: '#333', fill: '#eee',
-      radius: 6, fontSize: 18, fontWeight: 600, action: 'navigate' as const, target: 'orders',
-    }] },
-  ];
-  const digest = 'f'.repeat(64);
-  const projection = { linked: false, document: {
-    title: '订单原型', revision: 2, createdAt: 0, source: 'draft', sourceDigest: digest,
-    screens, history: [2, 1], conflicts: [], fileBase64: '',
-  } } satisfies FigResponse;
-  const matchList = (url: URL) => url.pathname === path;
-  const matchFig = (url: URL) => url.pathname === path + '/' + reqId + '/fig' && !url.searchParams.has('sourceHash');
-  await page.route(matchList, async route => {
-    if (route.request().method() !== 'GET') return route.continue();
-    const response = await route.fetch();
-    const list = await response.json() as RequirementsListResponse;
-    for (const req of list.requirements) {
-      if (req.id !== reqId) continue;
-      req.fig = { revision: 2, count: screens.length, firstScreen: screens[0]!.id, digest,
-        pages: screens.map(({ id, name, elements }) => ({
-          id, name, links: elements.map(({ target, name: label }) => ({ target, label })),
-        })),
-      };
-    }
-    await route.fulfill({ response, json: list });
-  });
-  await page.route(matchFig,
-    route => route.request().method() === 'GET' ? route.fulfill({ json: projection }) : route.continue());
-  return async () => {
-    await page.unroute(matchList);
-    await page.unroute(matchFig);
-  };
 }
 
 clusterTest('persists Workbench settings and opens only FIG boards through the native Hub', async ({ browser }, testInfo) => {
@@ -220,7 +172,7 @@ clusterTest('persists Workbench settings and opens only FIG boards through the n
           headers: workspaceHeaders, data: { id: 'flow', title: '订单研讨', content: '# 订单研讨\n\n订单查询' },
         });
         expect(req.ok(), await req.text()).toBeTruthy();
-        await projectFigProjection(page, projectApi, 'flow');
+        await seedOrderBoards(runtime.runtime, projectPage.split('/').at(-1)!, 'flow', '# 订单研讨\n\n订单查询');
         await page.goto(projectPage);
         const canvas = page.getByTestId('wb-userflow-canvas');
         await expect(canvas.getByText('2 页面 · 2 流转', { exact: true })).toBeVisible({ timeout: T.long });
@@ -563,7 +515,7 @@ test('keeps HTML attachments out of a new project\'s FIG catalog', async ({ page
   expect(errors).toEqual([]);
 });
 
-test('renders all Workbench routes in both languages and themes at 1440×900', async ({ page }, testInfo) => {
+test('renders all Workbench routes in both languages and themes at 1440×900', async ({ page, toolsDev }, testInfo) => {
   test.setTimeout(T.xlong * 5);
   const projectId = randomUUID();
   const projectName = '视觉验收项目';
@@ -598,9 +550,9 @@ test('renders all Workbench routes in both languages and themes at 1440×900', a
     data: { name: 'index.html', content: '<!doctype html><meta charset="utf-8"><h1>模型服务</h1><p>按团队与运行状态筛选。</p>' },
   });
   expect(file.ok(), await file.text()).toBeTruthy();
-  await projectFigProjection(page, projectApi, reqId);
+  await seedOrderBoards(toolsDev, projectId, reqId, draft);
   const pin = await page.request.post(`${projectApi}/pins`, {
-    data: { reqId, screenId: 'fig/2/orders', layerLabel: '模型筛选', xPct: 25, yPct: 25, body: '核对筛选入口。' },
+    data: { reqId, screenId: 'fig/1/orders', layerLabel: '模型筛选', xPct: 25, yPct: 25, body: '核对筛选入口。' },
   });
   expect(pin.status(), await pin.text()).toBe(201);
   const createdLink = await page.request.post(`${projectApi}/share-links`, { data: { reqId, documentOnly: true, access: 'team', versionMode: 'latest' } });
@@ -819,7 +771,7 @@ async function verifyProjectFeatureGroups(page: Page, projectPage: string, heade
   });
 }
 
-test('reads a saved PRD and prototype, saves workbench changes, and manages a share link', async ({ page }, testInfo) => {
+test('reads a saved PRD and prototype, saves workbench changes, and manages a share link', async ({ page, toolsDev }, testInfo) => {
   await preferChinese(page);
   test.setTimeout(T.xlong);
   const browserErrors: string[] = [];
@@ -868,8 +820,13 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await expect(page.getByText(otherClientText, { exact: true })).toBeVisible({ timeout: T.long });
   await screenshot('requirement');
 
-  const stopProjection = await projectFigProjection(page, projectPath, 'orders');
-  await page.goto(`${path}?mode=prototype&screen=index.html&tab=annotations`);
+  // Keep the original document-only requirement for the share flow below.
+  const linked = await page.request.post(`${projectPath}/requirements`, {
+    data: { id: 'order-flow', title: '订单流转', content: draftText },
+  });
+  expect(linked.status(), await linked.text()).toBe(201);
+  await seedOrderBoards(toolsDev, projectId, 'order-flow', draftText);
+  await page.goto(`/projects/${projectId}/req/order-flow?mode=prototype&screen=index.html&tab=annotations`);
   const frame = page.locator('.fs-frame');
   const orderLayer = frame.locator('[data-layer="orders/open"]');
   await expect(orderLayer).toBeVisible({ timeout: T.long });
@@ -883,11 +840,11 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   const marker = frame.getByTitle(pinText);
   const pinReply = '筛选操作已核对。';
   await expect(marker).toBeVisible();
-  const anchoredPins = await page.request.get(`${projectPath}/pins?reqId=orders`);
+  const anchoredPins = await page.request.get(`${projectPath}/pins?reqId=order-flow`);
   expect(anchoredPins.ok(), await anchoredPins.text()).toBeTruthy();
   expect(await anchoredPins.json()).toMatchObject({
     pins: expect.arrayContaining([expect.objectContaining({
-      screenId: 'fig/2/orders', layerId: 'orders/open', body: pinText,
+      screenId: 'fig/1/orders', layerId: 'orders/open', body: pinText,
     })]),
   });
   const markerOnLayer = async () => {
@@ -917,7 +874,6 @@ test('reads a saved PRD and prototype, saves workbench changes, and manages a sh
   await screenshot('prototype-pin-thread');
   await page.getByTitle('定位评论').click();
   await screenshot('prototype');
-  await stopProjection();
 
   await page.goto(`/automation?projectId=${projectId}`);
   await page.getByPlaceholder(/检查本项目的需求和原型是否一致|check this project’s requirements and prototypes/).fill(routinePrompt);
@@ -1268,8 +1224,9 @@ test('selects a nested Feishu directory and keeps the saved project target', asy
       const selected = route.request().postDataJSON() as FeishuProjectTargetRequest;
       savedTarget = { ...selected, setAt: '2026-12-04T00:00:00Z' };
     }
-    const labels = new URL(route.request().url()).searchParams.get('labels') === '1';
-    const target = labels && savedTarget
+    // The daemon requests labels from Hub on every target GET. Its web
+    // endpoint takes no extra query parameter.
+    const target = route.request().method() === 'GET' && savedTarget
       ? { ...savedTarget, spaceName: '订单知识库', folderLabel: '订单需求' } : savedTarget;
     await route.fulfill({ json: { projectKey: projectId, target } });
   });
