@@ -27,6 +27,7 @@ import {
   FEISHU_GATE_OPERATIONS,
   USER_FEISHU_GATE_PATH,
   projectFeishuTargetPath,
+  type FeishuProjectTargetResponse,
   isFeishuDocOp,
   isFeishuGateOperation,
   pickFeishuAuthorizeSession,
@@ -463,9 +464,9 @@ async function runTarget(args: string[], deps: FeishuCliDeps, out: (s: string) =
   const setting = Boolean(parsed.values.spaceId);
   const res = await jsonRequest(deps, parsed.values['daemon-url'], setting ? 'PUT' : 'GET', projectFeishuTargetPath(parsed.positional[0]!), setting ? { spaceId: parsed.values.spaceId, parentNodeToken: parsed.values.parentNodeToken } : undefined, err);
   if (!res.ok) return res.code;
-  const b = res.body as { target?: { spaceId: string; parentNodeToken: string } | null } | null;
+  const b = res.body as FeishuProjectTargetResponse | null;
   if (parsed.json) out(`${JSON.stringify(res.body, null, 2)}\n`);
-  else out(b?.target ? `Feishu location: space ${b.target.spaceId}, under node ${b.target.parentNodeToken}\n` : `No Feishu location set. Set one with --space <id> --parent <node>.\n`);
+  else out(b?.target ? `Feishu location: space ${b.target.spaceName || b.target.spaceId}, under node ${b.target.folderLabel || b.target.parentNodeToken}\n` : `No Feishu location set. Set one with --space <id> --parent <node>.\n`);
   return b?.target ? 0 : 3;
 }
 

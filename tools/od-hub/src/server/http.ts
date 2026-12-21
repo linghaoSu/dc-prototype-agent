@@ -1485,7 +1485,11 @@ export function createHubServer(options: HubServerOptions): HubServer {
     if (!controlKeyOr403(ctx)) return;
     try {
       const target = await feishuDocs.projectTarget(parseProjectKey(ctx.params.key));
-      json(ctx.res, 200, { projectKey: ctx.params.key, target: target ? { spaceId: target.spaceId, parentNodeToken: target.parentNodeToken, setAt: target.setAt } : null });
+      const labels = target && ctx.url.searchParams.get('labels') === '1'
+        ? await feishuDocs.projectTargetLabels(ctx.principal!.user.id, target).catch(() => ({})) : {};
+      json(ctx.res, 200, { projectKey: ctx.params.key, target: target ? {
+        spaceId: target.spaceId, parentNodeToken: target.parentNodeToken, setAt: target.setAt, ...labels,
+      } : null });
     } catch (error) {
       feishuDocError(ctx, error);
     }

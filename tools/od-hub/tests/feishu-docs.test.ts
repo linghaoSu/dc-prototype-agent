@@ -745,6 +745,14 @@ describe('feishu write guards (spec §3a)', () => {
     expect(await fx.call('PUT', '/api/v1/me/feishu/projects/p1/target', ALICE_KEY, { spaceId: 'space_2', parentNodeToken: folder.nodeToken })).toMatchObject({ status: 400, body: { reason: 'node_not_in_space' } });
     expect(await fx.call('PUT', '/api/v1/me/feishu/projects/p1/target', ALICE_KEY, { spaceId: 'space_1', parentNodeToken: folder.nodeToken })).toMatchObject({ status: 200, body: { target: { spaceId: 'space_1', parentNodeToken: folder.nodeToken } } });
     expect((await fx.call('GET', '/api/v1/me/feishu/projects/p1/target', ALICE_KEY)).body).toMatchObject({ target: { parentNodeToken: folder.nodeToken } });
+    const labelsPath = '/api/v1/me/feishu/projects/p1/target?labels=1';
+    expect((await fx.call('GET', labelsPath, ALICE_KEY)).body).toMatchObject({
+      target: { spaceName: 'Team space', folderLabel: '需求' },
+    });
+    const other = await fx.call('GET', labelsPath, BOB_KEY);
+    expect(other.body.target).toMatchObject({ parentNodeToken: folder.nodeToken });
+    expect(other.body.target).not.toHaveProperty('folderLabel');
+    expect(other.body.target).not.toHaveProperty('spaceName');
     const created = (await fx.op('create', { project: 'p1', req: 'r1', title: '需求：X' })).body as { docToken: string };
     expect(fx.fake.docs.get(created.docToken)!.parentNodeToken).toBe(folder.nodeToken);
     await fx.op('write', { doc: created.docToken, markdown: '# 目标\n\n秘密内容\n' });

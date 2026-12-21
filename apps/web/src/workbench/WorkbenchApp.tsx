@@ -1380,6 +1380,7 @@ function WorkbenchSurface({
       spaceId: selection.spaceId, parentNodeToken: selection.parentNodeToken,
     }, projectWorkspaceContext);
     if (!target) throw new Error(isZh ? '服务端未返回保存后的飞书目录。' : 'The server did not return the saved Feishu folder.');
+    targetEpoch.current++;
     updateProjectSummary(projectId, (project) => ({
       ...project,
       feishuTarget: {
@@ -1392,19 +1393,28 @@ function WorkbenchSurface({
     pushNotice('success', isZh ? '已保存飞书目录' : 'Feishu folder saved');
   }
 
+  // A late read must not overwrite a newer picker selection.
+  const targetEpoch = useRef(0);
   // Directory metadata arrives independently of the project catalogue.
   useEffect(() => {
     if (!liveWorkbenchProjectId) return;
     const controller = new AbortController();
     void (async () => {
+      const epoch = targetEpoch.current;
       const targetRes = await fetchProjectFeishuTarget(liveWorkbenchProjectId, projectWorkspaceContext, controller.signal)
         .catch(() => null);
-      if (controller.signal.aborted || !targetRes?.target) return;
+      if (controller.signal.aborted || epoch !== targetEpoch.current || !targetRes) return;
+      if (!targetRes.target) {
+        updateProjectSummary(liveWorkbenchProjectId, ({ feishuTarget: _target, ...project }) => project);
+        return;
+      }
       const remoteTarget = targetRes.target;
       updateProjectSummary(liveWorkbenchProjectId, (p) => {
         if (
           p.feishuTarget?.spaceId === remoteTarget.spaceId &&
-          p.feishuTarget?.parentNodeToken === remoteTarget.parentNodeToken
+          p.feishuTarget?.parentNodeToken === remoteTarget.parentNodeToken &&
+          p.feishuTarget.spaceName === (remoteTarget.spaceName || remoteTarget.spaceId) &&
+          p.feishuTarget.folderLabel === (remoteTarget.folderLabel || remoteTarget.parentNodeToken)
         ) {
           return p;
         }
@@ -1412,10 +1422,9 @@ function WorkbenchSurface({
           ...p,
           feishuTarget: {
             spaceId: remoteTarget.spaceId,
-            spaceName: p.feishuTarget?.spaceId === remoteTarget.spaceId
-              ? p.feishuTarget.spaceName : remoteTarget.spaceId,
+            spaceName: remoteTarget.spaceName || remoteTarget.spaceId,
             parentNodeToken: remoteTarget.parentNodeToken,
-            folderLabel: remoteTarget.parentNodeToken,
+            folderLabel: remoteTarget.folderLabel || remoteTarget.parentNodeToken,
           },
         };
       });

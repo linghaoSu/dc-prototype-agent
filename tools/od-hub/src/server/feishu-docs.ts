@@ -502,6 +502,32 @@ export class FeishuDocService {
     return this.deps.store ? this.deps.store.getFeishuProjectTarget(projectKey) : null;
   }
 
+  /** Names belong to the reader's wiki session. Never cache a writer's labels in project data. */
+  async projectTargetLabels(userId: string, target: FeishuProjectTarget): Promise<{ spaceName?: string; folderLabel?: string }> {
+    const session = await this.session(userId, SCOPES.wikiRead);
+    const data = await this.call(session, 'GET', '/open-apis/wiki/v2/spaces/get_node', {
+      query: { token: target.parentNodeToken },
+    });
+    const node = this.node(data.node);
+    if (!node || node.spaceId !== target.spaceId || node.nodeToken !== target.parentNodeToken) return {};
+    // Being able to open a shared folder does not imply permission to list all spaces.
+    const labels: { spaceName?: string; folderLabel?: string } = {};
+    if (node.title) labels.folderLabel = node.title;
+    let cursor: string | undefined;
+    do {
+      const page = await this.spaces(userId, cursor).catch(() => null);
+      if (!page) break;
+      const entry = page.items.find(space => space.spaceId === target.spaceId);
+      if (entry) {
+        labels.spaceName = entry.name;
+        break;
+      }
+      if (!page.pageToken || page.pageToken === cursor) break;
+      cursor = page.pageToken;
+    } while (cursor);
+    return labels;
+  }
+
   /**
    * A team wiki space + parent node for a project's requirement documents.
    * Must be inside the allow-list, never a personal library, and the node

@@ -51,7 +51,14 @@ export interface FeishuWriteAllowlist {
 /** A team wiki space + parent node (never `my_library`), inside the allow-list. */
 export interface FeishuProjectTargetResponse {
   projectKey: string;
-  target: { spaceId: string; parentNodeToken: string; setAt: string } | null;
+  target: {
+    spaceId: string;
+    parentNodeToken: string;
+    setAt: string;
+    /** Optional display metadata resolved with the reader's Feishu identity. */
+    spaceName?: string;
+    folderLabel?: string;
+  } | null;
 }
 
 export interface FeishuProjectTargetRequest {

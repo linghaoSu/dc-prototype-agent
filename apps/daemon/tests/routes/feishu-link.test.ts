@@ -249,7 +249,7 @@ describe('write allow-list and project location (spec §3a, §4)', () => {
       : { status: 403, body: { error: 'feishu_write_not_allowed', reason: 'outside_allowlist' } }, { projectAllowed: (_id, mode) => mode === 'read' });
     expect((await h.call('GET', '/api/projects/p1/feishu/target')).json).toEqual({ projectKey: 'p1', target: null });
     expect((await h.call('PUT', '/api/projects/p1/feishu/target', { spaceId: 's', parentNodeToken: 'n' })).status).toBe(403);
-    expect(h.calls.map((c) => `${c.req.method} ${c.req.path}`)).toEqual(['GET /projects/p1/target']);
+    expect(h.calls.map((c) => `${c.req.method} ${c.req.path}`)).toEqual(['GET /projects/p1/target?labels=1']);
     const ok = await start(() => ({ status: 403, body: { error: 'feishu_write_not_allowed', reason: 'outside_allowlist' } }));
     const refused = await ok.call('PUT', '/api/projects/p1/feishu/target', { spaceId: 's', parentNodeToken: 'n' });
     expect(refused.json.error).toMatchObject({ code: 'FEISHU_WRITE_NOT_ALLOWED', details: { reason: 'outside_allowlist' } });
@@ -375,7 +375,7 @@ describe('od feishu', () => {
 
   it('target, admin allowlist and doc --dry-run; guard refusals exit 9', async () => {
     const h = await start((req) => {
-      if (req.path === '/projects/p1/target') return { status: 200, body: { projectKey: 'p1', target: req.method === 'PUT' ? { spaceId: 's', parentNodeToken: 'n', setAt: 'a' } : null } };
+      if (req.path === '/projects/p1/target' || req.path === '/projects/p1/target?labels=1') return { status: 200, body: { projectKey: 'p1', target: req.method === 'PUT' ? { spaceId: 's', parentNodeToken: 'n', setAt: 'a' } : null } };
       if (req.path === '@allowlist') return { status: 200, body: { entries: [], dryRunForced: false } };
       if (req.path === '/docs/write') return { status: 200, body: { dryRun: true, plan: [{ action: 'insert_blocks', section: 'A', blocks: 2 }] } };
       return { status: 403, body: { error: 'feishu_write_not_allowed', reason: 'unregistered_doc' } };

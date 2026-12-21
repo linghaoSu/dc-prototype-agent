@@ -323,7 +323,7 @@ export function registerFeishuLinkRoutes(app: Express, deps: RegisterFeishuLinkR
           return sendApiError(res, 400, 'BAD_REQUEST', 'spaceId and parentNodeToken are required');
         }
         const result = await ctx.target.hub.feishu!(ctx.target.controlKey, method === 'GET'
-          ? { method, path: `/projects/${id}/target` }
+          ? { method, path: `/projects/${id}/target?labels=1` }
           : { method, path: `/projects/${id}/target`, body: { spaceId: b.spaceId, parentNodeToken: b.parentNodeToken } });
         if (!is2xx(result)) return failDoc(res, ctx, result);
         res.json(body(result));
