@@ -635,6 +635,7 @@ function mapShareLinkRow(row: DbRow): ShareLinkDto {
   return {
     id: String(row.id),
     token: String(row.token),
+    ...(String(row.url).endsWith('?fig=1') ? { fig: true } : {}),
     projectId: String(row.project_id),
     ...(typeof row.req_id === 'string' && row.req_id ? { reqId: row.req_id } : {}),
     ...(typeof row.screen_id === 'string' && row.screen_id ? { screenId: row.screen_id } : {}),
@@ -684,7 +685,7 @@ export function createShareLink(
       : (typeof input.lockedVersion === 'number' && input.lockedVersion > 0 ? input.lockedVersion : null))
     : null;
   const livePreviewFlag = input.livePreview ? 1 : 0;
-  const url = `/share/${token}`;
+  const url = `/share/${token}${input.fig ? "?fig=1" : ""}`;
   return db.transaction(() => {
     db.prepare(`
       INSERT INTO share_links (

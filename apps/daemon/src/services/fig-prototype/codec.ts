@@ -1,3 +1,8 @@
+import stepParts from './dce6-steps.json' with { type: 'json' };
+import tableParts from './dce6-table.json' with { type: 'json' };
+import aliases from './dce6-aliases.json' with { type: 'json' };
+import frames from './dce6-frames.json' with { type: 'json' };
+import scenes from './dce6-scenes.json' with { type: 'json' };
 import { createHash } from 'node:crypto';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { setInstanceOverride } from '@open-pencil/scene-graph/instances/overrides';
@@ -6,6 +11,29 @@ import { SceneGraph, type SceneNode, type Fill } from '@open-pencil/scene-graph'
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig';
 import { initCodec } from '@open-pencil/kiwi/fig/codec';
 
+import componentTags from './dce6-tags.json' with { type: 'json' };
+// readNative launches this module directly in Node, including from .ts in tests.
+// Resolve its sibling with the same runtime extension in the isolated worker.
+const symbolModule = new URL(
+  import.meta.url.endsWith('.ts') ? './native-symbol.ts' : './native-symbol.js',
+  import.meta.url,
+);
+const { nativeKind, instantiateSymbol, nativeProjection, symbolLabel }: typeof import('./native-symbol.js') =
+  await import(symbolModule.href);
+
+const textModule = new URL(
+  import.meta.url.endsWith('.ts') ? './symbol-text.ts' : './symbol-text.js',
+  import.meta.url,
+);
+const { usesSketchGlyphs }: typeof import('./symbol-text.js') = await import(textModule.href);
+const pathsModule = new URL(
+  import.meta.url.endsWith('.ts') ? './native-paths.ts' : './native-paths.js',
+  import.meta.url,
+);
+const { sketchOutlines }: typeof import('./native-paths.js') = await import(pathsModule.href);
+
+const tags: Record<string, string> = componentTags;
+
 const pluginId = 'design-loom';
 const meta = (value: unknown) => [{ pluginId, key: 'prototype', value: JSON.stringify(value) }];
 function data<T>(node: SceneNode): T {
@@ -13,7 +41,7 @@ function data<T>(node: SceneNode): T {
   if (!entry) throw new Error('Missing prototype binding');
   return JSON.parse(entry.value) as T;
 }
-function paints(hex: string): Fill[] {
+export function paints(hex: string): Fill[] {
   if (hex === 'transparent') return [];
   const channel = (offset: number) => parseInt(hex.slice(offset, offset + 2), 16) / 255;
   return [
@@ -39,23 +67,303 @@ function color(node: SceneNode, stroke = false) {
     : 'transparent';
 }
 
-export async function encode(screens: FigScreen[]): Promise<Buffer> {
+// Portable native masters. Library metadata is separate from trusted business
+// bindings, so the catalog never contributes screens or executable actions.
+type Layer = [number, number, number, number, string, number, string, number, (1 | 2)?];
+// Sketch exports PostScript face names as families. CanvasKit cannot use OS
+// fallback faces. Only normalize imported masters, never native designer edits.
+const sketchWeights: Record<string, number> = {
+  'PingFangSC-Regular': 400,
+  'PingFangSC-Medium': 500,
+  'PingFangSC-Semibold': 600,
+  'Nunito-Regular': 400,
+  'Nunito-Medium': 500,
+  'Nunito-SemiBold': 600,
+  'Nunito-Bold': 700,
+  Helvetica: 400,
+};
+function bundledFace(fontFamily?: string) {
+  if (!fontFamily || !Object.hasOwn(sketchWeights, fontFamily)) return {};
+  return { fontFamily: 'Noto Sans SC', fontWeight: sketchWeights[fontFamily]! };
+}
+
+export const libraryRevision = createHash('sha256')
+  .update(frames.librarySha256)
+  .update(
+    JSON.stringify([
+      tableParts,
+      stepParts,
+      frames.previewSha256,
+      tags,
+      scenes,
+      frames,
+      aliases,
+      sketchWeights,
+      'Noto Sans SC',
+      'library-instances-v3',
+    ]),
+  )
+  .digest('hex')
+  .slice(0, 12);
+export async function createDce6Library(nativeSymbolsOnly = false) {
   await initCodec();
-  const graph = new SceneGraph();
-  const page = graph.getPages()[0]!;
-  graph.updateNode(page.id, { name: 'Prototype' });
-  const library = graph.createNode('CANVAS', graph.rootId, { name: 'Components' });
-  let libraryY = 0;
-  const masters = new Map<string, string>();
+  // The projection worker only reads a saved document. Resolve the private
+  // library lazily on the generation path, never during CLI startup or playback.
+  const { loadFigLibrary, loadPreviewSamples } = await import('./sketch-source.js');
+  const graph = await parseFigFile(await loadFigLibrary(frames.librarySha256));
+  // The native seed includes the authored FIG glyphs, line boxes, backgrounds
+  // and overrides. A master can also carry signatures for a different label
+  // placed by an instance. Only matching contours can replace a bundled face.
+  for (const node of graph.getAllNodes()) {
+    if (node.type !== 'TEXT' || usesSketchGlyphs(node)) continue;
+    graph.updateNode(node.id, {
+      ...bundledFace(node.fontFamily),
+      styleRuns: node.styleRuns.map((run) => ({
+        ...run,
+        style: { ...run.style, ...bundledFace(run.style.fontFamily) },
+      })),
+    });
+  }
+  const revision = libraryRevision;
+  const library = graph.getPages()[0]!;
+  graph.updateNode(library.id, { name: 'DCE6 · ' + revision });
+  const heights = [0, 0, 0, 0];
+  function place(name: string, height: number) {
+    const column = heights.indexOf(Math.min(...heights));
+    const x = column * 1700;
+    const y = heights[column]!;
+    heights[column] = y + height + 104;
+    graph.createNode('TEXT', library.id, {
+      name,
+      text: name,
+      x,
+      y,
+      width: 1050,
+      height: 28,
+      fontSize: 16,
+      fontFamily: 'Noto Sans SC',
+      fills: paints('#586783'),
+    });
+    return { x, y: y + 40 };
+  }
+  for (const node of graph.getChildren(library.id).slice()) {
+    const binding = node.pluginData.find((p) => p.key === 'dce6')!;
+    const data = JSON.parse(binding.value);
+    if (tags[data.designKey] !== data.component) throw Error('Stale DCE6 mapping');
+    graph.updateNode(node.id, {
+      ...place(node.name, node.height),
+      ...(data.groupID && data.symbol?.startsWith('PageTitle /')
+        ? { name: node.name + ' · ' + data.groupID.slice(0, 8) }
+        : {}),
+      pluginData: [{ ...binding, value: JSON.stringify({ ...data, revision }) }],
+    });
+  }
+  if (nativeSymbolsOnly) return graph;
+  const catalog = (await loadPreviewSamples(frames.previewSha256)) as {
+    key: string;
+    label: string;
+    width: number;
+    height: number;
+    props: Record<string, unknown>;
+    layers: Layer[];
+  }[];
+  for (const sample of catalog) {
+    const component = tags[sample.key];
+    if (!component) throw Error('Unknown DCE6 key ' + sample.key);
+    const name = 'DCE6 / ' + sample.key + ' / ' + sample.label;
+    const master = graph.createNode('COMPONENT', library.id, {
+      name,
+      ...place(name, sample.height),
+      width: sample.width,
+      height: sample.height,
+      fills: [],
+      pluginData: [
+        {
+          pluginId,
+          key: 'dce6',
+          value: JSON.stringify({
+            revision,
+            designKey: sample.key,
+            component,
+            exampleProps: sample.props,
+            package: sample.key.startsWith('core/') ? '@dao-style/core' : '@dao-style/extend',
+          }),
+        },
+      ],
+    });
+    for (const layer of sample.layers) {
+      const [x, y, width, height, hex, size, value, weight, kind] = layer as Layer;
+      const box = { x, y, width, height };
+      const fills = hex ? paints(hex) : [];
+      if (kind === 1) {
+        graph.createNode('TEXT', master.id, {
+          ...box,
+          name: value,
+          text: value,
+          fontSize: size,
+          fontWeight: weight,
+          fontFamily: 'Noto Sans SC',
+          textAutoResize: 'NONE',
+          fills,
+        });
+      } else if (kind === 2) {
+        const bytes = Buffer.from(value, 'base64');
+        const hash = createHash('sha1').update(bytes).digest('hex');
+        graph.images.set(hash, new Uint8Array(bytes));
+        graph.createNode('RECTANGLE', master.id, {
+          ...box,
+          name: 'Icon',
+          fills: [{ ...paints('#ffffff')[0]!, type: 'IMAGE', imageHash: hash, imageScaleMode: 'FIT' }],
+        });
+      } else {
+        graph.createNode('RECTANGLE', master.id, {
+          ...box,
+          name: 'Surface',
+          cornerRadius: size,
+          fills,
+          strokes: value ? paints(value).map((p) => ({ ...p, weight, align: 'INSIDE' as const })) : [],
+        });
+      }
+    }
+  }
+  return graph;
+}
+
+function libraryPicker(graph: SceneGraph) {
+  // Resolve only masters imported into the DCE6 page. A project component
+  // cannot become the default source of another project's first draft.
+  const sources = new Map<
+    string,
+    {
+      node: SceneNode;
+      props: URLSearchParams;
+      symbolID?: string;
+      groupID?: string;
+      symbol?: string;
+      state?: string;
+    }[]
+  >();
+  for (const node of graph.getChildren(graph.getPages()[0]!.id)) {
+    const entry = node.pluginData.find((p) => p.pluginId === pluginId && p.key === 'dce6');
+    if (!entry || node.type !== 'COMPONENT') continue;
+    const { designKey, component, symbol, symbolID, groupID, exampleProps, state } = JSON.parse(entry.value);
+    if (tags[designKey] !== component) throw Error('Invalid DCE6 master ' + node.name);
+    const bucket = sources.get(designKey) ?? [];
+    bucket.push({
+      node,
+      props: new URLSearchParams((exampleProps ?? '').replaceAll(';', '&')),
+      symbol,
+      symbolID,
+      groupID,
+      state,
+    });
+    sources.set(designKey, bucket);
+  }
+  function selectMaster(element: FigElement, screen: FigScreen) {
+    const key = element.designKey ?? Object.keys(tags).find((key) => tags[key] === element.component);
+    const candidates = key && tags[key] === element.component ? sources.get(key) : undefined;
+    const group = element.hints?.sketchGroupID;
+    if (group) {
+      const source = candidates?.find((c) => c.groupID === group);
+      if (!source || element.hints?.sketchSymbolID)
+        throw Error('组件库缺少指定 Sketch 组 · ' + screen.name + ' / ' + element.name + ' / ' + group);
+      return source.node;
+    }
+    const part = element.hints?.sketchSymbolID;
+    if (part) {
+      const source = candidates?.find((c) => c.symbolID === part);
+      if (!source)
+        throw Error('组件库缺少指定 Symbol · ' + screen.name + ' / ' + element.name + ' / ' + part);
+      return source.node;
+    }
+    const props = element.props ?? {};
+    const match =
+      candidates?.find(({ symbol, props: p, state }) => {
+        if (!symbol) return false;
+        if ((p.get('disabled') === 'true') !== (props.disabled === true)) return false;
+        if ((p.get('size') ?? 'md') !== (props.size ?? 'md')) return false;
+        if (element.component === 'dao-button')
+          return (p.get('type') ?? 'primary') === (props.type ?? 'tertiary');
+        if (element.component === 'dao-input')
+          return (
+            (p.get('type') ?? 'text') === (props.type ?? 'text') &&
+            (!state?.includes('placeholder') || props.disabled)
+          );
+        if (element.component === 'dao-text-button') return symbol.endsWith('P-Blue @1_normal');
+        return true;
+      }) ??
+      candidates?.find((c) => !!c.symbol) ??
+      candidates?.[0];
+    if (!match || !key || !Object.hasOwn(tags, key))
+      throw Error(
+        '组件库缺少匹配项 · ' + screen.name + ' / ' + element.name + ' / ' + (key ?? element.component),
+      );
+    return match.node;
+  }
+  return selectMaster;
+}
+
+// Resolve design-system defaults before applying the designer's edit journal.
+// Dimensions and text belong to the page, control styling belongs to its master.
+export async function prepareDraft(screens: FigScreen[]) {
+  const graph = await createDce6Library(screens.every((s) => s.elements.every((e) => nativeKind(e))));
+  const select = libraryPicker(graph);
+  for (const screen of screens)
+    for (const e of screen.elements) {
+      if (
+        !e.component &&
+        !e.designKey &&
+        !e.action &&
+        !e.command &&
+        !e.choice &&
+        !['button', 'input', 'select'].includes(e.kind)
+      )
+        continue;
+      if (!e.designKey || !e.component) throw Error('组件库缺少匹配项 · ' + screen.name + ' / ' + e.name);
+      const master = select(e, screen);
+      if (nativeKind(e)) continue;
+      const children = graph.getChildren(master.id);
+      const label = children.find((n) => n.type === 'TEXT');
+      const bg = children.find((n) => n.type === 'INSTANCE' && /Bg/i.test(n.name));
+      const rect = bg && graph.getChildren(bg.id).find((n) => n.type === 'RECTANGLE');
+      if (!['dao-button', 'dao-input', 'dao-select', 'dao-text-button'].includes(e.component!)) continue;
+      if (rect) {
+        e.fill = color(rect);
+        e.radius = rect.cornerRadius;
+        if (rect.strokes[0]) {
+          e.border = color(rect, true);
+          e.borderWidth = rect.strokes[0].weight;
+        }
+      }
+      if (label) {
+        e.fontSize = label.fontSize;
+        e.fontWeight = label.fontWeight;
+        if (e.kind === 'button' && !e.id.includes('/nav-')) e.color = color(label);
+      }
+    }
+}
+
+export async function encode(screens: FigScreen[]): Promise<Buffer> {
+  const graph = await createDce6Library(screens.every((s) => s.elements.every((e) => nativeKind(e))));
+  const selectMaster = libraryPicker(graph);
+  const variants = new Map<string, SceneNode>();
+  // The imported first page already uses the lowest order key. Regenerate
+  // all page keys together so the new first page survives a FIG round trip.
+  for (const p of graph.getPages()) graph.updateNode(p.id, { source: { ...p.source, orderKey: null } });
+  const page = graph.addPage('Prototype');
+  graph.insertChildAt(page.id, graph.rootId, 0);
+
   for (const [i, screen] of screens.entries()) {
     const frame = graph.createNode('FRAME', page.id, {
       name: screen.name,
-      x: (i % 3) * 1120,
-      y: Math.floor(i / 3) * 740,
+      x: (i % 3) * (Math.max(...screens.map((s) => s.width)) + 80),
+      y: Math.floor(i / 3) * (Math.max(...screens.map((s) => s.height)) + 88),
       width: screen.width,
       height: screen.height,
-      fills: paints('#f2f5f9'),
-      pluginData: meta({ id: screen.id, screen: screen.id }),
+      // A Sketch artboard clips the header and footer shadows at its edges.
+      clipsContent: true,
+      fills: paints(screen.background ?? '#f2f5f9'),
+      pluginData: meta({ id: screen.id, screen: screen.id, scene: screen.scene }),
     });
     // Keep element ids stable, but model actual containment in the native scene.
     // A row frame owns both its label and its control. Positions in the
@@ -127,9 +435,25 @@ export async function encode(screens: FigScreen[]): Promise<Buffer> {
         ...binding
       } = element;
       const { border, borderWidth, iconPng, clip } = binding;
+      const partId = element.hints?.sketchSymbolID;
+      // Vector-only symbols expose an accessible text equivalent in playback.
+      const vectorOnly =
+        partId === tableParts.more.id || partId === tableParts.arrow.id || partId === stepParts.done.dotID;
+      if (vectorOnly) binding.hints = { ...binding.hints, iconLabel: text };
       delete binding.iconPng;
       delete binding.border;
       delete binding.borderWidth;
+      delete binding.nativePreview;
+      if (nativeKind(element)) {
+        const native = instantiateSymbol(graph, selectMaster(element, screen), parent.id, element);
+        graph.updateNode(native.id, {
+          x: x - parent.x,
+          y: y - parent.y,
+          name: element.name,
+          pluginData: meta(binding),
+        });
+        continue;
+      }
       const fills = paints(fill);
       if (iconPng) {
         const bytes = Buffer.from(iconPng, 'base64');
@@ -174,62 +498,81 @@ export async function encode(screens: FigScreen[]): Promise<Buffer> {
           })
         : null;
 
-      function addLabel(node: SceneNode) {
+      function addLabel(node: SceneNode, slot?: SceneNode) {
         if (!text) return;
-        const plain = element.kind === 'text' || element.component === 'dao-text-button';
+        const plain = element.kind === 'text' || (element.component === 'dao-text-button' && !element.action);
         const pad = plain || element.kind === 'button' ? 0 : Math.min(10, width / 8);
-        graph.createNode('TEXT', node.id, {
+        const attrs: Partial<SceneNode> = {
           name: text.slice(0, 72),
           text,
           fontSize,
           fontWeight,
           fontFamily: 'Noto Sans SC',
-          x: pad,
-          y: text.includes('\n') ? 10 : plain ? 0 : Math.max(0, (height - fontSize * 1.45) / 2),
-          width: Math.max(1, width - pad * 2) * (plain ? 1.15 : 1),
+          x: element.align ? 0 : pad,
+          y: text.includes('\n')
+            ? 10
+            : plain && element.id.startsWith('dom/')
+              ? 0
+              : Math.max(0, (height - fontSize * 1.45) / 2),
+          width: Math.max(1, width - pad * 2) * (plain && !element.align ? 1.15 : 1),
           height: Math.max(height, Math.ceil(fontSize * 1.5)),
-          textAlignHorizontal: !plain && element.kind === 'button' ? 'CENTER' : 'LEFT',
+          textAlignHorizontal:
+            element.align === 'right'
+              ? 'RIGHT'
+              : element.align === 'left'
+                ? 'LEFT'
+                : !plain && element.kind === 'button'
+                  ? 'CENTER'
+                  : 'LEFT',
           textAutoResize: 'NONE',
           fills: paints(ink),
-        });
+          styleRuns: [],
+        };
+        if (slot) {
+          graph.updateNode(slot.id, attrs);
+          for (const [field, v] of Object.entries(attrs))
+            setInstanceOverride(node.instanceOverrides, node.id, slot.id, field, v);
+        } else graph.createNode('TEXT', node.id, attrs);
       }
       let node: SceneNode;
       if (element.component) {
-        const key = JSON.stringify([
-          element.component,
-          element.variant,
-          element.props,
-          border,
-          borderWidth,
-          iconPng,
-          Boolean(text),
-          element.shadow,
-          width,
-          height,
-          radius,
-          fill,
-          fontSize,
-          fontWeight,
-          ink,
-        ]);
-        let master = masters.get(key);
-        if (!master) {
-          const component = graph.createNode('COMPONENT', library.id, {
-            ...appearance,
-            name: element.variant || element.component + ' / ' + String(element.props?.type ?? 'base'),
-            x: 0,
-            y: libraryY,
-            pluginData: meta({ component: element.component, props: element.props }),
-          });
-          libraryY += height + 48;
-          addLabel(component);
-          master = component.id;
-          masters.set(key, master);
+        let source = selectMaster(element, screen);
+        if (element.variant) {
+          const id = element.masterId ?? element.id;
+          let variant = variants.get(id);
+          if (!variant) {
+            const shelf =
+              graph.getPages().find((p) => p.name === 'Components') ?? graph.addPage('Components');
+            variant =
+              graph.cloneTree(source.id, shelf.id, {
+                name: element.variant,
+                x: 0,
+                y: variants.size * 1200,
+              }) ?? undefined;
+            if (!variant) throw Error('无法从组件库派生 ' + element.variant);
+            variants.set(id, variant);
+          }
+          source = variant;
         }
-        const instance = graph.createInstance(master, wrapper?.id ?? parent.id);
+        if (text && !vectorOnly && !graph.getChildren(source.id).some((c) => c.type === 'TEXT'))
+          graph.createNode('TEXT', source.id, { name: 'Content', text: '', fontFamily: 'Noto Sans SC' });
+        const instance = graph.createInstance(source.id, wrapper?.id ?? parent.id);
         if (!instance) throw new Error('Cannot instantiate component');
         node = instance;
+        // A positioned instance has already allocated padding. Keep HUG on the
+        // library master, but prevent a nudge from inflating the instance.
+        if (node.layoutMode !== 'NONE') {
+          const fixed = { primaryAxisSizing: 'FIXED', counterAxisSizing: 'FIXED' } as const;
+          graph.updateNode(node.id, fixed);
+          for (const field of Object.keys(fixed))
+            setInstanceOverride(node.instanceOverrides, node.id, node.id, field, 'FIXED');
+        }
       } else node = graph.createNode('FRAME', parent.id, appearance);
+      if (element.component) {
+        // Empty fills inherit a nonempty master background on FIG import.
+        if (!appearance.fills.length && node.fills.length)
+          appearance.fills = [{ ...paints('#ffffff')[0]!, visible: false }];
+      }
       graph.updateNode(node.id, {
         ...appearance,
         x: wrapper ? 0 : x - parent.x,
@@ -239,19 +582,83 @@ export async function encode(screens: FigScreen[]): Promise<Buffer> {
         pluginData: meta(binding),
       });
       if (element.kind === 'panel')
-        containers.set(element.id.startsWith('dom/') ? element.id : part, {
+        containers.set(element.id, {
           id: wrapper?.id ?? node.id,
           x,
           y,
         });
+      if (element.kind === 'panel' && !element.id.startsWith('dom/'))
+        containers.set(part, containers.get(element.id)!);
       if (!element.component) addLabel(node);
       else {
-        const child = graph.getChildren(node.id)[0];
-        if (child && child.text !== text) {
-          graph.updateNode(child.id, { text, name: text.slice(0, 72) });
-          setInstanceOverride(node.instanceOverrides, node.id, child.id, 'name', text.slice(0, 72));
-          setInstanceOverride(node.instanceOverrides, node.id, child.id, 'text', text);
+        // Business rows and columns replace the sample data in a composite.
+        // Keep the Sketch skin and resize its nested background with the slot.
+        const parts = graph.getChildren(node.id);
+        const label = text && !vectorOnly ? parts.find((c) => c.type === 'TEXT') : undefined;
+        const master = graph.getNode(node.componentId!)!;
+        const symbol = element.hints?.sketchSymbolID;
+        function override(part: SceneNode, patch: Partial<SceneNode>) {
+          graph.updateNode(part.id, patch);
+          for (const [key, value] of Object.entries(patch))
+            setInstanceOverride(node.instanceOverrides, node.id, part.id, key, value);
         }
+        function stretch(part: SceneNode, w: number, h: number) {
+          const dw = w - part.width,
+            dh = h - part.height;
+          for (const layer of graph.getChildren(part.id)) {
+            if (layer.type === 'TEXT') continue;
+            if (layer.width >= part.width - 2)
+              stretch(layer, Math.max(1, layer.width + dw), Math.max(1, layer.height + dh));
+            else if (layer.y >= part.height - 2) override(layer, { y: layer.y + dh });
+          }
+          override(part, { width: w, height: h });
+        }
+        for (const child of parts) {
+          if (child === label || !child.visible) continue;
+          if (partId === tableParts.more.id || partId === tableParts.arrow.id) {
+            override(child, {
+              x: (width - child.width) / 2,
+              y: (height - child.height) / 2,
+              flipX: element.command === 'nextPage',
+            });
+            continue;
+          }
+          if (
+            partId === stepParts.done.dotID ||
+            partId === stepParts.active.dotID ||
+            partId === stepParts.pending.dotID
+          )
+            continue;
+          if (
+            /^(Table|Toolbar|Input|Button|Search) \/ Bg \/ /i.test(child.name) ||
+            child.name === 'bg-white'
+          ) {
+            stretch(child, width, height);
+          } else if (symbol === tableParts.table.id && child.name === 'content-bg') {
+            override(child, { x: 0, y: 0, width, height });
+          } else if (symbol === tableParts.heading.id && child.type === 'VECTOR') {
+            override(child, { x: width - child.width, height });
+          } else if (child.type === 'ELLIPSE' && element.designKey === 'extend/state-icon') {
+            stretch(child, width, height);
+          } else if (
+            child.type === 'INSTANCE' &&
+            child.name.startsWith('Icon /') &&
+            (element.component === 'dao-select' ||
+              symbol === tableParts.size.id ||
+              element.designKey === 'core/search') &&
+            width >= child.width
+          ) {
+            override(child, {
+              x: child.x > master.width / 2 ? width - (master.width - child.x) : child.x,
+              y: (height - child.height) / 2,
+            });
+          } else if (symbol === stepParts.line.id && child.type === 'VECTOR') {
+            override(child, { width });
+          } else if (symbol === stepParts.empty.id && child.type === 'RECTANGLE' && child.y === 0) {
+            stretch(child, width, height);
+          } else override(child, { visible: false });
+        }
+        if (!vectorOnly) addLabel(node, label);
       }
     }
   }
@@ -269,6 +676,10 @@ export async function decode(bytes: Buffer): Promise<FigScreen[]> {
     .getPages()
     .find((p) => graph.getChildren(p.id).some((n) => n.type === 'FRAME' && bound(n)));
   if (!page) throw new Error('Missing FIG page');
+  const native = Array.from(graph.getAllNodes()).filter(
+    (n) => n.type === 'INSTANCE' && bound(n) && nativeKind(data<FigElement>(n)),
+  );
+  const outlines = await sketchOutlines(graph, native);
   return graph
     .getChildren(page.id)
     .filter((frame) => frame.type === 'FRAME' && bound(frame))
@@ -284,14 +695,40 @@ export async function decode(bytes: Buffer): Promise<FigScreen[]> {
             continue;
           }
           const binding = data<FigElement>(node);
-          const label = graph.getChildren(node.id).find((c) => c.type === 'TEXT');
+          delete binding.nativePreview;
+          const label = symbolLabel(graph, node, binding);
           if (
             binding.component &&
             (!node.componentId || graph.getNode(node.componentId)?.type !== 'COMPONENT')
           )
             throw new Error('Broken component reference');
+          if (binding.component) {
+            const source = graph
+              .getNode(node.componentId!)!
+              .pluginData.find((p) => p.pluginId === pluginId && p.key === 'dce6');
+            if (!source) throw Error('缺少组件库来源 · ' + binding.name);
+            const ref = JSON.parse(source.value);
+            if (
+              (binding.hints?.sketchSymbolID && binding.hints.sketchSymbolID !== ref.symbolID) ||
+              (binding.hints?.sketchGroupID && binding.hints.sketchGroupID !== ref.groupID) ||
+              ref.component !== binding.component ||
+              (binding.designKey && binding.designKey !== ref.designKey)
+            )
+              throw Error('组件库绑定不一致 · ' + binding.name);
+            binding.librarySource = {
+              key: ref.designKey,
+              revision: ref.revision,
+              master: ref.symbol ?? graph.getNode(node.componentId!)!.name,
+              ...(ref.groupID ? { groupId: ref.groupID } : {}),
+              ...(ref.symbolID ? { symbolId: ref.symbolID } : {}),
+            };
+          }
+          const imageHash = node.fills.find((p) => p.type === 'IMAGE')?.imageHash;
+          const image = imageHash && graph.images.get(imageHash);
           elements.push({
             ...binding,
+            ...nativeProjection(graph, page!.id, node, binding, outlines),
+            ...(image ? { iconPng: Buffer.from(image).toString('base64') } : {}),
             x,
             y,
             width: node.width,
@@ -299,7 +736,8 @@ export async function decode(bytes: Buffer): Promise<FigScreen[]> {
             radius: node.cornerRadius,
             fill: color(node),
             ...(node.strokes[0] ? { border: color(node, true), borderWidth: node.strokes[0].weight } : {}),
-            text: label?.text ?? '',
+            text:
+              label?.text ?? (typeof binding.hints?.iconLabel === 'string' ? binding.hints.iconLabel : ''),
             fontSize: label?.fontSize ?? 14,
             fontWeight: label?.fontWeight ?? 400,
             color: label ? color(label) : '#293141',
@@ -309,8 +747,15 @@ export async function decode(bytes: Buffer): Promise<FigScreen[]> {
       }
       visit(frame, 0, 0, 0);
       return {
+        libraryRevision:
+          graph
+            .getPages()
+            .find((p) => /^DCE6 · [a-f0-9]{12}$/.test(p.name))
+            ?.name.slice(-12) ?? 'unversioned',
         id: data<{ id: string }>(frame).id,
+        ...(data<FigScreen>(frame).scene ? { scene: data<FigScreen>(frame).scene! } : {}),
         name: frame.name,
+        background: color(frame),
         width: frame.width,
         height: frame.height,
         elements,
@@ -319,7 +764,7 @@ export async function decode(bytes: Buffer): Promise<FigScreen[]> {
 }
 
 // Parse user-provided archives off the daemon's event loop. Only the validated
-// binding metadata may survive a native save. Reopen the FIG on every read.
+// binding metadata may survive a native save. Reopen every new archive before publication.
 if (parentPort && workerData?.job === 'read-loom-fig') {
   void decode(Buffer.from(workerData.bytes)).then(
     (screens) => parentPort!.postMessage(screens),
@@ -327,16 +772,29 @@ if (parentPort && workerData?.job === 'read-loom-fig') {
   );
 }
 
+// The service and testing documents have tens of thousands of editable
+// descendants. Parse one upload at a time so simultaneous reviewer reads
+// don't multiply the peak heap of the OpenPencil graph and path exporter.
+let readerReady = Promise.resolve();
 export function readNative(bytes: Buffer): Promise<FigScreen[]> {
+  const pending = readerReady.then(() => readIsolated(bytes));
+  readerReady = pending.then(
+    () => {},
+    () => {},
+  );
+  return pending;
+}
+
+function readIsolated(bytes: Buffer): Promise<FigScreen[]> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL(import.meta.url), {
       workerData: { job: 'read-loom-fig', bytes },
       execArgv: [],
-      resourceLimits: { maxOldGenerationSizeMb: 192 },
+      resourceLimits: { maxOldGenerationSizeMb: 384 },
     });
     const timer = setTimeout(() => {
       void worker.terminate();
-    }, 10000);
+    }, 20000);
     worker.once('message', (screens) => {
       clearTimeout(timer);
       void worker.terminate();

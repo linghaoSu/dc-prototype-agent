@@ -7,6 +7,10 @@ const HELP = `Usage
   ${CLI} workbench fig show --project <id> --requirement <reqId> [--screen <file>] [--revision <n>]
   ${CLI} workbench fig save --project <id> --requirement <reqId> [--screen <file>] --request-file <path|->
     First page capture with --screen: {"action":"capture","expected":0,"screen":<FigScreen>}
+    Generate with the bundled DCE6 library: {"action":"generate","expected":0,"source":"feishu"}
+    Upgrade bound layers to document.library.available: {"action":"upgrade","expected":1,"libraryRevision":"<available>"}
+    Derive: {"action":"component","expected":1,"operation":"derive","id":"<layer>","name":"<variant>"}
+    Reuse: {"action":"component","expected":2,"operation":"attach","id":"<layer>","masterId":"<master>"}
     OpenPencil save body: {"action":"native","expected":1,"fileBase64":"..."}
   ${CLI} workbench feature-groups list|create|replace --project <id>
   ${CLI} workbench feature-groups update|delete <groupId> --project <id>

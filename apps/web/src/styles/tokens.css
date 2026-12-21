@@ -374,10 +374,14 @@
   --fig-field: #2b2d31;
   --fig-field-border: #404247;
   --fig-paper: white;
+  --fig-console: #000;
+  --fig-field-accent: #1e9ce8;
   --fig-grid: #ffffff18;
   --fig-frame-shadow: #0005;
   --fig-frame: #f2f5f9;
   --fig-handle: #9363ff;
   --fig-overlay: #0001;
+  --fig-checked: #2266da;
+  --fig-unchecked: #929aa4;
   --fig-pin: #7146dc;
 }

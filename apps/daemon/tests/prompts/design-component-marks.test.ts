@@ -5,6 +5,7 @@ import {
   renderDesignComponentMarksDirective,
   DESIGN_COMPONENT_MARKS_HEADING,
   OD_NEXT_PROMPT_STAGE_CONTRACT_V2,
+  PROTOTYPE_DESIGN_SOURCE_RULE,
   type ComponentsManifest,
   type OdNextStrategyRequestRecipeV2,
 } from '@open-design/contracts';
@@ -78,5 +79,15 @@ describe('data-od-component host contract (H2 component marks)', () => {
 
   it('keeps the daemon and contracts OD Next composers byte-identical', () => {
     expect(compose('od-next-daemon', designSystem)).toBe(compose('od-next-contracts', designSystem));
+  });
+});
+
+describe('prototype source and placement rules', () => {
+  it.each(VARIANTS)('requires original Sketch placement and pixel evidence on %s', (variant) => {
+    const prompt = compose(variant, { ...designSystem, metadata: { kind: 'prototype' } });
+    expect(prompt.split(PROTOTYPE_DESIGN_SOURCE_RULE)).toHaveLength(2);
+    expect(prompt).toContain('query the original .sketch');
+    expect(prompt).toContain('optional bottom view switch');
+    expect(prompt).toContain('zero pixels with a channel difference above 16');
   });
 });

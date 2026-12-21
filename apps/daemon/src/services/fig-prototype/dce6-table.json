@@ -1,0 +1,141 @@
+{
+  "table": {
+    "id": "54B0F0C4-B266-4515-892E-8784FF869188",
+    "name": "Table / 00_Standard@all",
+    "width": 1010,
+    "height": 290
+  },
+  "header": {
+    "id": "9209489D-90E0-42C4-B2F7-71786E3C5D0F",
+    "name": "Table / 01_Standard / 01_header @2_no-chk-w-action",
+    "width": 1010,
+    "height": 30
+  },
+  "heading": {
+    "id": "476BE78A-EAC7-4E06-A9F7-35950E7951B5",
+    "name": "Table / 01_Standard / Elements / 01_header @1_text",
+    "width": 150,
+    "height": 30,
+    "inset": 10,
+    "fontSize": 13,
+    "color": "#999999",
+    "fontWeight": 700
+  },
+  "row": {
+    "id": "10AF9167-51C8-4F73-951E-9DF08842C4DD",
+    "name": "Table / 01_Standard / 02_Row @2_no-chk-w-action",
+    "width": 1010,
+    "height": 45,
+    "line": "#ebedf0"
+  },
+  "cell": {
+    "id": "FCFBBB60-EB26-4571-9D52-4FC5A3CCA7CF",
+    "name": "Table / 01_Standard / Elements / 02_row @1_text",
+    "width": 150,
+    "height": 45,
+    "inset": 10,
+    "fontSize": 13,
+    "color": "#333333",
+    "fontWeight": 400
+  },
+  "status": {
+    "id": "AD8EAB85-FC4A-433A-ADEC-DA3F15715E2F",
+    "name": "Table / 01_Standard / Elements / 02_row @3_text+dot-10*10",
+    "width": 150,
+    "height": 45,
+    "inset": 28,
+    "fontSize": 13,
+    "color": "#333333",
+    "fontWeight": 400
+  },
+  "pager": {
+    "id": "DB931A96-4D40-4672-A0D8-DADFF9C2BEF2",
+    "name": "Table / 05_Pagination / 01_std@1_default",
+    "width": 1010,
+    "height": 38,
+    "slots": [
+      [
+        0,
+        0,
+        1010,
+        38
+      ],
+      [
+        12,
+        12,
+        221,
+        14
+      ],
+      [
+        746,
+        6,
+        122,
+        26
+      ],
+      [
+        888,
+        6,
+        110,
+        26
+      ]
+    ]
+  },
+  "pages": {
+    "id": "44C6FA02-4C52-44D3-A101-55172845819B",
+    "name": "Table / 05_Pagination / Eelements / 01_Pre-Next@1_normal",
+    "width": 122,
+    "height": 26
+  },
+  "size": {
+    "id": "C190835A-F4D3-45AE-B4CE-FA14185CB5ED",
+    "name": "Table / 05_Pagination / Eelements / 02_Select@1_normal",
+    "width": 110,
+    "height": 26
+  },
+  "success": {
+    "id": "C1E60E10-4F2E-4398-BE37-62FD860FD665",
+    "name": "Icon / 10*10 / status-dot @01_green",
+    "width": 10,
+    "height": 10,
+    "fill": "#2cc76a"
+  },
+  "warning": {
+    "id": "F57754E3-0114-401F-AF38-62AE26935736",
+    "name": "Icon / 10*10 / status-dot @02_yellow",
+    "width": 10,
+    "height": 10,
+    "fill": "#f4b434"
+  },
+  "error": {
+    "id": "EE92B4BB-DB92-4692-9E10-3E716F103D7E",
+    "name": "Icon / 10*10 / status-dot @03_red",
+    "width": 10,
+    "height": 10,
+    "fill": "#e84f4f"
+  },
+  "default": {
+    "id": "21ED1C56-7D30-4A13-81C0-9ECB17F2A086",
+    "name": "Icon / 10*10 / status-dot @05_grey",
+    "width": 10,
+    "height": 10,
+    "fill": "#aab0b8"
+  },
+  "action": {
+    "id": "1FE6F3B5-8D04-40C0-8D1B-89D4C72E3A4E",
+    "name": "Table / 01_Standard / Elements / 02_row @7_w-action",
+    "width": 60,
+    "height": 45
+  },
+  "more": {
+    "id": "F522DFC0-90DF-4479-B311-D8018C293781",
+    "name": "Icon / 16*16 / 50_more_vertical",
+    "width": 16,
+    "height": 16
+  },
+  "arrow": {
+    "id": "AD9F8D8B-7F20-4BD4-BAB3-6B40D4644BFB",
+    "name": "Icon / 12*12 / arrow@normal",
+    "width": 12,
+    "height": 12
+  }
+}

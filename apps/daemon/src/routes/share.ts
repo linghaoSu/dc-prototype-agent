@@ -185,6 +185,30 @@ export function registerShareRoutes(app: Express, ctx: RegisterShareRoutesDeps):
       }
     }
 
+    if (shareLink.fig && shareLink.reqId) {
+      res.setHeader('Cache-Control', 'private, no-store');
+      const { figStore } = await import('../services/fig-prototype/store.js');
+      const version = shareLink.lockedVersion ?? undefined;
+      if ((!isTeamLink || shareLink.versionMode === 'locked') && !version)
+        return sendApiError(res, 404, 'FILE_NOT_FOUND', 'FIG unavailable');
+      const store = figStore(db, project.id, shareLink.reqId);
+      const revision = store.currentRevision(version);
+      if (!revision) return sendApiError(res, 404, 'FILE_NOT_FOUND', 'FIG unavailable');
+      // Only after checking the token, expiry, and team membership. A locked
+      // link must still go through those checks on every poll.
+      const tag = `W/"fig-${revision}"`;
+      res.setHeader('ETag', tag);
+      if (req.get('If-None-Match') === tag) return res.status(304).end();
+      const doc = await store.read(revision).catch(() => null);
+      if (!doc) return sendApiError(res, 404, 'FILE_NOT_FOUND', 'FIG unavailable');
+      const { createdBy: _author, ...exposed } = shareLink;
+      const payload: ShareLinkResolveResponse = {
+        shareLink: exposed, project: { id: project.id, name: isTeamLink ? project.name : '' },
+        requirement: null, status: null, previewUrl: null, pages: [],
+        fig: { revision: doc.revision, source: doc.source, screens: doc.screens, ...(doc.states ? { states: doc.states } : {}) },
+      };
+      return res.json(payload);
+    }
     let liveSnapshot: Omit<WorkbenchShareSnapshot, 'files'> | null = null;
     if (!snapshot && link.livePreview && !isTeamLink && shareLink.reqId && ctx.resolveLivePublicSnapshot) {
       try {

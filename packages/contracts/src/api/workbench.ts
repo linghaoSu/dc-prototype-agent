@@ -262,6 +262,7 @@ export type ShareLinkAccess = 'team' | 'public';
 export type ShareLinkVersionMode = 'latest' | 'locked';
 
 export interface ShareLinkDto {
+  fig?: boolean;
   id: string;
   token: string;
   projectId: string;
@@ -277,6 +278,7 @@ export interface ShareLinkDto {
 }
 
 export interface ShareLinkCreateRequest {
+  fig?: boolean;
   /** Omit for a team link that shares only project prototypes. */
   reqId?: string;
   screenId?: string;
@@ -301,6 +303,7 @@ export interface ShareLinkResponse {
 }
 
 export interface ShareLinkResolveResponse {
+  fig?: Pick<import('./fig-prototype.js').FigPrototype, 'screens' | 'states' | 'revision' | 'source'>;
   /** Visual overrides for the selected page of a live team link only. */
   previewChanges?: import('./fig-prototype.js').FigChange[];
   shareLink: ShareLinkDto;

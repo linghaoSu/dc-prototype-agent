@@ -98,3 +98,7 @@ __pycache__/
 # GitLab prebuilt image artifacts
 .ci-bundles/
 ci-bundles.tar
+
+# Private design library. Supply it separately from the service source.
+apps/daemon/src/services/fig-prototype/dce6-symbols.json
+apps/daemon/src/services/fig-prototype/dce6-catalog.json

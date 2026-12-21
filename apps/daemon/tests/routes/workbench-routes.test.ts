@@ -4,7 +4,11 @@ import type http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import express from 'express';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import JSZip from 'jszip';
+import { installRouteLibraryFixture } from '../fig-prototype/public-fixture.js';
+import * as sketchAssembly from '../../src/services/fig-prototype/sketch-assembly.js';
+import frames from '../../src/services/fig-prototype/dce6-frames.json' with { type: 'json' };
 import type {
   DraftCheckpointDto,
   FeatureGroupRecord,
@@ -26,6 +30,8 @@ const servers: http.Server[] = [];
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   closeDatabase();
   await Promise.all(servers.splice(0).map((s) => new Promise<void>((resolve) => { s.close(() => resolve()); })));
   for (const dir of tempDirs.splice(0)) {
@@ -34,6 +40,7 @@ afterEach(async () => {
 });
 
 async function setupHarness(opts: {
+  figFeishu?: Parameters<typeof registerProjectWorkbenchRoutes>[1]["figFeishu"];
   multiUser?: boolean;
   allowProjectRead?: (req: express.Request, projectId: string) => boolean;
   sharePages?: string[];
@@ -80,7 +87,7 @@ async function setupHarness(opts: {
   });
 
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '4mb' }));
 
   // Supply the principal and workspace pair that the native selector would verify.
   app.use((req, _res, next) => {
@@ -174,6 +181,7 @@ async function setupHarness(opts: {
   };
 
   registerProjectWorkbenchRoutes(app, {
+    ...(opts.figFeishu ? { figFeishu: opts.figFeishu } : {}),
     ...commonDeps,
     multiUser: opts.multiUser ?? false,
     emitProjectEvent: (pid, payload) => {
@@ -830,7 +838,45 @@ describe('workbench routes & persistence', () => {
   });
 });
 
-it('round trips editable FIG, checks source, isolates versions and refuses stale saves', async () => {
+// The HTTP lifecycle tests exercise small, deterministic planner fixtures.
+// The real reader still has to open a valid Sketch input on every generation.
+// Only isolate assembly here, where the authored pages are intentionally
+// synthetic. Native symbol and source tests run the real assembly separately.
+async function sketchFixture(isolateAssembly: boolean) {
+  await installRouteLibraryFixture();
+  const id = frames.symbolsPage;
+  const dir = mkdtempSync(path.join(tmpdir(), 'design-loom-source-'));
+  tempDirs.push(dir);
+  const file = path.join(dir, 'Fixture.sketch');
+  const zip = new JSZip();
+  zip.file('meta.json', JSON.stringify({ pagesAndArtboards: { [id]: { artboards: {} } } }));
+  zip.file('pages/' + id + '.json', JSON.stringify({ _class: 'page', layers: [], do_objectID: id }));
+  await writeFile(file, await zip.generateAsync({type: 'nodebuffer'}));
+  vi.stubEnv('OD_FIG_SKETCH_FILE',file);
+  if (isolateAssembly) vi.spyOn(sketchAssembly,'assembleFromSource').mockResolvedValue(undefined);
+  return file;
+}
+
+it('refuses to publish a freehand draft without a verified Sketch precedent', async () => {
+  const { projectId, requirementsDoc, reqJson } = await setupHarness();
+  await requirementsDoc.create({ projectId, metadata:null, actor:null, workspace:null },
+    { id:'orders', title:'Orders', content:'## 订单列表' });
+  const url='/api/projects/'+projectId+'/requirements/orders/fig';
+  const generate=()=>reqJson('POST',url,{ action:'generate',source:'draft',expected:0 });
+  vi.stubEnv('OD_FIG_SKETCH_FILE','');
+  vi.stubEnv('OD_FIG_SKETCH_URL','');
+  expect((await generate()).status).toBe(422);
+  const file=await sketchFixture(false);
+  const missing=await generate();
+  expect(missing.status).toBe(422);
+  expect(missing.body.error.message).toMatch(/样板/);
+  await writeFile(file,'broken archive');
+  expect((await generate()).body.error.message).toMatch(/不是有效的设计文件/);
+  expect((await reqJson('GET',url)).body.document).toBeNull();
+});
+
+it('round trips editable FIG, checks source, isolates versions and refuses stale saves', { timeout: 180_000 }, async () => {
+  await sketchFixture(true);
   const { projectId, projectDir, requirementsDoc, reqJson } = await setupHarness();
   await requirementsDoc.create(
     { projectId, metadata: null, actor: null, workspace: null },
@@ -881,6 +927,7 @@ it('round trips editable FIG, checks source, isolates versions and refuses stale
 });
 
 it('keeps measured FIG revisions scoped to the selected prototype page', async () => {
+  await installRouteLibraryFixture();
   const { projectId, requirementsDoc, reqJson } = await setupHarness();
   await requirementsDoc.create(
     { projectId, metadata: null, actor: null, workspace: null },
@@ -910,7 +957,8 @@ it('keeps measured FIG revisions scoped to the selected prototype page', async (
   expect((await reqJson('GET',url+'?screen=other.html')).body.document).toBeNull();
 });
 
-it('derives the DCE handoff and preview from the selected native FIG revision', async () => {
+it('derives the DCE handoff and preview from the selected native FIG revision', { timeout: 180_000 }, async () => {
+  await installRouteLibraryFixture();
   const { projectId, requirementsDoc, reqJson } = await setupHarness();
   await requirementsDoc.create(
     { projectId, metadata: null, actor: null, workspace: null },
@@ -947,7 +995,7 @@ it('derives the DCE handoff and preview from the selected native FIG revision', 
   const { document } = (await reqJson('GET', url)).body;
   expect(document.screens).toEqual(await decode(Buffer.from(document.fileBase64, 'base64')));
   expect(document.handoff).toContainEqual(expect.objectContaining({
-    package: '@dao-style/core', component: 'dao-button', slots: { default: 'Add task' }, events: ['click'],
+    package: '@dao-style/core', component: 'dao-button', slots: { default: 'Add task' }, nativeEvents: ['click'],
   }));
   expect(document.handoff).toContainEqual(expect.objectContaining({
     package: '@dao-style/extend', component: 'dao-state-icon', props: { type: 'success' },
@@ -957,4 +1005,112 @@ it('derives the DCE handoff and preview from the selected native FIG revision', 
   expect(document.previewChanges.find((e: { id: string }) => e.id === button.id).attributes.text).toBe('Add task');
   const restored = await reqJson('POST', url, { action: 'restore', expected: 2, revision: 1 });
   expect(restored.body.document.handoff).toEqual(created.body.document.handoff);
+});
+
+it('compiles linked Feishu content without prototype files and preserves the last FIG on read failure', { timeout: 180_000 }, async () => {
+  await sketchFixture(true);
+  const doc = { spaceId: 'sp_1', nodeToken: 'wikcn_1', docToken: 'doxcn_1', url: null, title: '模型测试', revision: 1, hasChild: false };
+  let markdown = '# 模型测试\n## 模型测试列表\n## 新建测试\n- 测试任务名称：输入\n- 目标服务：选择';
+  const { projectId, requirementsDoc, reqJson } = await setupHarness({
+    figFeishu: () => ({
+      readDoc: async (token) => {
+        expect(token).toBe(doc.nodeToken);
+        if (!markdown) throw new Error('offline');
+        return { markdown, doc, revision: 1, sections: [], blockCount: 5, statusBlockId: null };
+      },
+      snapshotDoc: async () => { throw new Error('unexpected write'); },
+      updateStatus: async () => { throw new Error('unexpected write'); },
+    }),
+  });
+  const ctx = { projectId, metadata: null, actor: null, workspace: null };
+  await requirementsDoc.create(ctx, { id: 'tests', title: '模型测试', content: '## 无关的订单列表' });
+  await requirementsDoc.saveFeishuBinding({ ...ctx, reqId: 'tests' }, { ...doc, versions: [] });
+  const url = '/api/projects/' + projectId + '/requirements/tests/fig';
+  const generate = (expected: number) => reqJson('POST', url, { action: 'generate', source: 'feishu', expected });
+  const first = await generate(0);
+  expect(first.status).toBe(200);
+  const fig = first.body.document;
+  expect(fig.source).toBe('feishu');
+  expect(fig.screens.map((s: { name: string }) => s.name)).toEqual(['模型测试列表', '新建测试']);
+  expect(fig.screens[0].elements).toContainEqual(expect.objectContaining({ action: 'navigate', target: '新建测试' }));
+  expect(fig.screens[1].elements).toContainEqual(expect.objectContaining({
+    parent: '新建测试/item-测试任务名称', component: 'dao-input', required: true,
+  }));
+  expect(fig.handoff).toContainEqual(expect.objectContaining({
+    component: 'dao-select',
+    bindings: ['modelValue'],
+    children: [{ package: '@dao-style/core', component: 'dao-option', props: {}, bindings: ['label', 'value'] }],
+  }));
+  const id = '新建测试/submit';
+  expect((await reqJson('POST', url, { action: 'edit', expected: 1, changes: [{ id, attributes: { text: '提交测试' } }] })).status).toBe(200);
+  markdown += '\n## 测试详情';
+  const updated = await generate(2);
+  expect(updated.body.document.screens[1].elements).toContainEqual(expect.objectContaining({ id, text: '提交测试' }));
+  markdown = '## 模型测试列表';
+  expect((await generate(3)).body.document.conflicts).toEqual([id]);
+  markdown = '';
+  expect((await generate(4)).status).toBeGreaterThanOrEqual(400);
+  expect((await reqJson('GET', url)).body.document.revision).toBe(4);
+  expect((await reqJson('GET', url + '?revision=1')).body.document).toMatchObject({ fileBase64: fig.fileBase64, screens: fig.screens });
+});
+
+it('keeps FIG component overrides across updates and revokes locked and live review links', { timeout: 180_000 }, async () => {
+  await sketchFixture(true);
+  const { projectId, requirementsDoc, reqJson } = await setupHarness();
+  await requirementsDoc.create({projectId,metadata:null,actor:null,workspace:null},
+    {id:'tests',title:'模型测试',content:'## 模型测试列表\n## 新建测试\n- 测试任务名称：输入'});
+  const base='/api/projects/'+projectId;
+  const url=base+'/requirements/tests/fig';
+  let expected=0;
+  const save=async(body:object)=>{
+    const r=await reqJson('POST',url,{...body,expected});
+    expect(r.status,JSON.stringify(r.body.error)).toBe(200);
+    expected++;
+    return r.body.document;
+  };
+  const generate={action:'generate',source:'draft'};
+  const generated=await save(generate);
+  expect(generated.library.current).toBe(generated.library.available);
+  expect((await reqJson('POST',url,{action:'upgrade',expected,libraryRevision:'old'})).status).toBe(409);
+  expect((await reqJson('POST',url,{action:'upgrade',expected,libraryRevision:generated.library.available})).status).toBe(409);
+  const links=base+'/share-links';
+  const create=(access:string,versionMode:string)=>reqJson('POST',links,{fig:true,access,versionMode,reqId:'tests'});
+  expect((await create('public','latest')).status).toBe(400);
+  const locked=(await create('public','locked')).body.shareLink;
+  const live=(await create('team','latest')).body.shareLink;
+  expect(locked.fig).toBe(true);
+  const masterId='模型测试列表/create',id='新建测试/submit';
+  await save({action:'component',operation:'derive',id:masterId,name:'主操作'});
+  await save({action:'component',operation:'attach',id,masterId});
+  const edit=(id:string,attributes:object)=>save({action:'edit',changes:[{id,attributes}]});
+  await edit(id,{radius:9});
+  await edit(masterId,{radius:12,fill:'#223344'});
+  const regenerated=await save(generate);
+  const instance=(d:typeof regenerated)=>d.screens[1].elements.find((e:{id:string})=>e.id===id);
+  expect(instance(regenerated)).toMatchObject({variant:'主操作',masterId,fill:'#223344',radius:9,text:'保存测试'});
+  expect(regenerated.handoff).toContainEqual(expect.objectContaining({component:"dao-button",variant:"主操作"}));
+  expect(instance(await save({action:'component',operation:'reset',id})).radius).toBe(12);
+  await save({action:'component',operation:'detach',id});
+  expect(instance(await edit(masterId,{radius:15})).radius).toBe(12);
+  for(const l of [locked,live]){
+    const path='/api/share/'+l.token;
+    const result=await reqJson('GET',path);
+    expect(result.status).toBe(200);
+    expect(result.body.fig.revision).toBe(l===locked?1:expected);
+    expect(result.body.fig.fileBase64).toBeUndefined();
+    const headers = { 'If-None-Match': result.headers.get('ETag')! };
+    expect(headers['If-None-Match']).toBe(`W/"fig-${result.body.fig.revision}"`);
+    expect((await reqJson('GET', path, undefined, headers)).status).toBe(304);
+    expect((await reqJson('GET', path, undefined, { 'If-None-Match': 'W/"fig-0"' })).status).toBe(200);
+    expect(result.body.requirement).toBeNull();
+    expect((await reqJson('DELETE',links+'/'+l.id)).status).toBe(200);
+    expect((await reqJson('GET',path,undefined,headers)).status).toBe(404);
+  }
+});
+
+it('expands grouped Feishu page names in source order and links resource rows to resource details', async () => {
+  const {composeScreens}=await import('../../src/services/fig-prototype/compose.js');
+  const screens=composeScreens('- `service.html`（模型服务详情）\n- `resources.html` / `resource.html`（资源列表与详情）\n- `monitor.html`（运行监控）','模型服务');
+  expect(screens.map(s=>s.name)).toEqual(['模型服务详情','资源列表','资源详情','运行监控']);
+  expect(screens[1]?.elements).toContainEqual(expect.objectContaining({action:'navigate',target:'resource'}));
 });

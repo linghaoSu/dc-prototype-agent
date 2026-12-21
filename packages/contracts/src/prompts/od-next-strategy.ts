@@ -1,3 +1,4 @@
+import { PROTOTYPE_DESIGN_SOURCE_RULE } from './prototype-pages.js';
 import { renderDesignComponentMarksDirective } from './design-components.js';
 import { renderDesignTemplatePageDirective, type DesignTemplatePromptContext } from './design-template-page.js';
 import { renderRequirementsDocDirective, type RequirementsDocPromptContext } from './requirements-doc.js';
@@ -980,6 +981,7 @@ export function composeOdNextStrategyRequestPromptV2(
     `## Versioned recipe identity\n\n- recipe: \`${input.recipe}\`\n- strategy: \`${input.strategyId}@${requireText(input.strategyVersion, 'strategyVersion')}\`\n- applied snapshot: \`${snapshotId}\`\n- strategy package: \`${input.packageHash}\`\n- selected Task Skill digest: \`${input.taskProfileDigest}\`\n- stable prompt identity: \`${identity}\``,
     DISCOVERY_AND_PLANNING_SECTION,
     composeOdNextStrategyStableRequestContextV2(stableContext, input.executionProfile),
+    input.taskType === 'prototype' ? PROTOTYPE_DESIGN_SOURCE_RULE : '',
     `## OD Next core strategy\n\n${coreStrategy}`,
     `## OD Next general orchestration\n\n${generalOrchestration}`,
     `## Task Skill — ${input.taskType}\n\nExactly this one Task Skill is active for the logical task.\n\n${taskSkill}`,

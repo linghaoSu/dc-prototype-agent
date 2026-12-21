@@ -14,7 +14,109 @@ export interface FigAppearance {
   borderWidth?: number;
 }
 
+export type FigCommand =
+  | 'deployment'
+  | 'monitor'
+  | 'kpanda'
+  | 'logs'
+  | 'actions'
+  | 'delete'
+  | 'duplicate'
+  | 'retry'
+  | 'pause'
+  | 'resume'
+  | 'sync'
+  | 'topology'
+  | 'results'
+  | 'upload'
+  | 'report'
+  | 'cases'
+  | 'resources'
+  | 'rollback'
+  | 'yaml'
+  | 'copy'
+  | 'nextPage'
+  | 'prevPage'
+  | 'filters'
+  | 'publish'
+  | 'complete';
+export interface FigNavigationLink {
+  label: string;
+  target?: string;
+  destination?: FigElement['destination'];
+  command?: FigCommand;
+}
+
+export interface FigSymbolControl {
+  action: 'previous' | 'next' | 'size' | 'navigate' | 'activate';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  link?: FigNavigationLink;
+  disabled?: boolean;
+  selected?: boolean;
+}
+
+export interface FigNavigationPattern {
+  workspace: 'selector' | 'context' | 'none';
+  depth: 'product' | 'detail';
+  bottom: { heading: string; actions: string[] };
+}
+
+export interface FigSceneOrigin {
+  sourceDigest: string;
+  page: string;
+  width: number;
+  height: number;
+  navigation?: FigNavigationPattern;
+  patterns: string[];
+  placements: {
+    role: string;
+    /** A separately verified occurrence used to complete a partial sketch. */
+    sourceBoard?: string;
+    path: string[];
+    symbolId?: string;
+    groupId?: string;
+    rect: number[];
+    overrides: string;
+    members?: string[];
+    maximumChannelDifference: number;
+    sketchPixelsOver16: number;
+  }[];
+}
+
 export interface FigElement extends FigAppearance {
+  /** Actions keyed by original label, never by screen-space hitboxes. */
+  links?: FigNavigationLink[];
+  /** Derived from the opened FIG. Never accept SVG as a design input. */
+  nativePreview?: {
+    svg: string;
+    columns?: FigTableColumn[];
+    steps?: string[];
+    controls: FigSymbolControl[];
+    /** Interactive slots resolved from the visible descendants of this FIG instance.
+     * All coordinates are relative to the instance. Never independent drawn layers. */
+    fields?: FigElement[];
+  };
+  align?: 'left' | 'right';
+  choice?: { key: string; value: string; selected: boolean };
+  destination?: 'services' | 'monitor' | 'tests' | 'templates' | 'deploy' | 'createTest' | 'testDetail' | 'editTest';
+  caseName?: string;
+  resultGroup?: string;
+  resultCell?: { row: number; column: number };
+  sceneSymbol?: string;
+  /** Read from the referenced native master, never accepted from a preview. */
+  librarySource?: { key: string; revision: string; master: string; symbolId?: string; groupId?: string };
+  command?: FigCommand;
+  rowIndex?: number;
+  initialValue?: string;
+  readonly?: boolean;
+  caseGroups?: Record<string, string[]>;
+  dataset?: Record<string, string>;
+  commands?: FigCommand[];
+  operation?: 'create' | 'update' | 'export';
+
   parent?: string;
   /** Preview input is untrusted. The daemon resolves library bindings. */
   designKey?: string;
@@ -25,15 +127,29 @@ export interface FigElement extends FigAppearance {
   id: string;
   kind: 'text' | 'button' | 'input' | 'select' | 'panel';
   name: string;
+  dataKey?: string;
+  required?: boolean;
   options?: string[];
   action?: 'navigate' | 'submit' | 'filter';
   target?: string;
   component?: string;
   props?: Record<string, string | boolean | number>;
   variant?: string;
+  masterId?: string;
 }
 
 export interface FigScreen {
+  background?: string;
+  scene?: {
+    board: string;
+    terms: string[];
+    origin?: FigSceneOrigin;
+    /** Auxiliary artboard in the same FIG, available to the native editor and player. */
+    state?: 'sync' | 'pause' | 'retry' | 'delete' | 'status' | 'deployment' | 'yaml';
+    /** A complete form state, anchored to the route that owns the submission. */
+    deployment?: { owner: string; method: '通用模板' | '预置模板' | '导入 YAML'; hydra: boolean };
+  };
+  libraryRevision?: string;
   id: string;
   name: string;
   width: number;
@@ -41,25 +157,105 @@ export interface FigScreen {
   elements: FigElement[];
 }
 
+export interface FigTableColumn {
+  id: string;
+  header: string;
+  defaultWidth: number;
+}
+
 export interface FigComponentSpec {
+  variant?: string;
   designKey: string;
   package: string;
   component: string;
-  props: NonNullable<FigElement['props']>;
+  props: Record<string, string | boolean | number | string[] | FigTableColumn[]> & {
+    title?: string;
+    type?: string;
+  };
+  children?: {
+    package: string;
+    component: string;
+    props: NonNullable<FigElement['props']>;
+    /** Dynamic component inputs, supplied by the implementing application. */
+    bindings?: string[];
+  }[];
   attrs?: Record<string, string>;
   events?: string[];
+  /** Native DOM listeners forwarded by Vue to the component root. */
+  nativeEvents?: 'click'[];
   slots?: Record<string, string>;
   bindings?: string[];
 }
 
+/** A curated reference for a combination, not a deployable component.
+ * No coordinates are consumed by generation. The bound Sketch is checked
+ * separately for each new FIG and every design system upgrade. */
+export interface FigPrecedent {
+  section: string;
+  label: string;
+  note: string;
+  product: string;
+  board: string;
+  focus: string;
+  navigation?: FigNavigationPattern;
+  parts: {
+    role: string;
+    label: string;
+    path: string[];
+    symbolId?: string;
+    rect: number[];
+  }[];
+}
+
+export interface FigSceneTemplate {
+  scene: string;
+  name: string;
+  board: string;
+  terms: string[];
+  designKeys: string[];
+  width: number;
+  height: number;
+  components: {
+    width: number;
+    height: number;
+    slots: number[][];
+    name: string;
+    symbolID: string;
+    designKeys: string[];
+  }[];
+}
+
 export interface FigPrototype {
+  sceneLibrary?: {
+    templates: FigSceneTemplate[];
+    precedents?: { sourceDigest: string; examples: FigPrecedent[] };
+    origins?: { screen: string; board: string; evidence: FigSceneOrigin }[];
+    recommendations: {
+      applied?: string[];
+      screen: string;
+      board: string;
+      terms: string[];
+      sharedKeys: string[];
+    }[];
+  };
+  library?: {
+    current: string;
+    available: string;
+    incompatible: string[];
+    changes?: string[];
+    impact?: { screen: string; name: string; components: number; derived: number; issues: string[] }[];
+  };
   handoff?: FigComponentSpec[];
+  /** Editor-only references, deliberately excluded from the component export. */
+  handoffIndex?: Record<string, number>;
   revision: number;
   createdAt: number;
   source: 'feishu' | 'draft';
   sourceDigest: string;
   title: string;
   screens: FigScreen[];
+  /** Projected from FIG state frames, excluded from the navigation tree. */
+  states?: FigScreen[];
   fileBase64: string;
   history: number[];
   conflicts: string[];
@@ -74,14 +270,26 @@ export interface FigChange {
   parent?: string;
   /** Optional project-local button component. */
   variant?: string;
+  masterId?: string;
 }
 export type FigMutation =
+  | {
+      action: 'component';
+      expected: number;
+      id: string;
+      operation: 'derive' | 'attach' | 'detach' | 'reset';
+      name?: string;
+      masterId?: string;
+    }
   | { action: 'capture'; expected: number; screen: FigScreen }
   | { action: 'native'; expected: number; fileBase64: string }
   | { action: 'generate'; expected: number; source: FigPrototype['source'] }
   | { action: 'edit'; expected: number; changes: FigChange[] }
+  | { action: 'upgrade'; expected: number; libraryRevision: string }
   | { action: 'restore'; expected: number; revision: number };
 export interface FigResponse {
+  /** Deployment setting for the editor. A rejected setting disables the build fallback. */
+  editorUrl?: string | null;
   document: FigPrototype | null;
   linked: boolean;
 }

@@ -46,6 +46,7 @@ import {
 import { MEDIA_GENERATION_CONTRACT } from './media-contract.js';
 import {
   PROTOTYPE_FLOW_DECLARATION_RULE,
+  PROTOTYPE_DESIGN_SOURCE_RULE,
   PROTOTYPE_PAGE_LINKING_RULE,
   PROTOTYPE_SCRIPT_ROBUSTNESS_RULE,
 } from './prototype-pages.js';
@@ -799,6 +800,7 @@ function screenRuleLines(
   metadata: ProjectMetadata,
 ): string[] {
   const out: string[] = [];
+  if (metadata.kind === 'prototype') out.push(PROTOTYPE_DESIGN_SOURCE_RULE);
   if (metadata.kind === 'prototype' || metadata.kind === 'template' || metadata.kind === 'other') {
     out.push(
       '- **screen-file-first rule**: each distinct user-facing screen or surface MUST be delivered as its own HTML file unless the user explicitly asks for a single-page scroll or single-file artifact. Do not combine landing pages, product app screens, dashboards, history, pricing, settings, mobile app, tablet app, desktop app, or OS widget surfaces into one long page. Use `index.html` as a launcher/overview that links to screen files when more than one screen exists; it may summarize the product and show screen cards, but it must not contain the full design for every screen.',

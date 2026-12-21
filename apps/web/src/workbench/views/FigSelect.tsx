@@ -1,0 +1,30 @@
+import type { FigElement } from '@open-design/contracts';
+import type { CSSProperties } from 'react';
+import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
+
+// Leave the SVG trigger (including its chevron) in the original instance.
+// Only an edited slot supplies new text. The open popup lives above the frame.
+export function FigSelect({ field, value, choices, style, disabled, onChange }: {
+  field: FigElement;
+  value: string;
+  choices: string[];
+  style: CSSProperties;
+  disabled?: boolean;
+  onChange: (value: string) => void;
+}) {
+  const {top, left, width, height, position, ...text} = style;
+  const options = [...new Set([...(!field.hints?.availableOnly && value && !choices.includes(value) ? [value] : []), ...choices])];
+  return (
+    <div className="fs-select" style={{ top, left, width, height, position }}>
+      <WorkbenchDropdown
+        align="auto"
+        ariaLabel={field.name}
+        triggerProps={{ 'data-layer': field.id, 'aria-required': field.required, style: text }}
+        value={value}
+        options={options.map(option => ({ value: option, label: option }))}
+        onChange={onChange}
+        disabled={disabled}
+      />
+    </div>
+  );
+}

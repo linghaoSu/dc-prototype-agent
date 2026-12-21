@@ -178,6 +178,7 @@
   }
   & .fs-frame {
     position: absolute;
+    overflow: clip;
     transform-origin: 0 0;
     width: 1040px;
     height: 652px;
@@ -185,7 +186,9 @@
     background: var(--fig-frame);
     color-scheme: light;
   }
+  & .fs-shadow {box-shadow: 0 3px 10px var(--fig-shadow);}
   & .fs-element {
+    white-space: pre-wrap;
     display: flex;
     align-items: center;
     position: absolute;
@@ -316,5 +319,196 @@
     padding: 12px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+}
+.fig-studio {
+  & .fs-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    background: var(--fig-shadow);
+    display: grid;
+    place-items: center;
+  }
+  & .fs-command {
+    width: min(580px,92vw);
+    max-height: 80vh;
+    padding: 24px;
+    overflow: auto;
+    background: var(--fig-paper);
+    color: var(--fig-ink);
+    color-scheme: light;
+    border-radius: 8px;
+    box-shadow: 0 16px 60px var(--fig-frame-shadow);
+    overflow-wrap: anywhere;
+    & h3 { margin-top: 5px; }
+    & label {display: inline-flex; gap: 5px; margin: 6px; align-items: center;}
+    & fieldset {border: 1px solid var(--fig-label); margin-top: 12px;}
+    & button, & input:not([type=checkbox]) {
+      background: var(--fig-frame);
+      border: 1px solid var(--fig-label);
+      color: var(--fig-ink);
+      margin: 4px;
+      padding: 7px 12px;
+      border-radius: 5px;
+    }
+    & button:hover {background:var(--fig-label);}
+    & pre {white-space: pre-wrap; background:var(--fig-frame); padding:12px;}
+  }
+  & .fs-frame textarea { width:100%; height:100%; background:transparent; color:inherit; border:0; resize:none;}
+  & .fs-frame textarea:focus {position:absolute; z-index:3; min-height:180px; top:0; background:inherit; padding:12px;}
+}
+
+.fig-studio .fs-command .wb-dropdown, .fig-studio header .wb-dropdown {
+  position:relative;
+  & .wb-dropdown-menu { position:absolute; z-index:12; background:var(--fig-paper); color:var(--fig-ink); box-shadow:0 4px 12px var(--fig-shadow); min-width:100%; top:100%; border-radius:6px; }
+  & .wb-dropdown-option { display:flex; width:100%; text-align:left; padding:8px; margin:0; white-space:nowrap; }
+  & .wb-dropdown-option:hover {background:var(--fig-frame);}
+}
+
+.fig-studio .fs-impact {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.fig-studio .fs-impact-row {
+  margin: 6px 0;
+  padding: 6px 10px;
+  border-top: 1px solid var(--fig-border);
+}
+
+.fig-studio header .fs-components {
+  position: relative;
+  min-width: 0;
+  max-width: 34vw;
+  > summary {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  &[open] > summary {
+    background: var(--fig-border);
+  }
+  > div {
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 0;
+    width: min(292px, 70vw);
+    border-radius: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    box-shadow: 0 12px 28px var(--fig-shadow);
+    padding: 14px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: grid;
+    gap: 8px;
+    p { margin: 0; color: var(--fig-muted); }
+    input { width: 100%; }
+    button { justify-content: center; border: 1px solid var(--border); }
+  }
+}
+@media(max-width: 850px) {
+  .fig-studio header .fs-library-hint { display:none; }
+  .fig-studio header .fs-components > div { position:fixed; left:12px;top:54px; }
+}
+
+.fig-studio .fs-frame .fs-select {
+  &:has([aria-expanded='true']) { z-index: 4; }
+  & .wb-dropdown-trigger {
+    min-width: 0;
+    justify-content: start;
+    border-radius: 0;
+    box-shadow: none;
+    padding-right: 18px;
+  }
+  & .wb-dropdown-chevron { display: none; }
+  & .wb-dropdown-trigger:focus-visible { outline: 2px solid var(--fig-handle); }
+  & .wb-dropdown-menu {
+    min-width: max(100%, 172px);
+    width: max-content;
+    max-width: 320px;
+    color: var(--fig-ink);
+    background: var(--fig-paper);
+    border: 1px solid var(--fig-frame-shadow);
+  }
+  & .wb-dropdown-option {
+    flex-shrink: 0;
+    font: 500 14px/20px Nunito, 'Noto Sans SC', sans-serif;
+    color: inherit;
+  }
+  & .wb-dropdown-option:is(.is-highlighted, .is-selected, :hover) {
+    background: var(--fig-frame);
+    color: var(--fig-checked);
+  }
+}
+
+.fig-studio .fs-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 10px 0;
+  & button {
+    flex: 0 1 auto;
+    width: auto;
+    padding: 4px 8px;
+    color: var(--fig-label);
+    background: var(--fig-field);
+  }
+  & button[aria-pressed='true'] {
+    color: var(--fig-selection-ink);
+    background: var(--fig-selection);
+  }
+}
+.fig-studio .fs-precedents {
+  & details {padding-block: 6px;}
+  & summary {cursor: pointer;}
+  & > details {border-top: 1px solid var(--fig-border);}
+  & code {font-size: 11px; color:var(--fig-code);}
+  & p {margin: 4px 0 10px;}
+}
+
+.fig-studio .fs-frame .fs-part {
+  position: absolute;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  &:hover, &:focus-visible, &[aria-pressed='true'] {
+    outline: 2px solid var(--fig-handle);
+    outline-offset: -1px;
+  }
+}
+
+/* The FIG state artboard supplies its own Sketch mask and dialog. */
+.fig-studio dialog.fs-state {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+  color-scheme: light;
+  &::backdrop {background: transparent;}
+  & .fs-state-frame {position:absolute;top:50%;left:50%;}
+  & button:disabled {cursor:not-allowed;}
+  & button:focus-visible {outline: 2px solid var(--fig-field-accent);outline-offset:-2px}
+  & pre {
+    position:absolute;
+    margin:0;
+    padding:0;
+    border:0;
+    border-radius:0;
+    overflow:auto;
+    user-select:text;
+    background:transparent;
+    color:var(--fig-ink);
+    font:13px/1.6 ui-monospace,monospace;
+    white-space:pre;
   }
 }

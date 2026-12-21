@@ -38,9 +38,12 @@ export async function revokeWorkbenchShareLink(projectId: string, id: string) {
   await read(await fetch(`${collectionPath(projectId)}/${encodeURIComponent(id)}`, { method: 'DELETE' }));
 }
 
-export async function resolveWorkbenchShareLink(token: string, signal: AbortSignal, page?: string) {
+export async function resolveWorkbenchShareLink(token: string, signal: AbortSignal, page?: string, current?: ShareLinkResolveResponse) {
   const query = page === undefined ? '' : `?${new URLSearchParams({ screen: page })}`;
-  return read<ShareLinkResolveResponse>(await fetch(`/api/share/${encodeURIComponent(token)}${query}`, {
+  const response = await fetch(`/api/share/${encodeURIComponent(token)}${query}`, {
     signal, cache: 'no-store', referrerPolicy: 'no-referrer',
-  }));
+    headers: current?.fig ? { 'If-None-Match': `W/"fig-${current.fig.revision}"` } : undefined,
+  });
+  if (response.status === 304 && current?.fig) return current;
+  return read<ShareLinkResolveResponse>(response);
 }

@@ -1,0 +1,5 @@
+{
+  "dao-button": { "native-type": "nativeType" },
+  "dao-code-editor": { "readOnly": "readonly" },
+  "dao-action-icon": { "tooltip-content": "tooltipContent" }
+}

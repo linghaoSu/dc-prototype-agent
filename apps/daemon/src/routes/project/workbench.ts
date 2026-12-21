@@ -1,3 +1,4 @@
+import { openPencilEndpoint } from '../../services/fig-prototype/editor.js';
 import type { Express, Request, Response } from 'express';
 import { createHash } from 'node:crypto';
 import {
@@ -161,7 +162,7 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     );
     const info = req.query.revision === undefined ? await figSource(context) : null;
     if (!document && !info) throw new RequirementsDocError('REQ_NOT_FOUND', 404, 'Requirement not found');
-    return res.json({ document, linked: Boolean(info?.binding) });
+    return res.json({ document, linked: Boolean(info?.binding), editorUrl: openPencilEndpoint() });
   }, { reqScoped: true }));
 
   app.post(figPath, handle('writeFiles', async (req, res, context) => {
@@ -170,11 +171,16 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     const document = await figStore(ctx.db, context.projectId, String(req.params.reqId), req.query.screen).save(req.body, async (source) => {
       if (!info) throw new RequirementsDocError('REQ_NOT_FOUND', 404, 'Source not available on your line');
       if (source === 'draft') return { title: info.title, markdown: info.working ?? '' };
+      if (info.binding && !ctx.multiUser && process.env.OD_FIG_LOCAL_PROJECT) {
+        const { readLinkedSource } = await import('../../services/fig-prototype/linked-source.js');
+        const markdown = await readLinkedSource(context.projectId, String(req.params.reqId), info.binding, process.env);
+        return { title: info.title, markdown };
+      }
       if (!info.binding || !ctx.figFeishu) throw new RequirementsDocError('BAD_REQUEST', 400, 'Feishu document is not connected');
       const remote = await ctx.figFeishu(req, res).readDoc(info.binding.nodeToken || info.binding.docToken);
       return { title: info.title, markdown: remote.markdown };
     });
-    return res.json({ document, linked: Boolean(info?.binding) });
+    return res.json({ document, linked: Boolean(info?.binding), editorUrl: openPencilEndpoint() });
   }, { reqScoped: true }));
 
   // ---- Feature Groups ----
@@ -657,6 +663,30 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     }
     if (body.reqId !== undefined && !(await ctx.requirementsDoc.exists(context, body.reqId))) {
       return sendApiError(res, 404, 'REQ_NOT_FOUND', 'requirement not found');
+    }
+    if (body.fig === true) {
+      const workspace = workspaceResourceContextFromRequest(req);
+      if (ctx.multiUser && (req.principal?.kind !== 'user' || !workspace || workspace === 'missing' || !workspace.canShareProjects)) {
+        return sendApiError(res, 403, 'WORKSPACE_PROJECT_PERMISSION_DENIED', 'Project sharing permission required');
+      }
+      if (!body.reqId || body.publishPreview || (body.access === 'public' && body.versionMode !== 'locked') ||
+          (body.expiresAt && Date.parse(body.expiresAt) <= Date.now())) {
+        return sendApiError(res, 400, 'BAD_REQUEST', 'Choose a requirement and lock public FIG links to a version');
+      }
+      const { figStore } = await import('../../services/fig-prototype/store.js');
+      const doc = await figStore(ctx.db, context.projectId, body.reqId).read(body.lockedVersion ?? undefined);
+      if (!doc || (body.screenId !== undefined && !doc.screens.some(s => s.id === body.screenId)))
+        return sendApiError(res, 404, 'FILE_NOT_FOUND', 'FIG page unavailable');
+      const locked = body.versionMode !== 'latest';
+      const shareLink = createShareLink(ctx.db, context.projectId, {
+        fig: true, reqId: body.reqId, access: body.access, versionMode: locked ? 'locked' : 'latest',
+        ...(locked ? { lockedVersion: doc.revision } : {}),
+        ...(body.screenId ? { screenId: body.screenId } : {}),
+        ...(body.ttlHours ? { ttlHours: body.ttlHours } : {}),
+        ...(body.expiresAt ? { expiresAt: body.expiresAt } : {}),
+        createdBy: ctx.callerUserId?.(req) ?? null,
+      });
+      return res.status(201).json({ shareLink });
     }
     const explicitLatest = body.versionMode === 'latest';
     const explicitLocked = body.versionMode === 'locked';

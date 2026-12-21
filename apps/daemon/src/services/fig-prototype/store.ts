@@ -1,10 +1,21 @@
+import { createProjectionReader } from './projection.js';
+import {
+  recordNativeChanges,
+  sameMaster,
+  updateNativeDocument,
+  type NativeSelection,
+} from './native-edits.js';
+import { planUpgrade } from './evolution.js';
+import { sceneLibrary } from './scenes.js';
 import { isDeepStrictEqual } from 'node:util';
-import { bindDce6, handoff } from './dce6.js';
+import { bindDce6, projectHandoff } from './dce6.js';
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { FigElement, FigChange, FigMutation, FigPrototype, FigScreen } from '@open-design/contracts';
+import { openSketchSource } from './sketch-source.js';
+import { assembleFromSource } from './sketch-assembly.js';
 import { composeScreens } from './compose.js';
-import { decode, encode, readNative } from './codec.js';
+import { decode, encode, readNative, libraryRevision, prepareDraft } from './codec.js';
 
 type Row = {
   revision: number;
@@ -23,16 +34,16 @@ function refuse(message: string, status = 400): never {
   });
 }
 const limits = {
-  x: [0, 1040],
-  y: [0, 652],
-  width: [8, 1040],
-  height: [8, 652],
+  x: [0, 16384],
+  y: [0, 16384],
+  width: [8, 16384],
+  height: [8, 16384],
   fontSize: [8, 72],
   fontWeight: [100, 900],
   radius: [0, 200],
   borderWidth: [0, 16],
 } as const;
-function validate(change: FigChange, measured = false) {
+function validate(change: FigChange, measured = false, sketch = false) {
   if (
     !change ||
     typeof change.id !== 'string' ||
@@ -45,7 +56,7 @@ function validate(change: FigChange, measured = false) {
     refuse('Invalid variant');
   for (const [key, value] of Object.entries(change.attributes)) {
     if (key === 'fill' || key === 'color' || (measured && key === 'border')) {
-      if (measured && value === 'transparent') continue;
+      if ((measured || sketch) && value === 'transparent') continue;
       if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)) refuse('Invalid color');
     } else if (key === 'text') {
       if (typeof value !== 'string' || !value.trim() || value.length > 256) refuse('Invalid text');
@@ -61,13 +72,17 @@ function validate(change: FigChange, measured = false) {
   }
 }
 
+const inherited = ['fill', 'color', 'radius', 'fontSize', 'fontWeight'] as const;
+
+// The journal records only explicit instance overrides. Recompute inherited
+// appearance from the current master whenever generating or saving the archive.
 function apply(screens: FigScreen[], edits: FigChange[], regenerating: boolean) {
   const elements = new Map(screens.flatMap((s) => s.elements).map((e) => [e.id, e]));
   const conflicts: string[] = [];
   for (const change of edits) {
     const measured = typeof change?.id === 'string' && change.id.startsWith('dom/');
-    validate(change, measured);
     const node = elements.get(change.id);
+    validate(change, measured, !!node?.hints?.nativeSymbol);
     if (!node) {
       if (!regenerating) refuse('Layer not found');
       conflicts.push(change.id);
@@ -80,19 +95,35 @@ function apply(screens: FigScreen[], edits: FigChange[], regenerating: boolean) 
     }
     if (change.attributes.text && node.name === node.text) node.name = change.attributes.text;
     Object.assign(node, change.attributes);
-    if (node.kind === 'panel' && node.text) refuse('Panels do not accept text');
-    if (!measured && (node.x + node.width > 1040 || node.y + node.height > 652))
+    if (node.kind === 'panel' && node.text && !node.hints?.nativeSymbol) refuse('Panels do not accept text');
+    const owner = screens.find((s) => s.elements.includes(node))!;
+    if (!measured && (node.x + node.width > owner.width || node.y + node.height > owner.height))
       refuse('Layer exceeds frame bounds');
+  }
+  for (const edit of edits) {
+    if (!edit.masterId) continue;
+    const el = elements.get(edit.id);
+    const master = elements.get(edit.masterId);
+    if (!el) continue;
+    el.masterId = edit.masterId;
+    if (!master || master.masterId || !master.variant || !sameMaster(master, el)) {
+      conflicts.push(edit.id);
+      continue;
+    }
+    el.variant = master.variant;
+    for (const key of inherited) {
+      if (!Object.hasOwn(edit.attributes, key)) Object.assign(el, { [key]: master[key] });
+    }
   }
   return conflicts;
 }
 
 // Regeneration history is a journal of requested edits only. Reading a
 // revision always derives its design, preview and handoff from the archive.
-type Stored = { edits: FigChange[]; native?: boolean };
+type Stored = { edits: FigChange[]; native?: boolean; touched?: NativeSelection[] };
 function state(r: Row): Stored {
   const stored = JSON.parse(r.overrides);
-  return Array.isArray(stored) ? { edits: stored } : { edits: stored.edits, native: true };
+  return Array.isArray(stored) ? { edits: stored } : stored;
 }
 
 function bindingOf(e: FigElement) {
@@ -110,6 +141,9 @@ function bindingOf(e: FigElement) {
     color,
     border,
     borderWidth,
+    // Re-derive the drawing and its field positions on every saved FIG.
+    // The source, action and component bindings below still require equality.
+    nativePreview,
     ...binding
   } = e;
   return binding;
@@ -160,6 +194,7 @@ function differences(original: FigScreen[], incoming: FigScreen[]) {
     const frame = incoming.find((f) => f.id === screen.id);
     if (
       !frame ||
+      !isDeepStrictEqual(frame.scene, screen.scene) ||
       frame.width !== screen.width ||
       frame.height !== screen.height ||
       frame.elements.length !== screen.elements.length
@@ -184,8 +219,9 @@ function differences(original: FigScreen[], incoming: FigScreen[]) {
         );
       const attributes: FigChange['attributes'] = {};
       for (const key of ['x', 'y', 'width', 'height', 'radius', 'fontSize', 'fontWeight'] as const) {
-        const value = Math.round(updated[key]);
-        if (value !== el[key]) attributes[key] = value;
+        // Fractional Sketch coordinates survive unmodified FIG saves.
+        // Rounding all of them writes fictitious changes into the journal.
+        if (updated[key] !== el[key]) attributes[key] = Math.round(updated[key]);
       }
       for (const key of ['fill', 'color', 'text'] as const) {
         if (updated[key] !== el[key]) attributes[key] = updated[key];
@@ -264,6 +300,8 @@ function measuredPage(screen: FigScreen, file: string): FigScreen {
   return { id: file, name: file, width: screen.width, height: screen.height, elements };
 }
 
+const readers = new WeakMap<Database.Database, ReturnType<typeof createProjectionReader>>();
+
 export function figStore(db: Database.Database, project: string, requirement: string, file?: unknown) {
   if (
     file !== undefined &&
@@ -277,7 +315,36 @@ export function figStore(db: Database.Database, project: string, requirement: st
         'SELECT * FROM workbench_fig_versions WHERE project_id=? AND req_id=? AND (? IS NULL OR revision=?) ORDER BY revision DESC LIMIT 1',
       )
       .get(project, req, revision ?? null, revision ?? null) as Row | undefined;
-  async function view(r: Row): Promise<FigPrototype> {
+  // Resolve authorization and the persisted revision before consulting a
+  // projection. Conditional review polls do not need to read the FIG blob.
+  function currentRevision(revision?: number) {
+    const found = db
+      .prepare(
+        'SELECT revision FROM workbench_fig_versions WHERE project_id=? AND req_id=? AND (? IS NULL OR revision=?) ORDER BY revision DESC LIMIT 1',
+      )
+      .pluck()
+      .get(project, req, revision ?? null, revision ?? null);
+    return typeof found === 'number' ? found : undefined;
+  }
+  function projectScreens(document: Buffer, native: boolean) {
+    let reader = readers.get(db);
+    if (!reader) {
+      reader = createProjectionReader();
+      readers.set(db, reader);
+    }
+    return reader(document, native, native ? readNative : decode);
+  }
+  function libraryStatus(screens: FigScreen[]) {
+    const { changes, incompatible, impact } = planUpgrade(screens);
+    return {
+      current: screens[0]?.libraryRevision ?? 'unversioned',
+      available: libraryRevision,
+      impact,
+      incompatible,
+      ...(changes.length ? { changes } : {}),
+    };
+  }
+  async function view(r: Row, reopened?: FigScreen[]): Promise<FigPrototype> {
     const history = db
       .prepare(
         'SELECT revision FROM workbench_fig_versions WHERE project_id=? AND req_id=? ORDER BY revision DESC LIMIT 50',
@@ -285,20 +352,32 @@ export function figStore(db: Database.Database, project: string, requirement: st
       .pluck()
       .all(project, req) as number[];
     const stored = state(r);
-    const screens = await (file || stored.native ? readNative : decode)(r.document);
+    const screens = reopened ?? (await projectScreens(r.document, !!(file || stored.native)));
+    const states = screens.filter((s) => s.scene?.state);
+    const pages = screens.filter((s) => !s.scene?.state);
     const ids = new Set(screens.flatMap((s) => s.elements.map((e) => e.id)));
     const conflicts = stored.edits.map((c) => c.id).filter((id) => !ids.has(id));
+    const byId = new Map(screens.flatMap((s) => s.elements).map((e) => [e.id, e]));
+    for (const el of byId.values()) {
+      if (el.masterId) {
+        const master = byId.get(el.masterId);
+        if (!master?.variant || master.masterId || !sameMaster(master, el)) conflicts.push(el.id);
+      }
+    }
     return {
+      ...(!file ? { library: libraryStatus(screens), sceneLibrary: sceneLibrary(screens) } : {}),
       revision: r.revision,
       createdAt: r.created_at,
       title: r.title,
       source: r.source,
       sourceDigest: r.source_digest,
       fileBase64: r.document.toString('base64'),
-      screens,
+      screens: pages,
+      ...(states.length ? { states } : {}),
       history,
       conflicts,
-      ...(file ? { handoff: handoff(screens[0]!), previewChanges: sceneChanges(screens[0]!) } : {}),
+      ...projectHandoff(screens),
+      ...(file ? { previewChanges: sceneChanges(screens[0]!) } : {}),
     };
   }
   async function read(revision?: number) {
@@ -317,7 +396,32 @@ export function figStore(db: Database.Database, project: string, requirement: st
     check(prev);
     const revision = input.expected + 1;
     let next: Row;
-    const { edits, native }: Stored = prev ? state(prev) : { edits: [] };
+    let reopened: FigScreen[] | undefined;
+    const { edits, native, touched = [] }: Stored = prev ? state(prev) : { edits: [] };
+    const isSketch = (screens: FigScreen[]) =>
+      !!screens.length &&
+      screens.every((s) => s.elements.length > 0 && s.elements.every((e) => e.hints?.nativeSymbol));
+    const rebuild = async (screens: FigScreen[]) => {
+      // First construct a new archive only from source-verified masters.
+      // Then replay the instance associations and original FIG fields.
+      if (!isSketch(screens)) {
+        apply(screens, edits, true);
+        return encode(screens);
+      }
+      const baseline = screens.map((s) => ({
+        ...s,
+        elements: s.elements.map((e) => {
+          const { variant, masterId, ...base } = e;
+          return base;
+        }),
+      }));
+      const bytes = await encode(baseline);
+      if (!prev || (!edits.length && !touched.length)) return bytes;
+      apply(screens, edits, true);
+      return updateNativeDocument(bytes, screens, edits, { previous: prev.document, changes: touched }).catch(
+        (e) => refuse(e instanceof Error ? e.message : '请复核更改过的原稿实例', 409),
+      );
+    };
     if (file && input.action !== 'capture' && input.action !== 'native' && input.action !== 'restore')
       refuse('Use the live prototype page');
     if (input.action === 'capture' && typeof file === 'string' && !prev) {
@@ -341,26 +445,111 @@ export function figStore(db: Database.Database, project: string, requirement: st
       const source_digest = createHash('sha256')
         .update(title + '\n' + markdown)
         .digest('hex');
-      const screens = composeScreens(markdown, title);
-      apply(screens, edits, true);
+      let screens: FigScreen[];
+      try {
+        const original = await openSketchSource();
+        screens = composeScreens(markdown, title);
+        await assembleFromSource(original, screens);
+        await prepareDraft(screens);
+      } catch (error) {
+        refuse(error instanceof Error ? error.message : '无法解析组件库', 422);
+      }
       next = {
         revision,
         created_at: Date.now(),
         source: input.source,
         source_digest,
         title,
-        document: await encode(screens),
-        overrides: JSON.stringify(edits),
+        document: await rebuild(screens),
+        overrides: JSON.stringify(touched.length ? { edits, touched, native: true } : edits),
+      };
+    } else if (input.action === 'upgrade' && prev) {
+      if (input.libraryRevision !== libraryRevision) refuse('组件库已更新，请重新加载', 409);
+      const screens = await projectScreens(prev.document, !!native);
+      const status = libraryStatus(screens);
+      if (status.incompatible.length) refuse('请先处理组件或属性变更 ' + status.incompatible.join(', '), 409);
+      if (status.current === libraryRevision) refuse('当前已是最新组件库', 409);
+      const migrated = planUpgrade(screens).screens;
+      // Native edits do not have an override journal. Preserve their appearance.
+      try {
+        const original = await openSketchSource();
+        // Revalidate the current references on upgrade. Do not overwrite
+        // designer-edited text or geometry with the suggested defaults.
+        const checked = structuredClone(migrated);
+        await assembleFromSource(original, checked);
+        for (const s of checked) {
+          const existing = migrated.find((page) => page.id === s.id);
+          if (existing) existing.scene = s.scene!;
+          else if (s.scene?.state) migrated.push(s);
+          else throw Error('找不到对应的原稿页面');
+        }
+        if (!native) await prepareDraft(migrated);
+      } catch (error) {
+        refuse(error instanceof Error ? error.message : '无法核对原稿', 422);
+      }
+      next = {
+        ...prev,
+        revision,
+        created_at: Date.now(),
+        document: await rebuild(migrated),
+        overrides: JSON.stringify(touched.length ? { edits, touched, native: true } : edits),
       };
     } else if (input.action === 'restore' && Number.isSafeInteger(input.revision)) {
       const old = row(input.revision);
       if (!old) refuse('Version not found', 404);
       next = { ...old, revision, created_at: Date.now() };
-    } else if ((input.action === 'edit' || input.action === 'native') && prev) {
-      const screens = await (file || native ? readNative : decode)(prev.document);
+    } else if (
+      (input.action === 'edit' || input.action === 'native' || input.action === 'component') &&
+      prev
+    ) {
+      const screens = await projectScreens(prev.document, !!(file || native));
+      const linked = isSketch(screens);
+      let retained = touched;
       let document: Buffer | undefined;
       let changes: FigChange[];
-      if (input.action === 'native') {
+      if (input.action === 'component') {
+        const nodes = screens.flatMap((s) => s.elements);
+        const node = nodes.find((n) => n.id === input.id);
+        if (!node?.component || (node.kind === 'panel' && !linked)) refuse('请选择可派生控件');
+        let edit = edits.find((e) => e.id === node.id);
+        if (!edit) {
+          edit = { id: node.id, attributes: {} };
+          edits.push(edit);
+        }
+        if (input.operation === 'derive') {
+          if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 64)
+            refuse('请输入组件名称');
+          if (nodes.some((n) => !n.masterId && n.id !== node.id && n.variant === input.name!.trim()))
+            refuse('组件名称重复');
+          edit.variant = input.name.trim();
+          if (node.masterId)
+            for (const key of inherited) Object.assign(edit.attributes, { [key]: node[key] });
+          delete node.masterId;
+          delete edit.masterId;
+        } else if (input.operation === 'attach' || input.operation === 'reset') {
+          const master = nodes.find(
+            (n) => n.id === (input.operation === 'reset' ? node.masterId : input.masterId),
+          );
+          if (
+            !master?.variant ||
+            master.masterId ||
+            master.id === node.id ||
+            !sameMaster(master, node) ||
+            nodes.some((n) => n.masterId === node.id)
+          )
+            refuse('请选择同类型的母组件，不能循环引用');
+          edit.masterId = master.id;
+          edit.variant = master.variant;
+          for (const key of inherited) delete edit.attributes[key];
+        } else if (input.operation === 'detach') {
+          if (nodes.some((n) => n.masterId === node.id)) refuse('请先解除实例关联');
+          delete edit.masterId;
+          delete node.masterId;
+          edit.variant = '';
+          for (const key of inherited) Object.assign(edit.attributes, { [key]: node[key] });
+        } else refuse('未知组件操作');
+        changes = [];
+      } else if (input.action === 'native') {
         if (
           typeof input.fileBase64 !== 'string' ||
           input.fileBase64.length > 3900000 ||
@@ -370,12 +559,21 @@ export function figStore(db: Database.Database, project: string, requirement: st
         document = Buffer.from(input.fileBase64, 'base64');
         const incoming = await readNative(document).catch(() => refuse('无法解析 OpenPencil FIG 文件'));
         changes = differences(screens, incoming);
+        if (linked) {
+          retained = await recordNativeChanges(prev.document, document, touched).catch((e) =>
+            refuse(e instanceof Error ? e.message : '无法核对实例修改'),
+          );
+        }
+        reopened = incoming;
       } else {
-        if (native) refuse('请在 OpenPencil 中编辑此版本');
+        if (native && !linked) refuse('请在 OpenPencil 中编辑此版本');
         changes = input.changes;
         if (!Array.isArray(changes) || !changes.length || changes.length > 500)
           refuse('Expected 1–500 layer changes');
       }
+      if (changes.some((c) => c?.masterId !== undefined)) refuse('Use component operations');
+      if (linked && input.action === 'edit' && changes.some((c) => c.variant !== undefined))
+        refuse('请使用项目组件管理进行派生');
       apply(screens, changes, false);
       for (const change of changes) {
         let item = edits.find((c) => c.id === change.id);
@@ -386,16 +584,34 @@ export function figStore(db: Database.Database, project: string, requirement: st
         Object.assign(item.attributes, change.attributes);
         if (change.variant !== undefined) item.variant = change.variant;
       }
+      if (input.action === 'component' || (edits.some((e) => e.masterId) && (!linked || !document))) {
+        apply(screens, edits, true);
+        document = undefined;
+        reopened = undefined;
+      }
+      if (!document && !file && screens.some((s) => s.libraryRevision !== libraryRevision))
+        refuse('请先确认组件库升级，再编辑设计稿', 409);
+      if (!document && linked) {
+        const resetId =
+          input.action === 'component' && (input.operation === 'reset' || input.operation === 'attach')
+            ? input.id
+            : undefined;
+        document = await updateNativeDocument(prev.document, screens, edits, undefined, resetId).catch((e) =>
+          refuse(e instanceof Error ? e.message : '无法保存项目组件'),
+        );
+      }
       next = {
         ...prev,
         revision,
         created_at: Date.now(),
         document: document ?? (await encode(screens)),
-        overrides: file ? '[]' : JSON.stringify(document ? { edits, native: true } : edits),
+        overrides: file
+          ? '[]'
+          : JSON.stringify(document ? { edits, native: true, touched: retained } : edits),
       };
     } else return refuse('Invalid operation or missing document');
     // Read the new archive before the CAS. Do not publish a broken generation.
-    const result = await view(next);
+    const result = await view(next, reopened);
     db.transaction(() => {
       check(row());
       db.prepare(
@@ -414,5 +630,5 @@ export function figStore(db: Database.Database, project: string, requirement: st
     })();
     return { ...result, history: [revision, ...result.history].slice(0, 50) };
   }
-  return { read, save };
+  return { read, save, currentRevision };
 }

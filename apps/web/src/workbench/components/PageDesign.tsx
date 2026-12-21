@@ -29,6 +29,7 @@ export function PageDesign({ options, file, projectId, geometry, isZh }: Props) 
     encodeURIComponent(file);
   const [inspect, setInspect] = useState(false);
   const [doc, setDoc] = useState<FigPrototype>();
+  const [editorUrl, setEditorUrl] = useState<string | null>();
   const [error, setError] = useState('');
   const { ready, connection, capture, project } = geometry;
   const { editing, close } = options;
@@ -54,17 +55,20 @@ export function PageDesign({ options, file, projectId, geometry, isZh }: Props) 
       });
       const json = await res.json();
       if (!res.ok) throw Error(json.error?.message || res.statusText);
-      return (json as FigResponse).document;
+      return json as FigResponse;
     }
     async function run() {
-      if (editing && !process.env.NEXT_PUBLIC_OPENPENCIL_URL) throw Error('未配置自托管 OpenPencil');
-      let version = await request();
+      const result = await request();
       if (signal.aborted) return;
+      let version = result.document;
+      setEditorUrl(result.editorUrl);
       if (editing) {
+        if (result.editorUrl === null) throw Error('OpenPencil 地址无效，请检查部署中的 OD_OPENPENCIL_URL');
+        if (!result.editorUrl && !process.env.NEXT_PUBLIC_OPENPENCIL_URL) throw Error('未配置自托管 OpenPencil');
         const snapshot = await capture();
         if (snapshot.file !== file.split('/').pop())
           throw Error('预览已跳转，请在工作台选中当前页面后再设计');
-        if (!version) version = await request({ action: 'capture', expected: 0, screen: snapshot.screen });
+        if (!version) version = (await request({ action: 'capture', expected: 0, screen: snapshot.screen })).document;
       }
       if (version && !signal.aborted) {
         setDoc(version);
@@ -72,7 +76,7 @@ export function PageDesign({ options, file, projectId, geometry, isZh }: Props) 
       }
     }
     void run().catch((e) => {
-      if (!signal.aborted) setError(String(e));
+      if (!signal.aborted) setError(e instanceof Error ? e.message : String(e));
     });
     return () => controller.abort();
   }, [ready, connection, editing, url, file, capture, project]);
@@ -98,6 +102,7 @@ export function PageDesign({ options, file, projectId, geometry, isZh }: Props) 
         url={url}
         headers={options.headers}
         initial={doc}
+        editorUrl={editorUrl}
         screen={file}
         onSaved={(next) => {
           if (next.document) {

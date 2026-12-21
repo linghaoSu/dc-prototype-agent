@@ -16,7 +16,10 @@ export interface WorkbenchDropdownProps {
   placeholder?: string;
   className?: string;
   size?: 'sm' | 'md';
-  align?: 'left' | 'right';
+  align?: 'left' | 'right' | 'auto';
+  triggerProps?: Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, 'style' | 'aria-required'> & {
+    'data-layer'?: string;
+  };
   disabled?: boolean;
 }
 
@@ -34,6 +37,7 @@ export const WorkbenchDropdown: React.FC<WorkbenchDropdownProps> = ({
   className,
   size = 'md',
   align = 'left',
+  triggerProps,
   disabled = false,
 }) => {
   const [open, setOpen] = useState(false);
@@ -75,6 +79,38 @@ export const WorkbenchDropdown: React.FC<WorkbenchDropdownProps> = ({
   useEffect(() => {
     if (open) optionRefs.current[highlightedIndex]?.focus();
   }, [highlightedIndex, open]);
+
+  // The preview may be scaled, with controls against either edge of the frame.
+  // Measure the open list in viewport coordinates, including ancestor transforms.
+  React.useLayoutEffect(() => {
+    if (!open || align !== 'auto') return;
+    const anchor = triggerRef.current;
+    const menu = rootRef.current?.querySelector<HTMLElement>('[role="listbox"]');
+    if (!anchor || !menu) return;
+    const frame = anchor.closest('[data-dropdown-boundary]');
+    const adjust = () => {
+      const rect = anchor.getBoundingClientRect();
+      const size = menu.getBoundingClientRect();
+      const box = frame?.getBoundingClientRect();
+      const below = Math.min(window.innerHeight, box?.bottom ?? Infinity) - rect.bottom;
+      const before = rect.top - Math.max(0, box?.top ?? 0);
+      const left = rect.right - Math.max(0, box?.left ?? 0);
+      const after = Math.min(window.innerWidth, box?.right ?? Infinity) - rect.left;
+      const above = below < size.height && before > below;
+      const right = after < size.width && left > after;
+      menu.style.top = above ? 'auto' : '100%';
+      menu.style.bottom = above ? '100%' : 'auto';
+      menu.style.left = right ? 'auto' : '0';
+      menu.style.right = right ? '0' : 'auto';
+    };
+    adjust();
+    window.addEventListener('resize', adjust);
+    window.addEventListener('scroll', adjust, true);
+    return () => {
+      window.removeEventListener('resize', adjust);
+      window.removeEventListener('scroll', adjust, true);
+    };
+  }, [align, open]);
 
   const openMenu = () => {
     if (disabled || options.length === 0) return;
@@ -141,6 +177,7 @@ export const WorkbenchDropdown: React.FC<WorkbenchDropdownProps> = ({
     >
       <button
         ref={triggerRef}
+        {...triggerProps}
         type="button"
         className={`wb-dropdown-trigger ${size === 'sm' ? 'wb-dropdown-trigger--sm' : ''} ${
           open ? 'is-open' : ''

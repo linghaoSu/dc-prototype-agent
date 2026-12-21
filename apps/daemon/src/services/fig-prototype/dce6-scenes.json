@@ -1,0 +1,1639 @@
+[
+  {
+    "scene": "服务管理",
+    "name": "模型服务列表",
+    "board": "7BA05911-C4FC-4C3C-99F0-ACB05429ACF1",
+    "terms": [
+      "模型服务卡片",
+      "服务列表"
+    ],
+    "designKeys": [
+      "core/button",
+      "core/header",
+      "core/input",
+      "core/pagination",
+      "core/select"
+    ],
+    "components": [
+      {
+        "name": "服务卡片",
+        "symbolID": "BE021CA2-43FB-5151-86E4-92EDB771FBAA",
+        "designKeys": [],
+        "width": 1010,
+        "height": 206,
+        "slots": [
+          [
+            0,
+            0,
+            1010,
+            206
+          ],
+          [
+            606,
+            91,
+            384,
+            66
+          ],
+          [
+            593,
+            74,
+            1,
+            100
+          ],
+          [
+            20,
+            60,
+            558,
+            128
+          ],
+          [
+            0,
+            0,
+            1010,
+            42
+          ]
+        ]
+      }
+    ],
+    "width": 1280,
+    "height": 1470
+  },
+  {
+    "scene": "服务管理",
+    "name": "服务拓扑",
+    "board": "A91EB395-E53E-49A6-9602-98E79CF84CFE",
+    "terms": [
+      "模型服务详情",
+      "拓扑与配置",
+      "服务拓扑"
+    ],
+    "designKeys": [
+      "core/icon"
+    ],
+    "components": [
+      {
+        "name": "服务角色拓扑",
+        "symbolID": "27569381-8A0B-504E-986B-BBB3EB948E21",
+        "designKeys": [],
+        "width": 1010,
+        "height": 374,
+        "slots": [
+          [
+            0,
+            278,
+            1010,
+            96
+          ],
+          [
+            0,
+            54,
+            1010,
+            96
+          ],
+          [
+            0,
+            166,
+            1010,
+            96
+          ],
+          [
+            0,
+            0,
+            1010,
+            38
+          ]
+        ]
+      }
+    ],
+    "width": 1280,
+    "height": 800
+  },
+  {
+    "scene": "服务管理",
+    "name": "服务配置",
+    "board": "9BDBB73D-F49F-4B2E-A3BD-E4EF075981D3",
+    "terms": [
+      "拓扑与配置",
+      "模型服务配置",
+      "模型服务详情"
+    ],
+    "designKeys": [
+      "core/icon"
+    ],
+    "components": [
+      {
+        "name": "服务配置摘要",
+        "symbolID": "7D5A119A-F9CA-5762-B45E-899C11964EC8",
+        "designKeys": [],
+        "width": 1010,
+        "height": 208,
+        "slots": [
+          [
+            0,
+            0,
+            1010,
+            96
+          ],
+          [
+            0,
+            112,
+            1010,
+            96
+          ]
+        ]
+      }
+    ],
+    "width": 1280,
+    "height": 800
+  },
+  {
+    "scene": "服务管理",
+    "name": "资源列表",
+    "board": "41BE9B3A-D3AF-490A-8F42-C519FBDF7C79",
+    "terms": [
+      "资源列表"
+    ],
+    "designKeys": [
+      "core/button",
+      "core/icon",
+      "core/input",
+      "core/select",
+      "core/text-button"
+    ],
+    "components": [
+      {
+        "name": "资源列表",
+        "symbolID": "4D8612AF-D5BB-5FA1-8BCC-AFB27458A471",
+        "designKeys": [
+          "core/text-button"
+        ],
+        "width": 1010,
+        "height": 340,
+        "slots": [
+          [
+            0,
+            0,
+            1010,
+            340
+          ],
+          [
+            0,
+            295,
+            1010,
+            45
+          ],
+          [
+            0,
+            250,
+            1010,
+            45
+          ],
+          [
+            0,
+            205,
+            1010,
+            45
+          ],
+          [
+            0,
+            160,
+            1010,
+            45
+          ],
+          [
+            0,
+            115,
+            1010,
+            45
+          ],
+          [
+            0,
+            70,
+            1010,
+            45
+          ],
+          [
+            0,
+            40,
+            1010,
+            30
+          ],
+          [
+            12,
+            10,
+            136,
+            20
+          ]
+        ]
+      }
+    ],
+    "width": 1280,
+    "height": 1230
+  },
+  {
+    "scene": "服务管理",
+    "name": "资源详情",
+    "board": "6398B6BA-C9CD-416E-A6A1-8784F04A2927",
+    "terms": [
+      "资源详情"
+    ],
+    "designKeys": [
+      "core/nav",
+      "core/card",
+      "core/header"
+    ],
+    "components": [
+      {
+        "name": "基本信息",
+        "symbolID": "E3C50C9A-3D3B-42C8-95CA-3756A01595FE",
+        "designKeys": [
+          "core/card"
+        ],
+        "width": 1010,
+        "height": 160,
+        "slots": [
+          [
+            0,
+            32,
+            1010,
+            128
+          ],
+          [
+            260,
+            106,
+            200,
+            44
+          ],
+          [
+            16,
+            106,
+            200,
+            44
+          ],
+          [
+            260,
+            42,
+            157,
+            44
+          ],
+          [
+            504,
+            106,
+            200,
+            44
+          ],
+          [
+            504,
+            42,
+            157,
+            44
+          ],
+          [
+            505,
+            42,
+            92,
+            20
+          ],
+          [
+            748,
+            106,
+            200,
+            44
+          ],
+          [
+            748,
+            42,
+            157,
+            44
+          ],
+          [
+            4,
+            0,
+            298,
+            20
+          ]
+        ]
+      }
+    ],
+    "width": 1280,
+    "height": 800
+  },
+  {
+    "scene": "服务管理",
+    "name": "服务监控",
+    "board": "D3ADDE31-BF75-4691-A670-F5A30824DE52",
+    "terms": [
+      "运行监控",
+      "服务观测"
+    ],
+    "designKeys": [
+      "core/header",
+      "core/select"
+    ],
+    "components": [
+      {
+        "name": "监控指标组",
+        "symbolID": "E08476B0-BFC1-55FA-A556-3D5450E2D3D1",
+        "designKeys": [
+          "core/select"
+        ],
+        "width": 1010,
+        "height": 347,
+        "slots": [
+          [
+            0,
+            0,
+            1010,
+            498
+          ],
+          [
+            0,
+            54,
+            1010,
+            444
+          ],
+          [
+            0,
+            0,
+            1010,
+            54
+          ]
+        ]
+      }
+    ],
+    "width": 1280,
+    "height": 700
+  },
+  {
+    "scene": "服务管理",
+    "name": "服务历史版本",
+    "board": "23ADE4D9-2D16-4E63-AD8D-CE7B1BC56FF0",
+    "terms": [
+      "历史版本"
+    ],
+    "designKeys": [
+      "core/button",
+      "core/icon",
+      "core/input",
+      "core/text-button"
+    ],
+    "components": [
+      {
+        "name": "历史版本行",
+        "symbolID": "6FCBBCDF-7B6D-5C99-9B9A-1F9EC3528317",
+        "designKeys": [
+          "core/text-button"
+        ],
+        "width": 1010,
+        "height": 45,
+        "slots": [
+          [
+            0,
+            0,
+            1010,
+            45
+          ],
+          [
+            2,
+            0,
+            268,
+            45
+          ],
+          [
+            270,
+            0,
+            270,
+            45
+          ],
+          [
+            810,
+            0,
+            200,
+            45
+          ],
+          [
+            540,
+            0,
+            270,
+            45
+          ]
+        ]
+      }
+    ],
+    "width": 1280,
+    "height": 800
+  },
+  {
+    "scene": "服务管理",
+    "name": "同步恢复",
+    "board": "B45745C2-545D-45A1-BCC9-E4EDD72BBA7A",
+    "terms": [
+      "同步恢复",
+      "sync 恢复"
+    ],
+    "designKeys": [
+      "core/button",
+      "core/dialog",
+      "core/input"
+    ],
+    "components": [
+      {
+        "name": "变更对比",
+        "symbolID": "889F36AF-8963-5EDA-AFAA-CBABDE95A98D",
+        "designKeys": [],
+        "width": 1060,
+        "height": 542,
+        "slots": [
+          [
+            0,
+            0,
+            1060,
+            40
+          ],
+          [
+            0,
+            39,
+            1060,
+            503
+          ],
+          [
+            20,
+            80,
+            1020,
+            442
+          ],
+          [
+            20,
+            52,
+            72,
+            20
+          ],
+          [
+            516,
+            52,
+            72,
+            20
+          ]
+        ]
+      },
+      {
+        "name": "同步目标选择",
+        "symbolID": "8B2F65A6-7F09-5C05-BB4A-CA53DFD1CF08",
+        "designKeys": [
+          "core/input"
+        ],
+        "width": 240,
+        "height": 789,
+        "slots": [
+          [
+            0,
+            737,
+            240,
+            52
+          ],
+          [
+            0,
+            673,
+            240,
+            64
+          ],
+          [
+            0,
+            609,
+            240,
+            64
+          ],
+          [
+            0,
+            545,
+            240,
+            64
+          ],
+          [
+            0,
+            481,
+            240,
+            64
+          ],
+          [
+            0,
+            417,
+            240,
+            64
+          ],
+          [
+            0,
+            353,
+            240,
+            64
+          ],
+          [
+            0,
+            289,
+            240,
+            64
+          ],
+          [
+            0,
+            225,
+            240,
+            64
+          ],
+          [
+            0,
+            161,
+            240,
+            64
+          ],
+          [
+            0,
+            97,
+            240,
+            64
+          ],
+          [
+            0,
+            47,
+            240,
+            50
+          ],
+          [
+            0,
+            0,
+            240,
+            46
+          ],
+          [
+            0,
+            0,
+            240,
+            789
+          ]
+        ]
+      }
+    ],
+    "width": 1380,
+    "height": 990
+  },
+  {
+    "scene": "模型部署",
+    "name": "优选模板部署",
+    "board": "A838C744-A36C-40D0-B9D0-D0C38ED65674",
+    "terms": [
+      "优选模板",
+      "新建部署",
+      "带参部署"
+    ],
+    "designKeys": [
+      "core/action-icon",
+      "core/button",
+      "core/checkbox",
+      "core/input",
+      "core/select",
+      "core/switch",
+      "core/tag",
+      "core/text-button"
+    ],
+    "components": [
+      {
+        "name": "部署资源配置",
+        "symbolID": "453FC582-9AE5-5FD7-90ED-A73E98E82327",
+        "designKeys": [
+          "core/checkbox",
+          "core/input",
+          "core/select",
+          "core/switch",
+          "core/tag"
+        ],
+        "width": 1190,
+        "height": 1064,
+        "slots": [
+          [
+            0,
+            924,
+            1130,
+            190
+          ],
+          [
+            0,
+            98,
+            890,
+            776
+          ],
+          [
+            0,
+            40,
+            1190,
+            38
+          ],
+          [
+            0,
+            0,
+            56,
+            20
+          ]
+        ]
+      },
+      {
+        "name": "推理模式",
+        "symbolID": "9F877ED1-5AEF-5587-A863-19CEBD04EC46",
+        "designKeys": [
+          "core/input",
+          "core/text-button"
+        ],
+        "width": 700,
+        "height": 214,
+        "slots": [
+          [
+            180,
+            130,
+            520,
+            84
+          ],
+          [
+            0,
+            90,
+            440,
+            50
+          ],
+          [
+            0,
+            40,
+            440,
+            50
+          ],
+          [
+            0,
+            0,
+            56,
+            20
+          ]
+        ]
+      },
+      {
+        "name": "模型配置",
+        "symbolID": "B652EC9B-B1FD-5CA8-BC46-303D2B283599",
+        "designKeys": [
+          "core/action-icon",
+          "core/input",
+          "core/select"
+        ],
+        "width": 530,
+        "height": 390,
+        "slots": [
+          [
+            0,
+            340,
+            530,
+            50
+          ],
+          [
+            0,
+            290,
+            530,
+            50
+          ],
+          [
+            448,
+            240,
+            30,
+            30
+          ],
+          [
+            0,
+            240,
+            440,
+            50
+          ],
+          [
+            0,
+            140,
+            440,
+            50
+          ],
+          [
+            0,
+            190,
+            440,
+            50
+          ],
+          [
+            0,
+            40,
+            440,
+            50
+          ],
+          [
+            0,
+            90,
+            440,
+            50
+          ],
+          [
+            0,
+            0,
+            56,
+            20
+          ]
+        ]
+      },
+      {
+        "name": "部署基本信息",
+        "symbolID": "C098B1F7-C1B6-5030-9A4C-E99AE1E97148",
+        "designKeys": [
+          "core/button",
+          "core/input",
+          "core/select"
+        ],
+        "width": 1180,
+        "height": 752,
+        "slots": [
+          [
+            0,
+            702,
+            440,
+            50
+          ],
+          [
+            0,
+            652,
+            440,
+            50
+          ],
+          [
+            0,
+            116,
+            1180,
+            516
+          ],
+          [
+            0,
+            40,
+            890,
+            56
+          ],
+          [
+            0,
+            0,
+            56,
+            20
+          ],
+          [
+            640,
+            321,
+            20,
+            20
+          ],
+          [
+            539,
+            376,
+            273,
+            51
+          ]
+        ]
+      }
+    ],
+    "width": 1480,
+    "height": 2780
+  },
+  {
+    "scene": "模型部署",
+    "name": "通用模板部署",
+    "board": "2A5E09B6-2A77-431D-9696-54FDF26C32BF",
+    "terms": [
+      "通用模板",
+      "新建部署",
+      "更新服务",
+      "带参部署"
+    ],
+    "designKeys": [
+      "core/action-icon",
+      "core/button",
+      "core/checkbox",
+      "core/input",
+      "core/radio",
+      "core/select",
+      "core/switch",
+      "core/tag",
+      "core/text-button"
+    ],
+    "components": [],
+    "width": 1480,
+    "height": 4430
+  },
+  {
+    "scene": "模型部署",
+    "name": "部署 YAML 预览",
+    "board": "09C5D082-A7B8-4CC0-9C51-10F4F5F5EB00",
+    "terms": [
+      "yaml",
+      "部署预览"
+    ],
+    "designKeys": [
+      "core/button",
+      "core/dialog",
+      "core/input",
+      "core/select"
+    ],
+    "components": [
+      {
+        "name": "YAML 预览",
+        "symbolID": "67269434-18C6-59D2-A30F-A1848EDA6569",
+        "designKeys": [
+          "core/button",
+          "core/dialog"
+        ],
+        "width": 600,
+        "height": 549,
+        "slots": [
+          [
+            0,
+            0,
+            600,
+            600
+          ],
+          [
+            0,
+            46,
+            600,
+            450
+          ]
+        ]
+      }
+    ],
+    "width": 1480,
+    "height": 850
+  },
+  {
+    "scene": "模型部署",
+    "name": "服务扩缩容",
+    "board": "709F0D6C-E830-4F1F-AF21-925E8E7B8B71",
+    "scale": {
+      "service": "A91EB395-E53E-49A6-9602-98E79CF84CFE",
+      "dialog": "30FC0D22-80EF-418E-85BD-0283FE186D07"
+    },
+    "terms": [
+      "扩缩容"
+    ],
+    "designKeys": [
+      "core/dialog",
+      "core/button",
+      "core/icon"
+    ],
+    "components": [],
+    "width": 1280,
+    "height": 800
+  },
+  {
+    "scene": "部署模板",
+    "name": "部署模板库",
+    "board": "140E1CA6-656E-414E-A8FF-7189E6BCA992",
+    "terms": [
+      "模板列表",
+      "部署模板库"
+    ],
+    "designKeys": [
+      "core/action-icon",
+      "core/button",
+      "core/header",
+      "core/input",
+      "core/tooltip"
+    ],
+    "components": [
+      {
+        "name": "模板筛选区",
+        "symbolID": "6F097093-8B44-519D-8F34-6C596A540556",
+        "designKeys": [
+          "core/button"
+        ],
+        "width": 210,
+        "height": 376,
+        "slots": [
+          [
+            0,
+            50,
+            210,
+            404
+          ],
+          [
+            0,
+            0,
+            210,
+            30
+          ],
+          [
+            0,
+            19,
+            210,
+            25
+          ]
+        ]
+      },
+      {
+        "name": "模板工具栏",
+        "symbolID": "B5C607B4-169A-5936-B250-8ECEC8F1A365",
+        "designKeys": [
+          "core/button",
+          "core/input"
+        ],
+        "width": 1410,
+        "height": 54,
+        "slots": [
+          [
+            0,
+            0,
+            1410,
+            54
+          ],
+          [
+            1272,
+            12,
+            126,
+            30
+          ],
+          [
+            1180,
+            12,
+            98,
+            30
+          ],
+          [
+            115,
+            12,
+            350,
+            30
+          ],
+          [
+            12,
+            12,
+            91,
+            30
+          ]
+        ]
+      }
+    ],
+    "width": 1680,
+    "height": 920
+  },
+  {
+    "scene": "部署模板",
+    "name": "导入模板 · YAML",
+    "board": "E9EB9EEB-A222-4A5F-8E3B-DBB21300E691",
+    "terms": [
+      "导入模板"
+    ],
+    "designKeys": [
+      "core/button"
+    ],
+    "components": [
+      {
+        "name": "模板导入步骤",
+        "symbolID": "AC417C60-0F68-5A78-A940-53708FFB7586",
+        "designKeys": [],
+        "width": 1030,
+        "height": 86,
+        "slots": [
+          [
+            0,
+            0,
+            1030,
+            86
+          ],
+          [
+            620,
+            20,
+            160,
+            50
+          ],
+          [
+            270,
+            20,
+            160,
+            50
+          ],
+          [
+            440,
+            20,
+            160,
+            50
+          ]
+        ]
+      }
+    ],
+    "width": 1280,
+    "height": 820
+  },
+  {
+    "scene": "部署模板",
+    "name": "导入模板 · 基本信息",
+    "board": "8976E0EC-3D21-41B7-A594-6B280C900A48",
+    "terms": [
+      "导入模板",
+      "模板详情",
+      "编辑模板",
+      "导出模板"
+    ],
+    "designKeys": [
+      "core/button",
+      "core/input"
+    ],
+    "components": [
+      {
+        "name": "模板信息",
+        "symbolID": "AADD2DBD-0AD1-5EA8-A77D-5D2601C4979B",
+        "designKeys": [
+          "core/input"
+        ],
+        "width": 880,
+        "height": 600,
+        "slots": [
+          [
+            0,
+            170,
+            350,
+            50
+          ],
+          [
+            0,
+            50,
+            710,
+            120
+          ],
+          [
+            0,
+            0,
+            440,
+            50
+          ]
+        ]
+      }
+    ],
+    "width": 1280,
+    "height": 820
+  },
+  {
+    "scene": "模型测试",
+    "name": "服务测试任务",
+    "board": "1AEBD900-9090-42B0-870C-345EA13A6067",
+    "terms": [
+      "服务测试任务"
+    ],
+    "designKeys": [
+      "core/button",
+      "core/icon",
+      "core/input",
+      "core/select"
+    ],
+    "components": [],
+    "width": 1280,
+    "height": 700
+  },
+  {
+    "scene": "模型测试",
+    "name": "模型测试列表",
+    "board": "E968C457-F141-4A59-8042-B63FB5DB8B24",
+    "terms": [
+      "模型测试列表"
+    ],
+    "designKeys": [
+      "core/button",
+      "core/header",
+      "core/input",
+      "core/select"
+    ],
+    "components": [
+      {
+        "name": "测试任务列表",
+        "symbolID": "6AA3A99F-69BC-5C91-B9BD-0BA90621A591",
+        "designKeys": [
+          "core/button",
+          "core/input",
+          "core/select"
+        ],
+        "width": 1310,
+        "height": 347,
+        "slots": [
+          [
+            0,
+            0,
+            1310,
+            347
+          ],
+          [
+            0,
+            309,
+            1310,
+            38
+          ],
+          [
+            0,
+            264,
+            1310,
+            45
+          ],
+          [
+            0,
+            219,
+            1310,
+            45
+          ],
+          [
+            0,
+            174,
+            1310,
+            45
+          ],
+          [
+            0,
+            129,
+            1310,
+            45
+          ],
+          [
+            0,
+            84,
+            1310,
+            45
+          ],
+          [
+            0,
+            54,
+            1310,
+            30
+          ],
+          [
+            0,
+            0,
+            1310,
+            54
+          ]
+        ]
+      }
+    ],
+    "width": 1580,
+    "height": 700
+  },
+  {
+    "scene": "模型测试",
+    "name": "重试测试项",
+    "board": "C9295800-5CD5-4C9D-AA63-E2733983A14C",
+    "terms": [
+      "重试",
+      "重新执行"
+    ],
+    "designKeys": [
+      "core/button",
+      "core/header",
+      "core/input",
+      "core/select"
+    ],
+    "components": [
+      {
+        "name": "重试方式选择",
+        "symbolID": "468386A3-F69D-5FFF-B544-49DEB2996AFC",
+        "designKeys": [
+          "core/button"
+        ],
+        "width": 600,
+        "height": 372,
+        "slots": [
+          [
+            0,
+            0,
+            600,
+            302
+          ],
+          [
+            20,
+            98,
+            560,
+            60
+          ],
+          [
+            20,
+            168,
+            560,
+            60
+          ]
+        ]
+      }
+    ],
+    "width": 1280,
+    "height": 700
+  },
+  {
+    "scene": "模型测试",
+    "name": "删除测试确认",
+    "board": "ECE503DE-D42B-44D8-89B9-BFCECB98B944",
+    "terms": [
+      "删除测试",
+      "删除任务"
+    ],
+    "designKeys": [
+      "core/button",
+      "core/header",
+      "core/input",
+      "core/select"
+    ],
+    "components": [
+      {
+        "name": "任务删除确认",
+        "symbolID": "4AAD4649-CC20-5014-A038-21BCBC2377E8",
+        "designKeys": [
+          "core/button"
+        ],
+        "width": 600,
+        "height": 372,
+        "slots": [
+          [
+            0,
+            0,
+            600,
+            253
+          ],
+          [
+            0,
+            128,
+            600,
+            125
+          ],
+          [
+            20,
+            68,
+            560,
+            40
+          ]
+        ]
+      }
+    ],
+    "width": 1280,
+    "height": 700
+  },
+  {
+    "scene": "模型测试",
+    "name": "服务测试详情",
+    "board": "6F76B7FF-F307-417C-B6E4-E46009C15A5B",
+    "terms": [
+      "服务测试详情"
+    ],
+    "designKeys": [
+      "core/button",
+      "core/dialog",
+      "core/icon",
+      "core/input",
+      "core/select"
+    ],
+    "components": [],
+    "width": 1280,
+    "height": 1600
+  },
+  {
+    "scene": "模型测试",
+    "name": "测试任务详情",
+    "board": "1973A489-8E0F-46FC-B989-BF84A915B080",
+    "terms": [
+      "测试任务详情",
+      "模型测试详情"
+    ],
+    "designKeys": [
+      "core/button",
+      "core/icon"
+    ],
+    "components": [
+      {
+        "name": "测试结果总览",
+        "symbolID": "C28D6546-2736-5D34-9D0E-6CAEB098D214",
+        "designKeys": [],
+        "width": 1010,
+        "height": 1436,
+        "slots": [
+          [
+            0,
+            1130,
+            1010,
+            306
+          ],
+          [
+            0,
+            475,
+            1010,
+            639
+          ],
+          [
+            0,
+            352,
+            1010,
+            107
+          ],
+          [
+            687,
+            224,
+            323,
+            112
+          ],
+          [
+            343,
+            224,
+            323,
+            112
+          ],
+          [
+            0,
+            224,
+            323,
+            112
+          ],
+          [
+            0,
+            112,
+            1010,
+            96
+          ],
+          [
+            0,
+            0,
+            1010,
+            96
+          ]
+        ]
+      }
+    ],
+    "width": 1280,
+    "height": 1600
+  },
+  {
+    "scene": "模型测试",
+    "name": "测试报告",
+    "board": "D62F93EB-430B-4412-AC7E-048D9B0AE591",
+    "terms": [
+      "测试报告"
+    ],
+    "designKeys": [
+      "core/button",
+      "core/dialog",
+      "core/icon",
+      "core/input",
+      "core/select"
+    ],
+    "components": [],
+    "width": 1280,
+    "height": 1700
+  },
+  {
+    "scene": "模型测试",
+    "name": "下载测试报告",
+    "board": "0963C276-F8F7-401E-91E7-D91DB4D9835C",
+    "terms": [
+      "下载报告"
+    ],
+    "designKeys": [
+      "core/button",
+      "core/dialog"
+    ],
+    "components": [],
+    "width": 1280,
+    "height": 1730
+  },
+  {
+    "scene": "模型测试",
+    "name": "新建测试",
+    "board": "83CA0591-DEA9-42F4-B4B2-499D251210EE",
+    "terms": [
+      "新建测试",
+      "编辑测试配置"
+    ],
+    "designKeys": [
+      "core/button",
+      "core/checkbox",
+      "core/input",
+      "core/select"
+    ],
+    "components": [],
+    "width": 1280,
+    "height": 1720
+  },
+  {
+    "scene": "模型测试",
+    "name": "功能用例配置",
+    "board": "C7AC6B7E-7353-4170-8785-33FF8BD87619",
+    "terms": [
+      "功能用例",
+      "编辑测试配置",
+      "新建测试"
+    ],
+    "designKeys": [
+      "core/button",
+      "core/checkbox",
+      "core/input",
+      "core/select"
+    ],
+    "components": [
+      {
+        "name": "基础用例选择",
+        "symbolID": "649EAADD-0349-51F4-B62D-E2657B097FD3",
+        "designKeys": [],
+        "width": 800,
+        "height": 666,
+        "slots": [
+          [
+            0,
+            39,
+            800,
+            627
+          ],
+          [
+            0,
+            0,
+            800,
+            40
+          ],
+          [
+            720,
+            11,
+            60,
+            18
+          ],
+          [
+            20,
+            60,
+            372,
+            70
+          ],
+          [
+            408,
+            60,
+            372,
+            70
+          ],
+          [
+            408,
+            146,
+            372,
+            70
+          ],
+          [
+            20,
+            146,
+            372,
+            70
+          ],
+          [
+            20,
+            318,
+            372,
+            70
+          ],
+          [
+            408,
+            232,
+            372,
+            70
+          ],
+          [
+            20,
+            232,
+            372,
+            70
+          ],
+          [
+            20,
+            404,
+            372,
+            70
+          ],
+          [
+            408,
+            318,
+            372,
+            70
+          ],
+          [
+            20,
+            490,
+            372,
+            70
+          ],
+          [
+            408,
+            404,
+            372,
+            70
+          ],
+          [
+            20,
+            576,
+            372,
+            70
+          ],
+          [
+            408,
+            490,
+            372,
+            70
+          ],
+          [
+            408,
+            576,
+            372,
+            70
+          ]
+        ]
+      },
+      {
+        "name": "高级用例选择",
+        "symbolID": "363B60B5-F54A-59B9-B3CE-378BA6BA6D8B",
+        "designKeys": [],
+        "width": 800,
+        "height": 580,
+        "slots": [
+          [
+            0,
+            39,
+            800,
+            541
+          ],
+          [
+            0,
+            0,
+            800,
+            40
+          ],
+          [
+            727,
+            11,
+            53,
+            18
+          ],
+          [
+            20,
+            60,
+            372,
+            70
+          ],
+          [
+            408,
+            60,
+            372,
+            70
+          ],
+          [
+            408,
+            146,
+            372,
+            70
+          ],
+          [
+            20,
+            146,
+            372,
+            70
+          ],
+          [
+            408,
+            232,
+            372,
+            70
+          ],
+          [
+            20,
+            232,
+            372,
+            70
+          ],
+          [
+            408,
+            318,
+            372,
+            70
+          ],
+          [
+            20,
+            318,
+            372,
+            70
+          ],
+          [
+            20,
+            404,
+            372,
+            70
+          ],
+          [
+            408,
+            404,
+            372,
+            70
+          ],
+          [
+            20,
+            490,
+            372,
+            70
+          ]
+        ]
+      }
+    ],
+    "width": 1280,
+    "height": 1720
+  }
+]

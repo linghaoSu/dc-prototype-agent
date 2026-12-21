@@ -174,6 +174,8 @@ type SharedViewState = { requestedPage: string | undefined } & (
   { share: ShareLinkResolveResponse } | { error: WorkbenchShareError | null }
 );
 
+import FigStudio, { PublicFig } from './FigStudio';
+
 export function SharedWorkbenchView({ token }: { token: string }) {
   const [{ locale, theme }, setPrefs] = useState(loadPersistedWorkbenchPrefs);
   const [requestedPage, setRequestedPage] = useState<string>();
@@ -194,6 +196,31 @@ export function SharedWorkbenchView({ token }: { token: string }) {
   const loading = !result || requestedPage !== result.requestedPage;
   const share = result && 'share' in result ? result.share : null;
   const error = !loading && result && 'error' in result ? result.error : null;
+  useEffect(() => {
+    if (!share?.fig) return;
+    const controller = new AbortController();
+    let pending = false;
+    const timer = setInterval(() => {
+      if (pending) return;
+      pending = true;
+      void resolveWorkbenchShareLink(token, controller.signal, requestedPage, share).then(next => {
+        if (!controller.signal.aborted && next.fig?.revision !== share.fig?.revision)
+          setResult({requestedPage, share: next});
+      }, failure => {
+        if (!controller.signal.aborted) setResult({requestedPage, error: failure instanceof WorkbenchShareError ? failure : null});
+      }).finally(() => { pending = false; });
+    }, 10000);
+    return () => { clearInterval(timer); controller.abort(); };
+  }, [share, token, requestedPage]);
+  if (share?.fig && share.shareLink.reqId) {
+    const {revision, screens, source} = share.fig;
+    const Viewer = share.shareLink.access === 'team' ? FigStudio : PublicFig;
+    return <Viewer key={token + revision} project={share.project.id} req={share.shareLink.reqId}
+      review={String(revision)} shared={{linked:false, document:{
+        revision, screens, source, ...(share.fig.states ? {states: share.fig.states} : {}), title: share.project.name || 'FIG', createdAt: 0,
+        fileBase64:'', history:[], conflicts:[], sourceDigest:'',
+      }}} initialPage={share.shareLink.screenId ?? ''} />;
+  }
   const missingPage = error?.code === 'FILE_NOT_FOUND';
   const isTeamLink = share?.shareLink.access === 'team';
   const hasRequirement = Boolean(share?.status || share?.publicRequirement || share?.teamRequirement);

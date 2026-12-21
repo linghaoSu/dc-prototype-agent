@@ -26,3 +26,6 @@ story
 # Extracted role bundles (dependencies, text resources and runtime scripts) must survive all context exclusions.
 !.ci-bundles/
 !.ci-bundles/**
+
+apps/daemon/src/services/fig-prototype/dce6-symbols.json
+apps/daemon/src/services/fig-prototype/dce6-catalog.json

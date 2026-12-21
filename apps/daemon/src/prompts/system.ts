@@ -59,6 +59,7 @@ import {
   PROTOTYPE_FLOW_DECLARATION_FACT,
   PROTOTYPE_FLOW_DECLARATION_RULE,
   PROTOTYPE_PAGE_LINKING_FACT,
+  PROTOTYPE_DESIGN_SOURCE_RULE,
   PROTOTYPE_PAGE_LINKING_RULE,
   PROTOTYPE_SCRIPT_ROBUSTNESS_FACT,
   PROTOTYPE_SCRIPT_ROBUSTNESS_RULE,
@@ -1803,6 +1804,7 @@ function renderMetadataBlock(
       '- **cross-platform deliverable rule**: each selected target keeps the same product goal but MUST be delivered as its own product screen/file when more than one concrete target is selected. Use clear files such as `landing.html` (if enabled), `mobile-ios.html`, `mobile-android.html`, `tablet.html`, `desktop.html`, plus shared `css/` and `js/` when useful. `index.html` may be a launcher/overview that links to these files, but it must not be the only place where mobile/tablet/desktop designs live. Do not collapse cross-platform work into a single tabbed demo, selector UI, comparison board, platform map, or labelled documentation section inside one mock product page.',
     );
   }
+  if (metadata.kind === 'prototype') lines.push(PROTOTYPE_DESIGN_SOURCE_RULE);
   if (factsOnly && (metadata.kind === 'prototype' || metadata.kind === 'template' || metadata.kind === 'other')) {
     lines.push(
       '- **screen files**: each distinct user-facing screen ships as its own HTML file (`index.html` = launcher/overview when several exist) unless the user asks for a single page.',

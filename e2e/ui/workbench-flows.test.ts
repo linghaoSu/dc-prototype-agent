@@ -23,6 +23,7 @@ import type {
   WorkbenchPinResponse,
   WorkspaceDirectoryResponse,
 } from '@open-design/contracts';
+import { figBrief, hasSketch } from '@/playwright/fig-project';
 import { startFakeGitLab } from '@/collab-hub-core/fake-gitlab';
 import { activeArtifactPreviewFrame } from '@/playwright/artifact-preview';
 import { suppressWhatsNew } from '@/playwright/mock-factory';
@@ -214,7 +215,18 @@ clusterTest('persists Workbench settings and previews an imported project throug
           headers: teamHeaders,
           data: { action: 'generate', expected: 0, source: 'draft' },
         });
-        expect(fig.ok(), (await fig.text()).slice(0, 175)).toBeTruthy();
+        let reviewLink: ShareLinkResponse['shareLink'] | undefined;
+        if (!hasSketch) {
+          expect(fig.status()).toBe(422);
+          expect((await fig.json()).error.message).toContain('未配置原始 Sketch');
+        } else {
+          expect(fig.ok(), (await fig.text()).slice(0, 175)).toBeTruthy();
+          const figShare = await page.request.post(projectPath + '/share-links', {
+            headers: teamHeaders, data: { fig: true, reqId: 'models', access: 'team', versionMode: 'locked', lockedVersion: 1 },
+          });
+          expect(figShare.ok(), await figShare.text()).toBeTruthy();
+          reviewLink = (await figShare.json() as ShareLinkResponse).shareLink;
+        }
         const pid = projectPath.split('/').pop();
         const figPath = '/projects/' + pid + '?figProject=' + pid + '&figRequirement=models';
         const personalConversation = await page.request.post(`${projectPath}/requirements/models/assistant-conversation`, { headers: teamHeaders });
@@ -252,19 +264,24 @@ clusterTest('persists Workbench settings and previews an imported project throug
           scopedPreviewUrl = shared.previewUrl;
           await expect(reviewerPage.getByRole('region', { name: '需求文档' }).getByText('按团队归属筛选模型。')).toBeVisible({ timeout: T.long });
           await expect(reviewerPage.frameLocator('iframe').getByRole('heading', { name: '模型列表' })).toBeVisible();
-          const view = await reviewer.request.get(figApi + '?revision=1', { headers: reviewerHeaders });
-          expect(view.ok()).toBeTruthy();
-          await reviewerPage.goto(figPath + '&figReview=1');
-          await reviewerPage.getByRole('button', { name: '评论', exact: true }).click({ timeout: T.long });
-          await reviewerPage.locator('[data-layer$="/heading"]').click();
-          await reviewerPage.getByPlaceholder('添加评论').fill('review one');
-          await reviewerPage.getByRole('button', { name: '发送评论' }).click();
-          await expect(reviewerPage.getByText('review one')).toBeVisible();
-          await page.goto(figPath);
-          await page.getByRole('button', { name: '评论', exact: true }).click({ timeout: T.long });
-          await expect(page.getByText('review one')).toBeVisible();
-          await page.getByRole('button', { name: '解决', exact: true }).click();
-          await expect(page.getByText('重新打开')).toBeVisible();
+          if (reviewLink) {
+            const view = await reviewer.request.get(figApi + '?revision=1', { headers: reviewerHeaders });
+            expect(view.ok()).toBeTruthy();
+            await reviewerPage.goto(reviewLink.url);
+            await reviewerPage.getByRole('button', { name: '评论', exact: true }).click({ timeout: T.long });
+            await reviewerPage.locator('[data-layer="tests/page-header"]').click();
+            await reviewerPage.getByPlaceholder('添加评论').fill('review one');
+            await reviewerPage.getByRole('button', { name: '发送评论' }).click();
+            await expect(reviewerPage.getByText('review one')).toBeVisible();
+            await page.goto(figPath);
+            await page.getByRole('button', { name: '评论', exact: true }).click({ timeout: T.long });
+            await expect(page.getByText('review one')).toBeVisible();
+            await page.getByLabel('回复评论').fill('updated');
+            await page.getByRole('button', { name: '回复', exact: true }).click();
+            await expect(reviewerPage.getByText('updated', { exact: true })).toBeVisible({ timeout: T.long });
+            await page.getByRole('button', { name: '解决', exact: true }).click();
+            await expect(page.getByText('重新打开')).toBeVisible();
+          }
         } finally {
           await reviewer.close();
         }
@@ -284,6 +301,10 @@ clusterTest('persists Workbench settings and previews an imported project throug
           await expect.poll(async () => (await visitor.request.get('/api/auth/me')).json(), {
             timeout: T.long,
           }).toMatchObject({ principal: { kind: 'user', hubUserId: String(outsiderId) } });
+          if (reviewLink) {
+            const blockedShare = await visitor.request.get('/api/share/' + reviewLink.token);
+            expect([403, 404]).toContain(blockedShare.status());
+          }
           const blocked = await visitor.request.get(figApi);
           expect([403, 404]).toContain(blocked.status());
           const denied = await visitor.request.get(`/api${sharePath}`);
@@ -450,7 +471,7 @@ async function verifyTeamShare(page: Page, testInfo: TestInfo, teamId: number,
   const { shareLink } = await link.json() as ShareLinkResponse;
   const edited = await withGitLabLeaseRetry(() => page.request.put(`${projectPath}/requirements/models/draft`, {
     headers: teamHeaders,
-    data: { content: '# 模型管理\n\n分享后修改的本人草稿。\n' },
+    data: { content: figBrief('tests').content + '\n\n分享后修改的本人草稿。\n' },
   }));
   expect(edited.ok(), await edited.text()).toBeTruthy();
   const replacedPage = await withGitLabLeaseRetry(() => page.request.post(`${projectPath}/files`, {

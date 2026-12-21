@@ -2,58 +2,8 @@ import type { FigComponentSpec, FigElement, FigScreen } from '@open-design/contr
 
 // Primary renderable tags from DCE6 preview code-map. The core package
 // exports DaoTabs for the container (the preview uses the singular name).
-const tags: Record<string, string> = {
-  'core/action-icon': 'dao-action-icon',
-  'core/autocomplete': 'dao-autocomplete',
-  'core/batch-bar': 'dao-batch-bar',
-  'core/breadcrumb': 'dao-breadcrumb',
-  'core/button': 'dao-button',
-  'core/card': 'dao-card',
-  'core/checkbox': 'dao-checkbox',
-  'core/dialog': 'dao-dialog',
-  'core/drawer': 'dao-drawer',
-  'core/dropdown': 'dao-dropdown',
-  'core/ellipsis': 'dao-ellipsis',
-  'core/empty': 'dao-empty',
-  'core/expansion': 'dao-expansion',
-  'core/form': 'dao-form',
-  'core/header': 'dao-header',
-  'core/icon': 'dao-icon',
-  'core/input': 'dao-input',
-  'core/message': 'dao-message',
-  'core/nav': 'dao-nav',
-  'core/pagination': 'dao-pagination',
-  'core/popover': 'dao-popover',
-  'core/progress': 'dao-progress',
-  'core/radio': 'dao-radio',
-  'core/select': 'dao-select',
-  'core/switch': 'dao-switch',
-  'core/table': 'dao-table',
-  'core/tabs': 'dao-tabs',
-  'core/tag': 'dao-tag',
-  'core/text-button': 'dao-text-button',
-  'core/toolbar': 'dao-toolbar',
-  'core/tooltip': 'dao-tooltip',
-  'core/transfer': 'dao-transfer',
-  'core/virtual-select': 'dao-virtual-select',
-  'extend/code-editor': 'dao-code-editor',
-  'extend/confirm-dialog-footer': 'dao-confirm-dialog-footer',
-  'extend/date-picker': 'dao-date-picker',
-  'extend/form-item-validate': 'dao-form-item-validate',
-  'extend/history-link': 'dao-history-link',
-  'extend/hover-card': 'dao-hover-card',
-  'extend/input-cpu': 'dao-input-cpu',
-  'extend/input-memory': 'dao-input-memory',
-  'extend/key-value-editor': 'dao-key-value-editor',
-  'extend/key-value-layout': 'dao-key-value-layout',
-  'extend/label-extend': 'dao-label-extend',
-  'extend/modal-layout': 'dao-modal-layout',
-  'extend/multi-row-editor': 'dao-multi-row-editor',
-  'extend/state-icon': 'dao-state-icon',
-  'extend/step-layout': 'dao-step-layout',
-  'extend/stepper': 'dao-stepper',
-  'extend/unauthorized-page': 'dao-unauthorized-page',
-};
+import componentTags from './dce6-tags.json' with { type: 'json' };
+export const tags: Record<string, string> = componentTags;
 
 const models = new Set([
   'dao-input',
@@ -68,7 +18,6 @@ const models = new Set([
 const clicks = new Set(['dao-action-icon', 'dao-button', 'dao-text-button']);
 const dependencies: Record<string, string[]> = {
   'dao-table': ['columns', 'data'],
-  'dao-select': ['options'],
   'dao-autocomplete': ['options'],
   'dao-stepper': ['steps'],
   'dao-key-value-layout': ['data'],
@@ -180,6 +129,7 @@ export function bindDce6(e: FigElement): Partial<FigElement> {
       break;
     case 'dao-code-editor':
       props.readonly = h.readonly === true;
+      if (e.dataKey === 'YAML' || h.language === 'yaml') props.language = 'yaml';
       break;
     case 'dao-progress':
       number('value', 0);
@@ -192,6 +142,7 @@ export function bindDce6(e: FigElement): Partial<FigElement> {
       break;
     case 'dao-nav':
       props.accordion = h.accordion === true;
+      if (h.level) props.type = h.level === 'detail' ? '3rd' : '2nd';
       break;
     case 'dao-header':
       if (h.heading) props.type = choice('type', ['2nd', '3rd']);
@@ -208,7 +159,7 @@ export function bindDce6(e: FigElement): Partial<FigElement> {
 
 // Derive labels from the current FIG, including an edited nested text layer.
 // Never export DOM selectors, source paths, form values or script handlers.
-export function handoff(screen: FigScreen): FigComponentSpec[] {
+function collectSpecs(screen: FigScreen, add: (id: string, spec: FigComponentSpec) => void) {
   const children = new Map<string, FigElement[]>();
   for (const e of screen.elements)
     if (e.parent) {
@@ -223,12 +174,12 @@ export function handoff(screen: FigScreen): FigComponentSpec[] {
       .map(label)
       .filter(Boolean)
       .join(' ');
-  const specs = new Map<string, FigComponentSpec>();
-  for (const e of screen.elements) {
+  for (const e of screen.elements.flatMap((item) => [item, ...(item.nativePreview?.fields ?? [])])) {
     const { component, designKey, props } = e;
     if (!component || !designKey || !props || tags[designKey] !== component) continue;
     const spec: FigComponentSpec = {
       designKey,
+      ...(e.variant ? { variant: e.variant } : {}),
       package: designKey.startsWith('core/') ? '@dao-style/core' : '@dao-style/extend',
       component,
       props: { ...props },
@@ -242,16 +193,81 @@ export function handoff(screen: FigScreen): FigComponentSpec[] {
     )
       spec.slots = { default: content };
     if (component === 'dao-input' && content) spec.attrs = { placeholder: content };
+    // DaoSelect takes its choices in the default slot. The implementing app
+    // supplies labels and values, never the prototype's sample data.
+    if (component === 'dao-select') {
+      spec.children = [
+        { package: '@dao-style/core', component: 'dao-option', props: {}, bindings: ['label', 'value'] },
+      ];
+    }
     if (component === 'dao-header' && props.type && content) spec.props.title = content;
-    if (clicks.has(component)) spec.events = ['click'];
+    if (component === 'dao-nav' && e.nativePreview) {
+      const entries = e.nativePreview.controls.filter((c) => c.action === 'navigate' && c.link);
+      spec.props.type = props.type === '3rd' ? '3rd' : '2nd';
+      if (entries.length) {
+        spec.children = entries.map((c, i) => ({
+          package: '@dao-style/core',
+          component: 'dao-nav-sub',
+          props: { title: c.link!.label, index: String(i), disabled: !!c.disabled },
+        }));
+        spec.props.activeOpened = entries.flatMap((c, i) => (c.selected ? [String(i)] : []));
+      } else if (content) {
+        spec.children = [{ package: '@dao-style/core', component: 'dao-nav-sub', props: { title: content } }];
+      }
+      spec.events = spec.props.type === '3rd' ? ['toggle', 'select', 'back'] : ['toggle', 'select'];
+    }
+    if (component === 'dao-table' && e.nativePreview?.columns?.length)
+      spec.props.columns = e.nativePreview.columns;
+    if (component === 'dao-step-layout' && e.nativePreview) {
+      spec.children = e.nativePreview.controls.map((control, i) => ({
+        package: '@dao-style/core',
+        component: 'dao-button',
+        props: {
+          type: control.action === 'activate' ? 'primary' : i === 0 ? 'ghost' : 'secondary',
+          size: 'md',
+          nativeType: 'button',
+          disabled: !!control.disabled,
+        },
+      }));
+    }
+    if (component === 'dao-stepper' && e.nativePreview) {
+      if (e.nativePreview.steps) spec.props.steps = e.nativePreview.steps;
+      else if (content) spec.props.steps = [content];
+    }
+    if (clicks.has(component)) spec.nativeEvents = ['click'];
+    if (component === 'dao-code-editor' && !props.readonly) spec.events = ['update:content'];
     if (component === 'dao-pagination') spec.events = ['page-change', 'size-change'];
-    const bindings = [...(dependencies[component] ?? [])];
+    const bindings = (dependencies[component] ?? []).filter((key) => !(key in spec.props));
     if (models.has(component)) {
       bindings.unshift('modelValue');
       spec.events = ['update:modelValue'];
     }
     if (bindings.length) spec.bindings = bindings;
-    specs.set(JSON.stringify(spec), spec);
+    add(e.id, spec);
   }
-  return [...specs.values()];
+}
+
+// The inspector selects a spec by its FIG layer. The exported array contains
+// no layer IDs or locations and repeated specs appear only once per document.
+export function projectHandoff(screens: FigScreen[]) {
+  const known = new Map<string, number>();
+  const handoff: FigComponentSpec[] = [];
+  const handoffIndex: Record<string, number> = Object.create(null);
+  for (const screen of screens) {
+    collectSpecs(screen, (id, spec) => {
+      const key = JSON.stringify(spec);
+      let index = known.get(key);
+      if (index === undefined) {
+        index = handoff.length;
+        known.set(key, index);
+        handoff.push(spec);
+      }
+      handoffIndex[id] = index;
+    });
+  }
+  return { handoff, handoffIndex };
+}
+
+export function handoff(screen: FigScreen): FigComponentSpec[] {
+  return projectHandoff([screen]).handoff;
 }

@@ -1,22 +1,47 @@
 --- a/packages/core/src/text/font/bundled.ts
 +++ b/packages/core/src/text/font/bundled.ts
-@@ -19,6 +19,7 @@
+@@ -19,6 +19,9 @@
 
  /** The font files bundled in `@open-pencil/core/assets`, by family and style key. */
  const BUNDLED_FONTS: Record<string, string> = {
++  'DaoCloudIconFont|Regular': '/DaoCloudIconFont.ttf',
++  ...Object.fromEntries(INTER_WEIGHTS.slice(1).map((weight) => [`Nunito|${weight}`, ['Regular', 'Medium', 'SemiBold', 'Bold'].includes(weight) ? `/Nunito-${weight}.ttf` : '/Nunito.ttf'])),
 +  ...Object.fromEntries(INTER_WEIGHTS.map((weight) => [`Noto Sans SC|${weight}`, '/NotoSansSC.ttf'])),
    ...Object.fromEntries(INTER_WEIGHTS.map((weight) => [`Inter|${weight}`, '/InterVariable.ttf'])),
    ...Object.fromEntries(
      INTER_WEIGHTS.map((weight) => [`Inter|${weight} Italic`, '/InterVariable-Italic.ttf'])
 --- a/src/app/document/io/embedder.ts
 +++ b/src/app/document/io/embedder.ts
-@@ -37,6 +37,21 @@
+@@ -37,6 +37,44 @@
    let stopWatching: (() => void) | null = null
    let stopped = false
 
++  let stopSelecting: (()=>void) | undefined
++  const relaySelection = (editor: any) => {
++    stopSelecting?.()
++    stopSelecting = watch(() => [...editor.state.selectedIds], (ids) => {
++      let node = ids.length === 1 ? editor.graph.getNode(ids[0]) : undefined
++      let layer: string | undefined
++      // Relay only a bound parent ID. Editing and layer selection stay native.
++      for (let depth = 0; node && depth < 128; depth++) {
++        const data = node.pluginData.find((p: any) =>
++          p.pluginId === 'design-loom' && p.key === 'prototype')
++        if (data) {
++          try {
++            const record = JSON.parse(data.value)
++            if (record.component && record.hints?.nativeSymbol) layer = record.id
++          } catch { /* an imported file may have no binding */ }
++          break
++        }
++        node = editor.graph.getNode(node.parentId)
++      }
++      window.parent.postMessage({type:'loom-selection',layer},origin)
++    })
++  }
 +  const focus = (event: MessageEvent) => {
 +    if (event.source !== window.parent || event.origin !== origin || event.data?.type !== 'loom-focus' || !document) return
 +    const editor = document as any
++    relaySelection(editor)
 +    const target = editor.graph.getChildren(editor.state.currentPageId).find((n:any)=>n.pluginData.some((p:any)=>{
 +      if(p.pluginId!=='design-loom'||p.key!=='prototype')return false
 +      try{return JSON.parse(p.value).screen===event.data.screen}catch{return false}
@@ -32,11 +57,234 @@
    const connection = serveEmbedder({
      origin,
      listener: frame,
-@@ -79,6 +94,7 @@
+@@ -79,6 +117,8 @@
    })
 
    return () => {
++    stopSelecting?.()
 +    window.removeEventListener('message',focus)
      stopped = true
      stopWatching?.()
      connection.close()
+--- a/packages/core/src/canvas/shadows/render.ts
++++ b/packages/core/src/canvas/shadows/render.ts
+@@ -252,7 +252,18 @@
+   effect: Effect,
+   includeChildren: boolean
+ ): void {
+-  if (!includeChildren && !paintsCastShadow(node)) return
++  if (!includeChildren && !paintsCastShadow(node)) {
++    // Sketch can cast a shadow from an unpainted rectangle's own bounds.
++    // Keep native behavior for every layer outside the imported library.
++    if (
++      node.type === 'RECTANGLE' &&
++      effect.type === 'DROP_SHADOW' &&
++      node.pluginData.some(p => p.pluginId === 'design-loom' && p.key === 'sketch-shadow-bounds')
++    ) {
++      drawShapeDropShadow(r, canvas, node, effect, shadowSpread(node, effect), effect.blendMode)
++    }
++    return
++  }
+   const spread = shadowSpread(node, effect)
+   if (effect.type === 'DROP_SHADOW')
+     renderDropShadow(r, canvas, graph, node, effect, spread, includeChildren)
+--- a/packages/core/src/canvas/text/draw/decorations.ts
++++ b/packages/core/src/canvas/text/draw/decorations.ts
+@@ -212,6 +212,20 @@
+   ownApart = false
+ ): void {
+   const layout = prepared.paragraph
++  // Honor the imported single-line baseline only while its typography
++  // matches. Edits and wrapped text keep the upstream paragraph layout.
++  const hint = node.pluginData.find(p => p.pluginId === 'design-loom' && p.key === 'sketch-baseline')
++  if (hint && !node.text.includes('\n')) {
++    const [baseline, signature] = hint.value.split('|')
++    const current = JSON.stringify([node.fontFamily, node.fontSize, node.fontWeight, node.height,
++      node.lineHeight, node.textAlignVertical, node.leadingTrim])
++    const lines = layout.getLineMetrics()
++    const first = lines.at(0)
++    const desired = Number(baseline)
++    if (signature === current && lines.length === 1 && first && desired >= 0 && desired <= node.height) {
++      y += desired - Math.round(first.baseline + y)
++    }
++  }
+   layout.draw(canvas, 0, y)
+   let runPaint: Paint | undefined
+   try {
+--- a/packages/core/src/text/font/harfbuzz.ts
++++ b/packages/core/src/text/font/harfbuzz.ts
+@@ -18,6 +18,7 @@
+ type HarfBuzz = typeof HarfBuzzModule
+
+ let harfBuzz: HarfBuzz | null = null
++export function loadedHarfBuzz() { return harfBuzz }
+ let harfBuzzLoading: Promise<HarfBuzz | null> | null = null
+
+ /** Whether HarfBuzz has loaded, so fonts can be read synchronously. */
+--- a/packages/core/src/canvas/text/draw/text.ts
++++ b/packages/core/src/canvas/text/draw/text.ts
+@@ -12,6 +12,9 @@
+ import { mayHoldEmoji } from '#core/text/emoji'
+
+ import { drawTextLayout } from './decorations'
++import { loadedHarfBuzz } from '#core/text/font/harfbuzz'
++import { fontManager } from '#core/text/font/manager'
++import { symbolShaper, usesSketchGlyphs } from '#core/canvas/text/symbol-text'
+ import { drawLaidOutText, drawOwnPaints, drawsOwnPaintsApart } from './ranges'
+
+ export function hasOverflowPathTextPaint(node: SceneNode): boolean {
+--- a/packages/core/src/canvas/text/draw/text.ts
++++ b/packages/core/src/canvas/text/draw/text.ts
+@@ -153,6 +153,16 @@
+   )
+ }
+
++let shapeSlot: ReturnType<typeof symbolShaper> | undefined
++function resolveSlot(node: SceneNode) {
++  if (!node.pluginData.some(p => p.pluginId === 'design-loom' && p.key === 'sketch-baseline')) return
++  if (usesSketchGlyphs(node)) return
++  const hb = loadedHarfBuzz()
++  if (!hb) return
++  shapeSlot ??= symbolShaper(hb, (family, style) => fontManager.loadedData(family, style))
++  return shapeSlot(node)
++}
++
+ export function renderText(r: SkiaRenderer, canvas: Canvas, node: SceneNode, fill?: Fill): void {
+   const text = node.text
+   if (!text) return
+--- a/packages/core/src/canvas/text/draw/text.ts
++++ b/packages/core/src/canvas/text/draw/text.ts
+@@ -159,6 +159,13 @@
+
+   canvas.save()
+
++  // The original FIG text is still edited by OpenPencil. Project changed
++  // single-line control labels with its own saved-glyph paint path.
++  const slot = r.editingTextId !== node.id && resolveSlot(node)
++  if (slot && drawDerivedText(r, canvas, { ...node, derivedTextGlyphs: slot }, fill)) {
++    canvas.restore()
++    return
++  }
+   if (drawSavedText(r, canvas, node, fill)) {
+     canvas.restore()
+     return
+--- a/packages/core/src/canvas/text/draw/text.ts
++++ b/packages/core/src/canvas/text/draw/text.ts
+@@ -130,6 +130,7 @@
+   // Fonts still loading leave nothing else to draw, edited or not.
+   if (readiness === 'pending') return true
+   if (r.editingTextId === node.id) return false
++  if (usesSketchGlyphs(node)) return true
+   return node.textPathData !== null || readiness !== 'ready'
+ }
+
+--- a/packages/core/src/io/formats/raster/surface.ts
++++ b/packages/core/src/io/formats/raster/surface.ts
+@@ -30,6 +30,8 @@
+
+ /** What a raster module draws: a page of `graph`, placed on the image by `setup`. */
+ export interface RasterTarget {
++  /** Match a CSS pixel in the SVG preview of the imported Design Loom document. */
++  loomPixelGrid?: boolean
+   graph: SceneGraph
+   pageId: string
+   width: number
+--- a/packages/core/src/io/formats/raster/surface.ts
++++ b/packages/core/src/io/formats/raster/surface.ts
+@@ -118,7 +118,7 @@
+   const oversized = oversizedRaster(width, height)
+   if (oversized) throw new RangeError(oversized)
+   const renderScale =
+-    width * height * SUPERSAMPLE * SUPERSAMPLE <= MAX_RASTER_PIXELS ? SUPERSAMPLE : 1
++    !target.loomPixelGrid && width * height * SUPERSAMPLE * SUPERSAMPLE <= MAX_RASTER_PIXELS ? SUPERSAMPLE : 1
+   const renderWidth = width * renderScale
+   const renderHeight = height * renderScale
+   // The document's color space, as Figma exports a document: its colors blend in it, and the
+--- a/packages/core/src/io/formats/raster/surface.ts
++++ b/packages/core/src/io/formats/raster/surface.ts
+@@ -138,7 +138,7 @@
+   const drawnFor = renderer.images.supersampledOutput
+   // Skia's legacy blitters draw a faded layer back with their own rounding, darker by up to a
+   // level per nested layer; through the raster pipeline each layer rounds once.
+-  ck.setForceRasterPipelineBlitter(true)
++  ck.setForceRasterPipelineBlitter(!target.loomPixelGrid)
+   try {
+     const canvas = surface.getCanvas()
+     canvas.scale(renderScale, renderScale)
+--- a/packages/core/src/io/formats/raster/render.ts
++++ b/packages/core/src/io/formats/raster/render.ts
+@@ -333,6 +333,10 @@
+   return {
+     graph: extracted.graph,
+     pageId: extracted.pageId,
++    // Preserve upstream supersampling for all other files and for scaled exports.
++    loomPixelGrid: options.scale === 1 && nodeIds.every(id => graph.getNode(id)?.pluginData.some(
++      p => p.pluginId === 'design-loom' && (p.key === 'dce6' || p.key === 'prototype')
++    )),
+     width: pixelW,
+     height: pixelH,
+     setup: (canvas) => {
+--- a/packages/core/src/text/font/stand-in.ts
++++ b/packages/core/src/text/font/stand-in.ts
+@@ -24,6 +24,30 @@
+  * take Figma Hand's widths, and Figma Hand's line box is 1.38 em, 1.02 of it above the baseline.
+  */
+ export const FONT_STAND_INS: Readonly<Record<string, FontStandIn>> = {
++  // Keep Sketch's declared family in the document. On machines without
++  // PingFang, load the open face into its line box using OpenPencil's resolver.
++  'PingFang SC': {
++    family: 'Noto Sans SC',
++    file: '/NotoSansSC.ttf',
++    scale: 1,
++    ascent: 1.06,
++    descent: 0.34
++  },
++  'PingFangSC-Regular': {
++    family: 'Noto Sans SC',
++    file: '/NotoSansSC.ttf',
++    scale: 1,
++    ascent: 1.06,
++    descent: 0.34
++  },
++  // Compact step counters carry Helvetica in their Sketch overrides.
++  Helvetica: {
++    family: 'Nunito',
++    file: '/Nunito-Regular.ttf',
++    scale: 1,
++    ascent: 0.94,
++    descent: 0.24
++  },
+   'Figma Hand': {
+     family: 'Caveat',
+     file: '/CaveatVariable.woff2',
+--- a/packages/core/src/text/font/manager.ts
++++ b/packages/core/src/text/font/manager.ts
+@@ -573,6 +573,11 @@
+     const shared = this.sharedVariableFace(family, style)
+     if (shared) return this.withRemoteCoverage(family, style, shared, characters, signal)
+
++    // Never query a hosted font catalog for the system-only family.
++    if (family === 'PingFang SC' || family === 'PingFangSC-Regular' || family === 'Helvetica') {
++      return this.loadStandIn(family, style)
++    }
++    if (family === 'DaoCloudIconFont') return this.loadBundledFont(family, style)
+     const found =
+       (await this.loadBundledFont(family, style)) ??
+       (await this.loadRemoteFont(family, style, characters, signal)) ??
+--- a/packages/core/src/text/font/manager.ts
++++ b/packages/core/src/text/font/manager.ts
+@@ -1029,6 +1029,14 @@
+       }
+     }
+
++    // The bundled CJK family also covers Han typed into a Nunito slot.
++    if ((script === 'cjk-sc' || script === 'cjk') && (!installed || missing().length)) {
++      const family = 'Noto Sans SC'
++      if (await this.loadBundledFont(family, 'Regular')) {
++        if (!targetFamilies.includes(family)) targetFamilies.push(family)
++        installed = true
++      }
++    }
+     const remoteCharacters = installed ? missing().join('') : characters
+     if (!installed || remoteCharacters) {
+       const results = await Promise.allSettled(

@@ -1,0 +1,2974 @@
+{
+  "sourceSha256": "86cdb94ae965ed8869f336391395f438aae81a9f01ae3b06e900931fbb0154f5",
+  "previewSha256": "38b5d7d530b684980ba79a792f937349da6e7f0c079b78decd86d91d1c312c9f",
+  "librarySha256": "d04c63c1387b224001983aba6c7b0990f50d65ff909e48552e4a4d5b59191447",
+  "symbolsPage": "83FF5570-371E-44D3-A451-2DA838E0C383",
+  "entries": [
+    {
+      "kind": "Breadcrumb",
+      "name": "PageTitle / 02_3rd / 04_w-breadcrum-button @w-more",
+      "sourceId": "E29261D4-CFAA-4179-B482-B164761AADF4",
+      "symbolId": "0A872654-F92D-4A8F-9B1C-33D9F2375DF1",
+      "width": 1070,
+      "height": 60,
+      "verified": {
+        "max": 0,
+        "sketch": 993,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / 03_Hydra / Private v0.2 @3_Model Service",
+      "sourceId": "A762CB42-8875-4BE5-AE88-134933523AC7",
+      "symbolId": "1C07E432-67D6-4B6F-A7DC-5C21F892A2C8",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 4,
+        "sketch": 2885,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / InferX / 3rd @02_Resource",
+      "sourceId": "18CFF2A4-57D5-4A7C-B219-6EC2317041E1",
+      "symbolId": "1D184B59-363A-4270-9540-BAB60C18E666",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 5,
+        "sketch": 1032,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / InferX / 3rd @01_Topo Config",
+      "sourceId": "34EE98D2-C7E9-46EB-B5D4-7A4E075AA503",
+      "symbolId": "22342DD6-70CF-4DFB-8190-BA21B96E5B94",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 5,
+        "sketch": 1018,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / 03_Hydra / 15_Wise_Route",
+      "sourceId": "DAB7E80C-8AE5-41AB-BBBF-24F07CC55FAF",
+      "symbolId": "2B96EB00-F797-4EE8-AB88-16E7FCBFA766",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 1,
+        "sketch": 3333,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / InferX / 2nd @01_Model Service",
+      "sourceId": "F692D7A8-3B89-4612-8FC2-C5C5D3FE23A1",
+      "symbolId": "34F5B7BC-9EFD-4998-AE81-313F23A131B1",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 1,
+        "sketch": 1302,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "GlobalBar",
+      "name": "Global / 01_NavBar @ green-logo",
+      "sourceId": "8476F492-AB30-4D02-A224-4D13BB6A556F",
+      "symbolId": "3A446719-C223-43FB-8479-D47B01CA0D32",
+      "width": 1280,
+      "height": 50,
+      "verified": {
+        "max": 1,
+        "sketch": 298,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "GlobalBar",
+      "name": "Global / 01_NavBar DCE5 @green-logo",
+      "sourceId": "93080078-BD4D-4A2D-ADF1-9E385A7117F7",
+      "symbolId": "4784AD92-D506-459D-8C2E-0A882851E121",
+      "width": 1280,
+      "height": 50,
+      "verified": {
+        "max": 1,
+        "sketch": 298,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / InferX / 2nd @02_Service Observe",
+      "sourceId": "E01F438D-5541-43B1-B78F-C448C1E487EB",
+      "symbolId": "51FF03A8-4460-4745-8F27-116758A21428",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 1,
+        "sketch": 1302,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "CreateTitle",
+      "name": "PageTitle / 05_Create page-Header",
+      "sourceId": "C63C6569-79D3-43C2-9DB3-E7158E8A7E42",
+      "symbolId": "600204A5-E6E7-496F-B245-4A0F3A0B935C",
+      "width": 1070,
+      "height": 60,
+      "verified": {
+        "max": 0,
+        "sketch": 581,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / Baize / admin @2_Resource Pool",
+      "sourceId": "88F89FC5-E6AD-4BD1-93F7-F0A18F2BCD88",
+      "symbolId": "623BF453-CE9C-4520-963A-5D53046CED5D",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 1,
+        "sketch": 1540,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / 03_Hydra / Admin 2025 / 01_MSquare",
+      "sourceId": "1A8ED230-DADA-4521-9B44-A3694D3E9093",
+      "symbolId": "6A0AF94D-A571-4C88-863D-9DF5C34C639F",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 1,
+        "sketch": 2812,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / 03_Hydra / Private v0.2 @4_Fine-tuning",
+      "sourceId": "B6C785F2-9F37-44A2-8AC6-2904877E71B2",
+      "symbolId": "78176471-FFAB-410F-8373-D0310D3BC6EC",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 4,
+        "sketch": 3159,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / 03_Hydra / 13_Admin_MaaS",
+      "sourceId": "C72A7193-6924-4869-B649-6829985FDC14",
+      "symbolId": "78B3DBBD-4A87-4707-99DE-BBACBC9AA886",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 1,
+        "sketch": 3119,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / 03_Hydra / 01_Square",
+      "sourceId": "2C1C3613-0B56-4A91-9440-0EDCA8CB8CC1",
+      "symbolId": "7FC9CDB3-2712-45D0-A23C-7575E3B29BAC",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 4,
+        "sketch": 2273,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / Virtnest / 1_overview",
+      "sourceId": "12AB1A1B-AC9F-41A4-9A4D-0B2CFDB6C3AE",
+      "symbolId": "8F9B1EB4-F432-4159-B60A-5F590A4C1BA6",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 1,
+        "sketch": 584,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / InferX / 2nd @04_Application Deploy",
+      "sourceId": "28FB8E6E-9D3F-47B3-9B25-A62504DDCEE6",
+      "symbolId": "A769F8FD-DD2C-4533-B4BC-5532ECAD998A",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 1,
+        "sketch": 1298,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / Kpanda / 3rd @07_Self Defined Resources",
+      "sourceId": "C9FD73DF-11FA-4F15-A1C2-02B25316A026",
+      "symbolId": "B1F330B4-E410-4DB7-A09C-C7DF9B5550EC",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 11,
+        "sketch": 1721,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / InferX / 3rd @06_Manipulate Log",
+      "sourceId": "6DEAE5C1-80D7-473D-B3EC-1D930E3F218D",
+      "symbolId": "B9EFA8A3-AC1E-4333-8DA1-980F422E0495",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 5,
+        "sketch": 1013,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / Amamba @4_CICD",
+      "sourceId": "3E1FB059-FA3A-48C1-91A7-A5550F8CC013",
+      "symbolId": "C8977EA6-0A75-4096-A50C-C1658A6C999D",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 1,
+        "sketch": 2250,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "PageTitle",
+      "name": "PageTitle / 01_2nd / 1_only text",
+      "sourceId": "F95E79AE-9C47-40C7-A547-8152B6412F2F",
+      "symbolId": "CC88A640-F2BF-4A7F-8960-E95BD2280967",
+      "width": 1070,
+      "height": 60,
+      "verified": {
+        "max": 0,
+        "sketch": 235,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / InferX / 3rd @07_History Version",
+      "sourceId": "82BFC8A2-2A5D-47CD-9FF6-1679711CAEA6",
+      "symbolId": "CCA2C8D7-3EC8-4999-AB94-B306CFB8BE8F",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 5,
+        "sketch": 1020,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / 02_ClawOS Admin / 02_Skill",
+      "sourceId": "637C6125-C680-497D-8E7B-383AFBB3B62B",
+      "symbolId": "D121FD08-CEFD-42A1-A259-06BADA56B565",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 8,
+        "sketch": 2087,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / Amamba @9_Toolchain",
+      "sourceId": "DD92FC4A-AA7B-429E-AC7C-455A21DBD6A8",
+      "symbolId": "D1307744-B073-420B-AA7F-7D8900C4102E",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 1,
+        "sketch": 2106,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / InferX / 2nd @03_Testcase",
+      "sourceId": "44A7B3C0-BC7D-40EA-B862-C643CE4FBA29",
+      "symbolId": "DFA1AF15-80FA-4721-927A-9E79597E2C23",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 1,
+        "sketch": 1311,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / InferX / 3rd @04_Test Tasks",
+      "sourceId": "D9A700F4-2EEF-4DC2-AD83-95D12BD26C4C",
+      "symbolId": "E898664A-A17D-41DD-8B24-BEFC01DFAEEF",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 5,
+        "sketch": 1018,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / 01_ZestU / 02_Pod Case",
+      "sourceId": "974ACB1D-211E-4FF0-958D-3CF84B3CA32D",
+      "symbolId": "EE9AC03B-DCDA-4C87-A667-3F9071C21A9D",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 1,
+        "sketch": 772,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / Kpanda / 2nd @01_Cluster",
+      "sourceId": "7E0114CD-9A26-43FB-9532-B97533ABF8D3",
+      "symbolId": "F1628310-620E-4023-87BC-EEE8CBDFF41C",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 1,
+        "sketch": 1602,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "GlobalBar",
+      "name": "Global / 01_NavBar DCE6",
+      "sourceId": "28AC52D2-314F-485C-94C8-44A5EC279D56",
+      "symbolId": "F48D6D67-F63A-4D7D-B028-41C44B223B5B",
+      "width": 1280,
+      "height": 50,
+      "verified": {
+        "max": 5,
+        "sketch": 1084,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Sidebar",
+      "name": "Navigation / InferX / 3rd @05_Scale",
+      "sourceId": "5B86DAB6-6367-45F4-9CDC-69C2B67A15AA",
+      "symbolId": "F555592A-2817-42DC-A94E-15CC28F168A0",
+      "width": 210,
+      "height": 750,
+      "verified": {
+        "max": 5,
+        "sketch": 1017,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "StepFooter",
+      "name": "Footer / Step @3_last",
+      "sourceId": "11866D16-E805-42E2-B753-26C4B644D2EC",
+      "symbolId": "3351D61B-5E6C-40CF-B3AC-A70EDEE1FAE8",
+      "width": 1070,
+      "height": 50,
+      "verified": {
+        "max": 2,
+        "sketch": 148,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "StepFooter",
+      "name": "Footer / Step @1_first",
+      "sourceId": "FB41ECE6-8440-4D5D-8057-260390394E75",
+      "symbolId": "95392AE7-7BEF-4B3F-9892-FDD36A88FFA4",
+      "width": 1070,
+      "height": 50,
+      "verified": {
+        "max": 2,
+        "sketch": 74,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "Breadcrumb",
+      "name": "PageTitle / 02_3rd / 04_w-breadcrum-button @1",
+      "sourceId": "E4DD5D6B-CB10-4E53-A845-825091A79BBE",
+      "symbolId": "A78A8AF5-5F88-441F-9336-3BADDF14354F",
+      "width": 1070,
+      "height": 60,
+      "verified": {
+        "max": 1,
+        "sketch": 634,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "StepFooter",
+      "name": "Footer / Step @2_mid",
+      "sourceId": "4E6E0E4E-C344-4517-A797-682AEA68CF62",
+      "symbolId": "ECEC82F5-05BA-440D-A35E-DA038F7DBA99",
+      "width": 1070,
+      "height": 50,
+      "verified": {
+        "max": 2,
+        "sketch": 96,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "TemplateYaml",
+      "name": "Form - Base Info",
+      "sourceId": "C7D5A734-D55E-45A5-B41A-7232BCB6850F",
+      "groupId": "C7D5A734-D55E-45A5-B41A-7232BCB6850F",
+      "width": 1030,
+      "height": 544,
+      "backgroundId": "0AF74EAA-7C57-4A51-B909-71223242946F",
+      "content": [
+        20,
+        20,
+        880,
+        380
+      ],
+      "verified": {
+        "max": 10,
+        "sketch": 7887,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "TemplateSettings",
+      "name": "Form - Base Info",
+      "sourceId": "F32F99F4-8C17-4A05-A875-C8EEBBE53605",
+      "groupId": "F32F99F4-8C17-4A05-A875-C8EEBBE53605",
+      "width": 1024,
+      "height": 540,
+      "backgroundId": "0C4DA7E5-D0F7-4F95-91C8-B6A7C200DB8B",
+      "content": [
+        20,
+        20,
+        880,
+        600
+      ],
+      "verified": {
+        "max": 5,
+        "sketch": 49065,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "StepFlow",
+      "name": "Steps",
+      "sourceId": "A46F8C8E-4B19-466C-AD96-8754C5BF6D29",
+      "groupId": "A46F8C8E-4B19-466C-AD96-8754C5BF6D29",
+      "width": 1030,
+      "height": 86,
+      "verified": {
+        "max": 0,
+        "sketch": 432,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "StepFlow",
+      "name": "Steps",
+      "sourceId": "BA0C8A28-D611-4EE5-9041-A2D1F46CCA0A",
+      "groupId": "BA0C8A28-D611-4EE5-9041-A2D1F46CCA0A",
+      "width": 1030,
+      "height": 86,
+      "verified": {
+        "max": 0,
+        "sketch": 535,
+        "saved": true,
+        "master": 0
+      }
+    },
+    {
+      "kind": "ServiceTitle",
+      "name": "PageTitle / 02_3rd / 04_w-breadcrum-button @1",
+      "sourceId": "0625D6E0-D02C-4DD1-BFC1-4208DB7B5156",
+      "groupId": "0625D6E0-D02C-4DD1-BFC1-4208DB7B5156",
+      "width": 1070,
+      "height": 60,
+      "verified": {
+        "max": 0,
+        "sketch": 1081,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "0A872654-F92D-4A8F-9B1C-33D9F2375DF1",
+        "master": "E29261D4-CFAA-4179-B482-B164761AADF4"
+      },
+      "designKey": "core/header"
+    },
+    {
+      "kind": "ServiceTitle",
+      "name": "PageTitle / 02_3rd / 04_w-breadcrum-button @1",
+      "sourceId": "5761E5DC-4219-421E-B904-61762C3C5B11",
+      "groupId": "5761E5DC-4219-421E-B904-61762C3C5B11",
+      "width": 1070,
+      "height": 60,
+      "verified": {
+        "max": 0,
+        "sketch": 1016,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "0A872654-F92D-4A8F-9B1C-33D9F2375DF1",
+        "master": "E29261D4-CFAA-4179-B482-B164761AADF4"
+      },
+      "designKey": "core/header"
+    },
+    {
+      "kind": "ServiceTitle",
+      "name": "PageTitle / 02_3rd / 04_w-breadcrum-button @1",
+      "sourceId": "65D7A34C-F185-4F53-B750-AD9900FFCFAE",
+      "groupId": "65D7A34C-F185-4F53-B750-AD9900FFCFAE",
+      "width": 1070,
+      "height": 60,
+      "verified": {
+        "max": 0,
+        "sketch": 1081,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "0A872654-F92D-4A8F-9B1C-33D9F2375DF1",
+        "master": "E29261D4-CFAA-4179-B482-B164761AADF4"
+      },
+      "designKey": "core/header"
+    },
+    {
+      "kind": "ServiceTitle",
+      "name": "PageTitle / 02_3rd / 04_w-breadcrum-button @1",
+      "sourceId": "67F312A8-0244-4B39-9444-8F1AE2F7227D",
+      "groupId": "67F312A8-0244-4B39-9444-8F1AE2F7227D",
+      "width": 1070,
+      "height": 60,
+      "verified": {
+        "max": 0,
+        "sketch": 730,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "0A872654-F92D-4A8F-9B1C-33D9F2375DF1",
+        "master": "E29261D4-CFAA-4179-B482-B164761AADF4"
+      },
+      "designKey": "core/header"
+    },
+    {
+      "kind": "ServiceTitle",
+      "name": "PageTitle / 02_3rd / 04_w-breadcrum-button @1",
+      "sourceId": "8300186A-D368-4047-B0BF-1325136E5419",
+      "groupId": "8300186A-D368-4047-B0BF-1325136E5419",
+      "width": 1070,
+      "height": 60,
+      "verified": {
+        "max": 0,
+        "sketch": 1081,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/header"
+    },
+    {
+      "kind": "ServiceTitle",
+      "name": "PageTitle / 02_3rd / 04_w-breadcrum-button @1",
+      "sourceId": "AFB2073E-6387-471D-B681-DE3CD336C8CC",
+      "groupId": "AFB2073E-6387-471D-B681-DE3CD336C8CC",
+      "width": 1070,
+      "height": 60,
+      "verified": {
+        "max": 1,
+        "sketch": 1042,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "A78A8AF5-5F88-441F-9336-3BADDF14354F",
+        "master": "E4DD5D6B-CB10-4E53-A845-825091A79BBE"
+      },
+      "designKey": "core/header"
+    },
+    {
+      "kind": "ServiceTitle",
+      "name": "PageTitle / 02_3rd / 04_w-breadcrum-button @1",
+      "sourceId": "E5D25109-6972-4D55-B69F-26FF6794AC73",
+      "groupId": "E5D25109-6972-4D55-B69F-26FF6794AC73",
+      "width": 1070,
+      "height": 60,
+      "verified": {
+        "max": 0,
+        "sketch": 1057,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "0A872654-F92D-4A8F-9B1C-33D9F2375DF1",
+        "master": "E29261D4-CFAA-4179-B482-B164761AADF4"
+      },
+      "designKey": "core/header"
+    },
+    {
+      "kind": "ServiceTitle",
+      "name": "PageTitle / 02_3rd / 04_w-breadcrum-button @1",
+      "sourceId": "EAE34B5A-EBD9-4B96-A405-3333580C7D64",
+      "groupId": "EAE34B5A-EBD9-4B96-A405-3333580C7D64",
+      "width": 1070,
+      "height": 60,
+      "verified": {
+        "max": 0,
+        "sketch": 1081,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/header"
+    },
+    {
+      "kind": "ServiceTestsDescription",
+      "name": "Accordions / 03_Explanation / 01_single @2_opened",
+      "sourceId": "03278088-B468-49A3-B2FB-3FAB8A4A1BC7",
+      "groupId": "03278088-B468-49A3-B2FB-3FAB8A4A1BC7",
+      "width": 1010,
+      "height": 64,
+      "verified": {
+        "max": 15,
+        "sketch": 1809,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "65BF2A44-115B-432E-A64C-52B039935491",
+        "master": "6ABF9C90-BBFB-4A9E-B6D8-78A2BA21C826"
+      },
+      "designKey": "core/expansion"
+    },
+    {
+      "kind": "ModelTests",
+      "name": "Table",
+      "sourceId": "485218A5-1FA5-4433-9277-D5F97BC6B7E1",
+      "groupId": "485218A5-1FA5-4433-9277-D5F97BC6B7E1",
+      "width": 1310,
+      "height": 347,
+      "verified": {
+        "max": 11,
+        "sketch": 14665,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/table"
+    },
+    {
+      "kind": "TestsDescription",
+      "name": "Accordions / 03_Explanation / 01_single @2_opened",
+      "sourceId": "EF1ABC00-E0C8-4560-AE8B-90735A495EFF",
+      "groupId": "EF1ABC00-E0C8-4560-AE8B-90735A495EFF",
+      "width": 1310,
+      "height": 64,
+      "verified": {
+        "max": 15,
+        "sketch": 1448,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "65BF2A44-115B-432E-A64C-52B039935491",
+        "master": "6ABF9C90-BBFB-4A9E-B6D8-78A2BA21C826"
+      },
+      "designKey": "core/expansion"
+    },
+    {
+      "kind": "ServiceTests",
+      "name": "Table",
+      "sourceId": "F897CF1E-7B32-4370-915F-42CBCAC237E5",
+      "groupId": "F897CF1E-7B32-4370-915F-42CBCAC237E5",
+      "width": 1010,
+      "height": 347,
+      "verified": {
+        "max": 8,
+        "sketch": 8436,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/table"
+    },
+    {
+      "kind": "ActionMenu",
+      "name": "Dropdown List / 01_Normal / 2",
+      "sourceId": "109696B0-04A6-4BE1-88D8-A219A3DC4232",
+      "groupId": "109696B0-04A6-4BE1-88D8-A219A3DC4232",
+      "width": 100,
+      "height": 70,
+      "verified": {
+        "max": 8,
+        "sketch": 21,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "8FF6663E-0CF3-4BC6-9017-4B0F49E606B1",
+        "master": "EB5DF158-4CE9-4226-A46A-FEB560E21AFA"
+      },
+      "designKey": "core/dropdown"
+    },
+    {
+      "kind": "ActionMenu",
+      "name": "Dropdown List / 02_w-delete / 2",
+      "sourceId": "2205E4E1-F78B-422E-90EE-2A4E5927C032",
+      "groupId": "2205E4E1-F78B-422E-90EE-2A4E5927C032",
+      "width": 140,
+      "height": 166,
+      "verified": {
+        "max": 8,
+        "sketch": 429,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "B8DFE5BB-2965-4F51-B971-35B260AA640E",
+        "master": "15CA56D6-2FB1-4DD1-936B-FA6B04527D88"
+      },
+      "designKey": "core/dropdown"
+    },
+    {
+      "kind": "ActionMenu",
+      "name": "Dropdown List / 01_Normal / 2",
+      "sourceId": "AA573F2F-8D8E-4CE3-8724-5852C36F45BB",
+      "groupId": "AA573F2F-8D8E-4CE3-8724-5852C36F45BB",
+      "width": 100,
+      "height": 70,
+      "verified": {
+        "max": 8,
+        "sketch": 21,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "8FF6663E-0CF3-4BC6-9017-4B0F49E606B1",
+        "master": "EB5DF158-4CE9-4226-A46A-FEB560E21AFA"
+      },
+      "designKey": "core/dropdown"
+    },
+    {
+      "kind": "ActionMenu",
+      "name": "Dropdown List / 02_w-delete / 2",
+      "sourceId": "C93F2D9E-1981-468C-9B36-684E5817702F",
+      "groupId": "C93F2D9E-1981-468C-9B36-684E5817702F",
+      "width": 140,
+      "height": 166,
+      "verified": {
+        "max": 8,
+        "sketch": 429,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "B8DFE5BB-2965-4F51-B971-35B260AA640E",
+        "master": "15CA56D6-2FB1-4DD1-936B-FA6B04527D88"
+      },
+      "designKey": "core/dropdown"
+    },
+    {
+      "kind": "TemplateToolbar",
+      "name": "Toolbar / 01_Standard / 03_toolbar@search-button main",
+      "sourceId": "07A5E1D4-5D8D-405E-8D5F-37E2BC69D372",
+      "groupId": "07A5E1D4-5D8D-405E-8D5F-37E2BC69D372",
+      "width": 1410,
+      "height": 54,
+      "verified": {
+        "max": 10,
+        "sketch": 216,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/toolbar"
+    },
+    {
+      "kind": "TemplateFilters",
+      "name": "Filter Panel @standard",
+      "sourceId": "4751F397-24CB-4A0C-A50A-3FF092C25AD1",
+      "groupId": "4751F397-24CB-4A0C-A50A-3FF092C25AD1",
+      "width": 210,
+      "height": 376,
+      "verified": {
+        "max": 0,
+        "sketch": 3672,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "TemplateCard",
+      "name": "Card View / 15_deploy model / 1_normal Copy 3",
+      "sourceId": "4FEC7063-E7FC-4137-A262-DF2ABC10B6E4",
+      "groupId": "4FEC7063-E7FC-4137-A262-DF2ABC10B6E4",
+      "width": 380,
+      "height": 216,
+      "verified": {
+        "max": 16,
+        "sketch": 2548,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "08F9C744-C0BC-4E7B-8805-7243B58772AA",
+        "master": "1839435E-0B36-4DE4-AA98-F94B287F5545"
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "TemplateCard",
+      "name": "Card View / 15_deploy model / 1_normal",
+      "sourceId": "54524BE9-7459-42B1-BD29-4C4AAB8CE3E6",
+      "groupId": "54524BE9-7459-42B1-BD29-4C4AAB8CE3E6",
+      "width": 380,
+      "height": 216,
+      "verified": {
+        "max": 11,
+        "sketch": 2825,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "5502B89B-352F-485E-A18A-989936FB4840",
+        "master": "24A7080B-EAD7-4C49-AC61-846B66E07AB4"
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "TemplateTip",
+      "name": "Tooltip / 01_SingleLine@arrow-down",
+      "sourceId": "5F8AACA8-2B25-4F57-8F88-B75E8F4AF42C",
+      "groupId": "5F8AACA8-2B25-4F57-8F88-B75E8F4AF42C",
+      "width": 92,
+      "height": 33,
+      "verified": {
+        "max": 3,
+        "sketch": 357,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "3783D1EC-D567-420D-9A23-1602FB2F1D39",
+        "master": "2C89B50B-4F63-421C-B5D8-B271C2CC36F4"
+      },
+      "designKey": "core/tooltip"
+    },
+    {
+      "kind": "TemplateCard",
+      "name": "Card View / 15_deploy model / 1_normal Copy",
+      "sourceId": "8A92DBFF-F039-4FBB-BB9B-7DF726F1B81F",
+      "groupId": "8A92DBFF-F039-4FBB-BB9B-7DF726F1B81F",
+      "width": 380,
+      "height": 216,
+      "verified": {
+        "max": 11,
+        "sketch": 2703,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "5502B89B-352F-485E-A18A-989936FB4840",
+        "master": "24A7080B-EAD7-4C49-AC61-846B66E07AB4"
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "TemplateCard",
+      "name": "Card View / 15_deploy model / 2_hover",
+      "sourceId": "C3641C3C-4568-4379-9442-9990F4CE6356",
+      "groupId": "C3641C3C-4568-4379-9442-9990F4CE6356",
+      "width": 380,
+      "height": 216,
+      "verified": {
+        "max": 11,
+        "sketch": 2698,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "5502B89B-352F-485E-A18A-989936FB4840",
+        "master": "24A7080B-EAD7-4C49-AC61-846B66E07AB4"
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "TemplateCard",
+      "name": "Card View / 15_deploy model / 1_normal Copy 2",
+      "sourceId": "CFDA6301-835E-44B3-BA37-C02FD0403765",
+      "groupId": "CFDA6301-835E-44B3-BA37-C02FD0403765",
+      "width": 380,
+      "height": 216,
+      "verified": {
+        "max": 11,
+        "sketch": 2975,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "5502B89B-352F-485E-A18A-989936FB4840",
+        "master": "24A7080B-EAD7-4C49-AC61-846B66E07AB4"
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "TemplateDescription",
+      "name": "Accordions / 03_Explanation / 01_single @1_closed",
+      "sourceId": "DD1FD203-63DA-44F4-8DD3-443799915A3C",
+      "groupId": "DD1FD203-63DA-44F4-8DD3-443799915A3C",
+      "width": 1410,
+      "height": 32,
+      "verified": {
+        "max": 15,
+        "sketch": 263,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "63D9F78D-30B9-4CF4-9A09-2A1C75DA38F4",
+        "master": "3A15A47A-C11D-4F34-83C8-CFD7F59AECFA"
+      },
+      "designKey": "core/expansion"
+    },
+    {
+      "kind": "ServiceCard",
+      "name": "Card / 01@all_standard Copy",
+      "sourceId": "1272ECCB-32D6-490F-BB52-04496BDC12D6",
+      "groupId": "1272ECCB-32D6-490F-BB52-04496BDC12D6",
+      "width": 1010,
+      "height": 206,
+      "verified": {
+        "max": 11,
+        "browserRGBA": 3,
+        "browserMaximum": 26,
+        "browserComposited": 16,
+        "browserAlpha": 5,
+        "sketch": 3992,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "ServiceToolbar",
+      "name": "Toolbar / 01_toolbar@all",
+      "sourceId": "66C9DCD3-A644-4DFB-836B-F1E8A8719F42",
+      "groupId": "66C9DCD3-A644-4DFB-836B-F1E8A8719F42",
+      "width": 1010,
+      "height": 54,
+      "verified": {
+        "max": 10,
+        "browserRGBA": 0,
+        "browserMaximum": 10,
+        "browserComposited": 3,
+        "browserAlpha": 2,
+        "sketch": 477,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "E3519100-A268-43AA-946C-6EAFB8C08CF6",
+        "master": "032693C7-91B4-4938-A1C6-06FEB6CC89FC"
+      },
+      "designKey": "core/toolbar"
+    },
+    {
+      "kind": "ServiceCard",
+      "name": "Card / 01@all_standard Copy 3",
+      "sourceId": "689D9A46-73CF-4101-8129-F949A8E859CD",
+      "groupId": "689D9A46-73CF-4101-8129-F949A8E859CD",
+      "width": 1010,
+      "height": 206,
+      "verified": {
+        "max": 11,
+        "browserRGBA": 3,
+        "browserMaximum": 26,
+        "browserComposited": 7,
+        "browserAlpha": 5,
+        "sketch": 4125,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "ServicePager",
+      "name": "Table / 03_Pagination / 01_@standard",
+      "sourceId": "6DE3FE6C-97BA-4FA9-9464-CFC3B757368B",
+      "groupId": "6DE3FE6C-97BA-4FA9-9464-CFC3B757368B",
+      "width": 1010,
+      "height": 38,
+      "verified": {
+        "max": 2,
+        "browserRGBA": 0,
+        "browserMaximum": 13,
+        "browserComposited": 13,
+        "browserAlpha": 2,
+        "sketch": 334,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "DB931A96-4D40-4672-A0D8-DADFF9C2BEF2",
+        "master": "068A7C82-961D-4F87-BEA7-A002CB7B7BE1"
+      },
+      "designKey": "core/pagination"
+    },
+    {
+      "kind": "ServiceCard",
+      "name": "Card / 01@all_standard",
+      "sourceId": "87E300E7-942B-420D-A2B8-6F5F46CF27D8",
+      "groupId": "87E300E7-942B-420D-A2B8-6F5F46CF27D8",
+      "width": 1010,
+      "height": 206,
+      "verified": {
+        "max": 13,
+        "browserRGBA": 3,
+        "browserMaximum": 26,
+        "browserComposited": 13,
+        "browserAlpha": 5,
+        "sketch": 4852,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "ServiceSecondary",
+      "name": "Dropdown List / 01_Normal / 2",
+      "sourceId": "A7D7A7EF-C416-46A5-A178-D984C057A5D2",
+      "groupId": "A7D7A7EF-C416-46A5-A178-D984C057A5D2",
+      "width": 140,
+      "height": 70,
+      "verified": {
+        "max": 8,
+        "browserRGBA": 0,
+        "browserMaximum": 8,
+        "browserComposited": 3,
+        "browserAlpha": 3,
+        "sketch": 268,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "8FF6663E-0CF3-4BC6-9017-4B0F49E606B1",
+        "master": "EB5DF158-4CE9-4226-A46A-FEB560E21AFA"
+      },
+      "designKey": "core/dropdown"
+    },
+    {
+      "kind": "ServiceCard",
+      "name": "Card / 01@all_standard Copy 4",
+      "sourceId": "AF65F63A-B466-43A3-9606-24F1B818BFEC",
+      "groupId": "AF65F63A-B466-43A3-9606-24F1B818BFEC",
+      "width": 1010,
+      "height": 206,
+      "verified": {
+        "max": 11,
+        "browserRGBA": 3,
+        "browserMaximum": 26,
+        "browserComposited": 7,
+        "browserAlpha": 5,
+        "sketch": 4495,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "ServiceDescription",
+      "name": "Accordions / 03_Explanation / 02_two @1_closed",
+      "sourceId": "BB49D79D-5CB5-4ACD-963D-3F70BB314DCA",
+      "groupId": "BB49D79D-5CB5-4ACD-963D-3F70BB314DCA",
+      "width": 1010,
+      "height": 64,
+      "verified": {
+        "max": 11,
+        "browserRGBA": 0,
+        "browserMaximum": 13,
+        "browserComposited": 4,
+        "browserAlpha": 11,
+        "sketch": 386,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "7DC71863-020F-4D8A-A01A-3F1C1FE751A3",
+        "master": "3C8EC4F2-FD5B-41E2-B759-7D9F0806574A"
+      },
+      "designKey": "core/expansion"
+    },
+    {
+      "kind": "ServiceActions",
+      "name": "Dropdown List / 02_w-delete / 7",
+      "sourceId": "DCF2FB52-952A-43FA-A534-6255A70B9A92",
+      "groupId": "DCF2FB52-952A-43FA-A534-6255A70B9A92",
+      "width": 140,
+      "height": 256,
+      "verified": {
+        "max": 8,
+        "browserRGBA": 0,
+        "browserMaximum": 8,
+        "browserComposited": 3,
+        "browserAlpha": 3,
+        "sketch": 774,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "6CDC6663-BA43-401B-8210-F76AC623FDB9",
+        "master": "35D9443D-D881-41A7-B15C-D056C74E9E04"
+      },
+      "designKey": "core/dropdown"
+    },
+    {
+      "kind": "ServiceCard",
+      "name": "Card / 01@all_standard Copy 2",
+      "sourceId": "E6E167BD-64A7-413D-95A9-F9E5B71605F0",
+      "groupId": "E6E167BD-64A7-413D-95A9-F9E5B71605F0",
+      "width": 1010,
+      "height": 206,
+      "verified": {
+        "max": 11,
+        "browserRGBA": 3,
+        "browserMaximum": 26,
+        "browserComposited": 6,
+        "browserAlpha": 5,
+        "sketch": 4671,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "DeployAdvancedResources",
+      "name": "Resources - Advanced Config",
+      "sourceId": "079A9968-E40F-4A7F-9A24-4D742AC6C333",
+      "groupId": "079A9968-E40F-4A7F-9A24-4D742AC6C333",
+      "width": 1130,
+      "height": 2366,
+      "verified": {
+        "max": 12,
+        "browserRGBA": 0,
+        "browserMaximum": 15,
+        "browserComposited": 15,
+        "browserAlpha": 0,
+        "sketch": 10753,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "DeployModel",
+      "name": "Form2 - Model Config",
+      "sourceId": "1DD505E0-163F-41A8-B929-AF8C0909BF5E",
+      "groupId": "1DD505E0-163F-41A8-B929-AF8C0909BF5E",
+      "width": 530,
+      "height": 390,
+      "verified": {
+        "max": 3,
+        "browserRGBA": 0,
+        "browserMaximum": 3,
+        "browserComposited": 3,
+        "browserAlpha": 0,
+        "sketch": 2890,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "DeployTabs",
+      "name": "Tabs / 01_Tab1 @2 ",
+      "sourceId": "40099ABA-58D9-4061-8C80-F28CE63EEF69",
+      "groupId": "40099ABA-58D9-4061-8C80-F28CE63EEF69",
+      "width": 1190,
+      "height": 38,
+      "verified": {
+        "max": 8,
+        "browserRGBA": 0,
+        "browserMaximum": 8,
+        "browserComposited": 0,
+        "browserAlpha": 4,
+        "sketch": 656,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/tabs"
+    },
+    {
+      "kind": "DeploySurface",
+      "name": "Bg",
+      "sourceId": "6DCD0988-7600-42B2-AABE-F858A3A6E8F1",
+      "groupId": "6DCD0988-7600-42B2-AABE-F858A3A6E8F1",
+      "width": 1230,
+      "height": 4258,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 20,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "DeployBase",
+      "name": "Form1 - Base Info",
+      "sourceId": "7996F74F-5B5C-41E6-802E-77CF48416732",
+      "groupId": "7996F74F-5B5C-41E6-802E-77CF48416732",
+      "width": 890,
+      "height": 239,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 5,
+        "browserComposited": 5,
+        "browserAlpha": 1,
+        "sketch": 4835,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "DeploySectionTitle",
+      "name": "Text / 01_Title / 02_14px @1_txt-only",
+      "sourceId": "7B0AD936-A735-47B4-B284-44FAE382C22B",
+      "groupId": "7B0AD936-A735-47B4-B284-44FAE382C22B",
+      "width": 56,
+      "height": 20,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 267,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "00DA77D5-E38A-41B0-B1EB-E23C61B9E205",
+        "master": "A134F672-F6D2-4EB9-B563-0A6663F239B3"
+      },
+      "designKey": "core/header"
+    },
+    {
+      "kind": "DeployFooter",
+      "name": "Footer / Step @2_mid",
+      "sourceId": "845D1B52-D360-408E-8DB6-212D67BA7318",
+      "groupId": "845D1B52-D360-408E-8DB6-212D67BA7318",
+      "width": 1270,
+      "height": 50,
+      "verified": {
+        "max": 2,
+        "browserRGBA": 0,
+        "browserMaximum": 2,
+        "browserComposited": 2,
+        "browserAlpha": 2,
+        "sketch": 333,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "ECEC82F5-05BA-440D-A35E-DA038F7DBA99",
+        "master": "4E6E0E4E-C344-4517-A797-682AEA68CF62"
+      },
+      "designKey": "extend/step-layout"
+    },
+    {
+      "kind": "DeployResources",
+      "name": "Resources - Base Info",
+      "sourceId": "A1DDF58B-66E6-46CF-860D-2A8D124767C3",
+      "groupId": "A1DDF58B-66E6-46CF-860D-2A8D124767C3",
+      "width": 1120,
+      "height": 776,
+      "verified": {
+        "max": 12,
+        "browserRGBA": 1,
+        "browserMaximum": 24,
+        "browserComposited": 11,
+        "browserAlpha": 13,
+        "sketch": 9437,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "DeployMode",
+      "name": "Form3 - Reasoning Mode",
+      "sourceId": "A7E2E020-6FFD-4CC5-A3FF-9D2A1B4A9E9B",
+      "groupId": "A7E2E020-6FFD-4CC5-A3FF-9D2A1B4A9E9B",
+      "width": 680,
+      "height": 214,
+      "verified": {
+        "max": 9,
+        "browserRGBA": 0,
+        "browserMaximum": 9,
+        "browserComposited": 9,
+        "browserAlpha": 0,
+        "sketch": 2967,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "DeployImage",
+      "name": "Input / 01_Default / 01_@normal",
+      "sourceId": "BF4BB25C-B4ED-44E7-B35D-EB52F867CB72",
+      "groupId": "BF4BB25C-B4ED-44E7-B35D-EB52F867CB72",
+      "width": 440,
+      "height": 30,
+      "verified": {
+        "max": 3,
+        "browserRGBA": 0,
+        "browserMaximum": 3,
+        "browserComposited": 3,
+        "browserAlpha": 0,
+        "sketch": 582,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "BA3EE223-7CD8-43DB-8175-BD3BAEE0D171",
+        "master": "45E17D53-23AD-4E15-A188-C7C188ACC63C"
+      },
+      "designKey": "core/input"
+    },
+    {
+      "kind": "HistoryCurrent",
+      "name": "Table / 01_Standard / 02_Row @1_no-chk-no-action",
+      "sourceId": "0ED56C3F-2866-4F1A-B2EF-B2A8D1E8DCE3",
+      "groupId": "0ED56C3F-2866-4F1A-B2EF-B2A8D1E8DCE3",
+      "width": 1010,
+      "height": 45,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 966,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/table"
+    },
+    {
+      "kind": "ResourceThird",
+      "name": "table1 copy 2",
+      "sourceId": "16860417-CD43-4DB8-A156-4E801152A2FC",
+      "groupId": "16860417-CD43-4DB8-A156-4E801152A2FC",
+      "width": 1010,
+      "height": 250,
+      "verified": {
+        "max": 8,
+        "browserRGBA": 2,
+        "browserMaximum": 38,
+        "browserComposited": 7,
+        "browserAlpha": 7,
+        "sketch": 5128,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/table"
+    },
+    {
+      "kind": "ResourceDescription",
+      "name": "Accordions / 03_Explanation / 01_single @2_opened",
+      "sourceId": "2D645F30-2846-4831-8B90-A13A33D23B25",
+      "groupId": "2D645F30-2846-4831-8B90-A13A33D23B25",
+      "width": 1010,
+      "height": 64,
+      "verified": {
+        "max": 13,
+        "browserRGBA": 0,
+        "browserMaximum": 15,
+        "browserComposited": 5,
+        "browserAlpha": 5,
+        "sketch": 2199,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "65BF2A44-115B-432E-A64C-52B039935491",
+        "master": "6ABF9C90-BBFB-4A9E-B6D8-78A2BA21C826"
+      },
+      "designKey": "core/expansion"
+    },
+    {
+      "kind": "HistoryColumns",
+      "name": "Table / 01_Standard / 01_header @1_no-chk-no-action",
+      "sourceId": "2F7D01CD-8F3E-4F5D-AA1A-74935BAF212A",
+      "groupId": "2F7D01CD-8F3E-4F5D-AA1A-74935BAF212A",
+      "width": 1010,
+      "height": 30,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 2034,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/table"
+    },
+    {
+      "kind": "HistoryOlder",
+      "name": "Table / 01_Standard / 02_Row @1_no-chk-no-action Copy 2",
+      "sourceId": "2F85066B-203A-41E9-9A14-0CD37F3539E7",
+      "groupId": "2F85066B-203A-41E9-9A14-0CD37F3539E7",
+      "width": 1010,
+      "height": 45,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 1010,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/table"
+    },
+    {
+      "kind": "HistorySurface",
+      "name": "bg-white-w-shadow",
+      "sourceId": "695B5B79-1672-4394-94D0-DBB42E767A83",
+      "groupId": "695B5B79-1672-4394-94D0-DBB42E767A83",
+      "width": 1010,
+      "height": 257,
+      "verified": {
+        "max": 10,
+        "browserRGBA": 0,
+        "browserMaximum": 10,
+        "browserComposited": 2,
+        "browserAlpha": 2,
+        "sketch": 9,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "ResourceToolbar",
+      "name": "Toolbar / 01_Standard / 06_toolbar@sel-action-button-main",
+      "sourceId": "74A9915A-E865-4DED-A9B0-42D827863F21",
+      "groupId": "74A9915A-E865-4DED-A9B0-42D827863F21",
+      "width": 1010,
+      "height": 54,
+      "verified": {
+        "max": 10,
+        "browserRGBA": 0,
+        "browserMaximum": 10,
+        "browserComposited": 3,
+        "browserAlpha": 2,
+        "sketch": 182,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "E3519100-A268-43AA-946C-6EAFB8C08CF6",
+        "master": "032693C7-91B4-4938-A1C6-06FEB6CC89FC"
+      },
+      "designKey": "core/toolbar"
+    },
+    {
+      "kind": "HistoryPrevious",
+      "name": "Table / 01_Standard / 02_Row @1_no-chk-no-action Copy",
+      "sourceId": "A7A525E1-491E-4B64-80A9-900EB138026D",
+      "groupId": "A7A525E1-491E-4B64-80A9-900EB138026D",
+      "width": 1010,
+      "height": 45,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 987,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/table"
+    },
+    {
+      "kind": "ResourceFirst",
+      "name": "table1",
+      "sourceId": "A7C7C000-591D-45EE-B610-4F19B1828AED",
+      "groupId": "A7C7C000-591D-45EE-B610-4F19B1828AED",
+      "width": 1010,
+      "height": 340,
+      "verified": {
+        "max": 8,
+        "browserRGBA": 2,
+        "browserMaximum": 38,
+        "browserComposited": 14,
+        "browserAlpha": 7,
+        "sketch": 7834,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/table"
+    },
+    {
+      "kind": "HistoryPager",
+      "name": "Table / 05_Pagination / 01_std@1_default",
+      "sourceId": "B0BCDEFB-45F6-44E2-8796-F44DE09B7F52",
+      "groupId": "B0BCDEFB-45F6-44E2-8796-F44DE09B7F52",
+      "width": 1010,
+      "height": 38,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 235,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "73036B76-69D5-4BB0-B4BA-88EAAE52E1B1",
+        "master": "F910A7B5-3EDE-4089-A639-3FE1DDA255C4"
+      },
+      "designKey": "core/pagination"
+    },
+    {
+      "kind": "ResourceMenu",
+      "name": "Dropdown List / 02_w-delete / 7",
+      "sourceId": "B58D7099-206B-4AC4-8F7E-67F622FC17F8",
+      "groupId": "B58D7099-206B-4AC4-8F7E-67F622FC17F8",
+      "width": 140,
+      "height": 256,
+      "verified": {
+        "max": 8,
+        "browserRGBA": 0,
+        "browserMaximum": 8,
+        "browserComposited": 3,
+        "browserAlpha": 3,
+        "sketch": 774,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "6CDC6663-BA43-401B-8210-F76AC623FDB9",
+        "master": "35D9443D-D881-41A7-B15C-D056C74E9E04"
+      },
+      "designKey": "core/dropdown"
+    },
+    {
+      "kind": "HistoryDescription",
+      "name": "Accordions / 03_Explanation / 01_single @2_opened",
+      "sourceId": "C2DF706E-1587-4341-9E6E-A7D6BC145A96",
+      "groupId": "C2DF706E-1587-4341-9E6E-A7D6BC145A96",
+      "width": 1010,
+      "height": 64,
+      "verified": {
+        "max": 13,
+        "browserRGBA": 0,
+        "browserMaximum": 15,
+        "browserComposited": 5,
+        "browserAlpha": 5,
+        "sketch": 1755,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "65BF2A44-115B-432E-A64C-52B039935491",
+        "master": "6ABF9C90-BBFB-4A9E-B6D8-78A2BA21C826"
+      },
+      "designKey": "core/expansion"
+    },
+    {
+      "kind": "HistoryToolbar",
+      "name": "Toolbar / 01_Standard / 01_toolbar@search-no-buttons",
+      "sourceId": "D15DDE2B-92AC-4BE8-BA2B-30E3902C402A",
+      "groupId": "D15DDE2B-92AC-4BE8-BA2B-30E3902C402A",
+      "width": 1010,
+      "height": 54,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 1,
+        "browserComposited": 0,
+        "browserAlpha": 1,
+        "sketch": 386,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "8FC774B6-61E7-4586-B02A-C5D969CA284B",
+        "master": "B1EC090B-B9A8-4DAF-BB55-A2F78932EF11"
+      },
+      "designKey": "core/toolbar"
+    },
+    {
+      "kind": "ResourceSecond",
+      "name": "table1 copy",
+      "sourceId": "F424BE58-A8D5-4D9B-A8A1-A61941E029DF",
+      "groupId": "F424BE58-A8D5-4D9B-A8A1-A61941E029DF",
+      "width": 1010,
+      "height": 295,
+      "verified": {
+        "max": 8,
+        "browserRGBA": 2,
+        "browserMaximum": 38,
+        "browserComposited": 14,
+        "browserAlpha": 7,
+        "sketch": 6623,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/table"
+    },
+    {
+      "kind": "KpandaTitle",
+      "name": "PageTitle / 03_3rd@3_w-buttons",
+      "sourceId": "82EE76AF-8596-4068-B9ED-5FF3A1DC6E7A",
+      "groupId": "82EE76AF-8596-4068-B9ED-5FF3A1DC6E7A",
+      "width": 1070,
+      "height": 60,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 2,
+        "browserComposited": 3,
+        "browserAlpha": 4,
+        "sketch": 2527,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/header"
+    },
+    {
+      "kind": "KpandaRail",
+      "name": "P-NAV-3rd",
+      "sourceId": "DD2A4D98-1A6A-4B17-81F3-CF6753D627D8",
+      "groupId": "DD2A4D98-1A6A-4B17-81F3-CF6753D627D8",
+      "width": 210,
+      "height": 820,
+      "verified": {
+        "max": 11,
+        "browserRGBA": 0,
+        "browserMaximum": 1,
+        "browserComposited": 2,
+        "browserAlpha": 2,
+        "sketch": 2128,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/nav"
+    },
+    {
+      "kind": "PodBasics",
+      "name": "Card / 02_Simple / 01_100%w-running-status",
+      "sourceId": "E3C50C9A-3D3B-42C8-95CA-3756A01595FE",
+      "groupId": "E3C50C9A-3D3B-42C8-95CA-3756A01595FE",
+      "width": 1010,
+      "height": 160,
+      "verified": {
+        "max": 11,
+        "browserRGBA": 3,
+        "browserMaximum": 38,
+        "browserComposited": 5,
+        "browserAlpha": 5,
+        "sketch": 9441,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "HydraBase",
+      "name": "Form - Base Info",
+      "sourceId": "124CB312-3C33-47D1-AC9B-AA11E8AEB079",
+      "groupId": "124CB312-3C33-47D1-AC9B-AA11E8AEB079",
+      "width": 1180,
+      "height": 752,
+      "verified": {
+        "max": 11,
+        "browserRGBA": 0,
+        "browserMaximum": 13,
+        "browserComposited": 9,
+        "browserAlpha": 7,
+        "sketch": 18581,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "HydraResources",
+      "name": "资源配置",
+      "sourceId": "4B48BEF9-B0FE-4D78-B743-BAB6FD3D70DD",
+      "groupId": "4B48BEF9-B0FE-4D78-B743-BAB6FD3D70DD",
+      "width": 1190,
+      "height": 1064,
+      "verified": {
+        "max": 12,
+        "browserRGBA": 0,
+        "browserMaximum": 8,
+        "browserComposited": 7,
+        "browserAlpha": 4,
+        "sketch": 12285,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "HydraSurface",
+      "name": "Bg",
+      "sourceId": "A8BC89D5-1BCA-4E0E-B3AB-D807C0BCD39D",
+      "groupId": "A8BC89D5-1BCA-4E0E-B3AB-D807C0BCD39D",
+      "width": 1230,
+      "height": 2578,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 20,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "HydraMode",
+      "name": "Form - Reasoning Mode",
+      "sourceId": "AB0B0135-94EB-4C7B-9253-8505BE145C2C",
+      "groupId": "AB0B0135-94EB-4C7B-9253-8505BE145C2C",
+      "width": 700,
+      "height": 214,
+      "verified": {
+        "max": 5,
+        "browserRGBA": 0,
+        "browserMaximum": 5,
+        "browserComposited": 5,
+        "browserAlpha": 0,
+        "sketch": 3141,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "HydraFooter",
+      "name": "Footer / Step @2_mid",
+      "sourceId": "AE97AE1A-7315-4D85-948C-A9F9F334372A",
+      "groupId": "AE97AE1A-7315-4D85-948C-A9F9F334372A",
+      "width": 1270,
+      "height": 50,
+      "verified": {
+        "max": 2,
+        "browserRGBA": 0,
+        "browserMaximum": 2,
+        "browserComposited": 2,
+        "browserAlpha": 2,
+        "sketch": 333,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "ECEC82F5-05BA-440D-A35E-DA038F7DBA99",
+        "master": "4E6E0E4E-C344-4517-A797-682AEA68CF62"
+      },
+      "designKey": "extend/step-layout"
+    },
+    {
+      "kind": "HydraModel",
+      "name": "Form - Model Config",
+      "sourceId": "DC205914-5180-44F0-8363-D97F008F7D7C",
+      "groupId": "DC205914-5180-44F0-8363-D97F008F7D7C",
+      "width": 530,
+      "height": 390,
+      "verified": {
+        "max": 3,
+        "browserRGBA": 0,
+        "browserMaximum": 3,
+        "browserComposited": 3,
+        "browserAlpha": 0,
+        "sketch": 2876,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "ServiceTopology",
+      "name": "服务拓扑",
+      "sourceId": "0CD4893E-1DA0-47E7-BC5F-851FCA3A0FB0",
+      "groupId": "0CD4893E-1DA0-47E7-BC5F-851FCA3A0FB0",
+      "width": 1010,
+      "height": 374,
+      "verified": {
+        "max": 11,
+        "browserRGBA": 9,
+        "browserMaximum": 38,
+        "browserComposited": 15,
+        "browserAlpha": 5,
+        "sketch": 6596,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "ServiceSummary",
+      "name": "Card / 02_Simple / 03_100%w@2Rows",
+      "sourceId": "39B12646-2E10-4B33-9CCF-5C2817789609",
+      "groupId": "39B12646-2E10-4B33-9CCF-5C2817789609",
+      "width": 1010,
+      "height": 172,
+      "verified": {
+        "max": 11,
+        "browserRGBA": 3,
+        "browserMaximum": 38,
+        "browserComposited": 7,
+        "browserAlpha": 5,
+        "sketch": 3622,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "ConfigurationSummary",
+      "name": "Card / 02_Simple / 03_100%w@2Rows",
+      "sourceId": "4E8073AA-A145-4D6F-9503-EFBC20A28040",
+      "groupId": "4E8073AA-A145-4D6F-9503-EFBC20A28040",
+      "width": 1010,
+      "height": 172,
+      "verified": {
+        "max": 11,
+        "browserRGBA": 3,
+        "browserMaximum": 38,
+        "browserComposited": 7,
+        "browserAlpha": 5,
+        "sketch": 3622,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "MonitoringDescription",
+      "name": "Accordions / 03_Explanation / 01_single @2_opened",
+      "sourceId": "53BBB726-DFD0-47B7-86BC-FCA9BE2397B7",
+      "groupId": "53BBB726-DFD0-47B7-86BC-FCA9BE2397B7",
+      "width": 1010,
+      "height": 84,
+      "verified": {
+        "max": 13,
+        "browserRGBA": 0,
+        "browserMaximum": 15,
+        "browserComposited": 5,
+        "browserAlpha": 5,
+        "sketch": 3126,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "65BF2A44-115B-432E-A64C-52B039935491",
+        "master": "6ABF9C90-BBFB-4A9E-B6D8-78A2BA21C826"
+      },
+      "designKey": "core/expansion"
+    },
+    {
+      "kind": "MonitoringSearch",
+      "name": "Dropdown List / 03_w-search / 05_icon-status-tag",
+      "sourceId": "597159AC-90CA-47A7-81DA-14BB650D443A",
+      "groupId": "597159AC-90CA-47A7-81DA-14BB650D443A",
+      "width": 350,
+      "height": 327,
+      "verified": {
+        "max": 10,
+        "browserRGBA": 0,
+        "browserMaximum": 10,
+        "browserComposited": 10,
+        "browserAlpha": 3,
+        "sketch": 3059,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "E2F5CA08-7FA2-4D49-8C5D-45047097CB89",
+        "master": "9A2FDA9D-3EC8-4D70-9817-128FE1925270"
+      },
+      "designKey": "core/dropdown"
+    },
+    {
+      "kind": "MonitoringCharts",
+      "name": "Charts",
+      "sourceId": "5C9496D6-6C60-47E7-A2E8-ABFC24592964",
+      "groupId": "5C9496D6-6C60-47E7-A2E8-ABFC24592964",
+      "width": 1010,
+      "height": 347,
+      "verified": {
+        "max": 15,
+        "browserRGBA": 0,
+        "browserMaximum": 15,
+        "browserComposited": 6,
+        "browserAlpha": 1,
+        "sketch": 9627,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "ConfigurationSettings",
+      "name": "模型服务配置",
+      "sourceId": "6D38C16F-4FF1-499E-92D0-D4D3BAF7B445",
+      "groupId": "6D38C16F-4FF1-499E-92D0-D4D3BAF7B445",
+      "width": 1010,
+      "height": 208,
+      "verified": {
+        "max": 11,
+        "browserRGBA": 6,
+        "browserMaximum": 38,
+        "browserComposited": 5,
+        "browserAlpha": 5,
+        "sketch": 4339,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "ConfigurationTabs",
+      "name": "Tabs / 01_Tab1 / 5_together @2 ",
+      "sourceId": "B5C2985E-DB54-4D14-BB01-E7546A536A6A",
+      "groupId": "B5C2985E-DB54-4D14-BB01-E7546A536A6A",
+      "width": 1010,
+      "height": 38,
+      "verified": {
+        "max": 5,
+        "browserRGBA": 0,
+        "browserMaximum": 5,
+        "browserComposited": 0,
+        "browserAlpha": 4,
+        "sketch": 320,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/tabs"
+    },
+    {
+      "kind": "ConfigurationMenu",
+      "name": "Dropdown List / 02_w-delete / 7",
+      "sourceId": "C427583D-6C26-47A5-9C1D-A61543D2D84B",
+      "groupId": "C427583D-6C26-47A5-9C1D-A61543D2D84B",
+      "width": 140,
+      "height": 256,
+      "verified": {
+        "max": 8,
+        "browserRGBA": 0,
+        "browserMaximum": 8,
+        "browserComposited": 3,
+        "browserAlpha": 3,
+        "sketch": 774,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "6CDC6663-BA43-401B-8210-F76AC623FDB9",
+        "master": "35D9443D-D881-41A7-B15C-D056C74E9E04"
+      },
+      "designKey": "core/dropdown"
+    },
+    {
+      "kind": "NewTestTip",
+      "name": "Tooltip / 01_SingleLine@arrow-right",
+      "sourceId": "14CAD2D3-904B-489E-8B42-7FB91774943D",
+      "groupId": "14CAD2D3-904B-489E-8B42-7FB91774943D",
+      "width": 49,
+      "height": 28,
+      "verified": {
+        "max": 3,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 3,
+        "browserAlpha": 3,
+        "sketch": 139,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "4ACA7C76-5BAC-4707-B58B-F1996034C9E5",
+        "master": "19B042EE-1F8E-4862-9FC0-083ADD3408FD"
+      },
+      "designKey": "core/tooltip"
+    },
+    {
+      "kind": "NewTestService",
+      "name": "Text field / Horizental / 01_baisc @2_M Copy",
+      "sourceId": "74193746-0252-4CBA-A276-9D91A1E9E2F3",
+      "groupId": "74193746-0252-4CBA-A276-9D91A1E9E2F3",
+      "width": 440,
+      "height": 50,
+      "verified": {
+        "max": 5,
+        "browserRGBA": 0,
+        "browserMaximum": 5,
+        "browserComposited": 5,
+        "browserAlpha": 0,
+        "sketch": 724,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "53BD666D-A51D-4E9F-BF00-59A90CDF0B3D",
+        "master": "C504C15F-E90D-4947-BFF9-3216C0869D30"
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "NewTestScope",
+      "name": "Text field / Horizental / 01_baisc @2_M",
+      "sourceId": "812F6CE2-1FE3-4FA9-A7D0-DE802C3E9B0A",
+      "groupId": "812F6CE2-1FE3-4FA9-A7D0-DE802C3E9B0A",
+      "width": 440,
+      "height": 50,
+      "verified": {
+        "max": 7,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 276,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "53BD666D-A51D-4E9F-BF00-59A90CDF0B3D",
+        "master": "C504C15F-E90D-4947-BFF9-3216C0869D30"
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "NewTestName",
+      "name": "Text field / Horizental / 01_baisc @2_M",
+      "sourceId": "B4CC2484-8EAC-483D-86E9-987648502A25",
+      "groupId": "B4CC2484-8EAC-483D-86E9-987648502A25",
+      "width": 440,
+      "height": 50,
+      "verified": {
+        "max": 1,
+        "browserRGBA": 0,
+        "browserMaximum": 1,
+        "browserComposited": 1,
+        "browserAlpha": 0,
+        "sketch": 495,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "53BD666D-A51D-4E9F-BF00-59A90CDF0B3D",
+        "master": "C504C15F-E90D-4947-BFF9-3216C0869D30"
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "NewTestAdvanced",
+      "name": "高级功能",
+      "sourceId": "B74AC896-0100-4BF2-BBCB-B703A23D5F40",
+      "groupId": "B74AC896-0100-4BF2-BBCB-B703A23D5F40",
+      "width": 780,
+      "height": 580,
+      "verified": {
+        "max": 6,
+        "browserRGBA": 0,
+        "browserMaximum": 5,
+        "browserComposited": 5,
+        "browserAlpha": 0,
+        "sketch": 7089,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "NewTestCases",
+      "name": "功能用例",
+      "sourceId": "BA726178-A0CA-4867-9248-14C99709170D",
+      "groupId": "BA726178-A0CA-4867-9248-14C99709170D",
+      "width": 440,
+      "height": 73,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 1463,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "TestDetails",
+      "name": "Content",
+      "sourceId": "CA9FFA01-741B-4E46-A95E-A618D046821F",
+      "groupId": "CA9FFA01-741B-4E46-A95E-A618D046821F",
+      "width": 1010,
+      "height": 1436,
+      "verified": {
+        "max": 15,
+        "browserRGBA": 11,
+        "browserMaximum": 38,
+        "browserComposited": 9,
+        "browserAlpha": 5,
+        "sketch": 66295,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "NewTestFooter",
+      "name": "Footer / Step @2_mid",
+      "sourceId": "D68EA97A-D17C-4BD5-BD3F-44FACB639344",
+      "groupId": "D68EA97A-D17C-4BD5-BD3F-44FACB639344",
+      "width": 1070,
+      "height": 50,
+      "verified": {
+        "max": 2,
+        "browserRGBA": 0,
+        "browserMaximum": 3,
+        "browserComposited": 3,
+        "browserAlpha": 2,
+        "sketch": 133,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "95392AE7-7BEF-4B3F-9892-FDD36A88FFA4",
+        "master": "FB41ECE6-8440-4D5D-8057-260390394E75"
+      },
+      "designKey": "extend/step-layout"
+    },
+    {
+      "kind": "NewTestSurface",
+      "name": "Bg",
+      "sourceId": "EFE7BF26-624A-4D48-BC83-B015F1D216D4",
+      "groupId": "EFE7BF26-624A-4D48-BC83-B015F1D216D4",
+      "width": 1030,
+      "height": 1550,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 20,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "NewTestBasic",
+      "name": "基本功能",
+      "sourceId": "F6964964-01C5-41C3-92B6-32799157FD42",
+      "groupId": "F6964964-01C5-41C3-92B6-32799157FD42",
+      "width": 800,
+      "height": 666,
+      "verified": {
+        "max": 3,
+        "browserRGBA": 0,
+        "browserMaximum": 3,
+        "browserComposited": 3,
+        "browserAlpha": 0,
+        "sketch": 12049,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "YamlSurface",
+      "name": "Bg",
+      "sourceId": "08F3EE75-618A-47CC-947C-F4D7388004AC",
+      "groupId": "08F3EE75-618A-47CC-947C-F4D7388004AC",
+      "width": 1230,
+      "height": 680,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 20,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "YamlDialog",
+      "name": "Yaml",
+      "sourceId": "0DCDD110-E2B7-476E-944C-612FF42508BB",
+      "groupId": "0DCDD110-E2B7-476E-944C-612FF42508BB",
+      "width": 600,
+      "height": 549,
+      "verified": {
+        "max": 9,
+        "browserRGBA": 2,
+        "browserMaximum": 24,
+        "browserComposited": 5,
+        "browserAlpha": 5,
+        "sketch": 4927,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/dialog"
+    },
+    {
+      "kind": "ReportDescription",
+      "name": "Accordions / 03_Explanation / 01_single @2_opened",
+      "sourceId": "199A1A4B-89F2-4111-B499-36144AD94E56",
+      "groupId": "199A1A4B-89F2-4111-B499-36144AD94E56",
+      "width": 1010,
+      "height": 64,
+      "verified": {
+        "max": 13,
+        "browserRGBA": 0,
+        "browserMaximum": 15,
+        "browserComposited": 5,
+        "browserAlpha": 5,
+        "sketch": 1809,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "65BF2A44-115B-432E-A64C-52B039935491",
+        "master": "6ABF9C90-BBFB-4A9E-B6D8-78A2BA21C826"
+      },
+      "designKey": "core/expansion"
+    },
+    {
+      "kind": "ReportContent",
+      "name": "Report",
+      "sourceId": "438443AB-FCE3-4B14-A0CD-5B9B82ECE84D",
+      "groupId": "438443AB-FCE3-4B14-A0CD-5B9B82ECE84D",
+      "width": 961,
+      "height": 281,
+      "verified": {
+        "max": 5,
+        "browserRGBA": 0,
+        "browserMaximum": 10,
+        "browserComposited": 10,
+        "browserAlpha": 1,
+        "sketch": 63130,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "YamlInfo",
+      "name": "Form - Base Info",
+      "sourceId": "455F664D-8275-446E-BC17-18B07D632910",
+      "groupId": "455F664D-8275-446E-BC17-18B07D632910",
+      "width": 890,
+      "height": 216,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 3,
+        "browserComposited": 3,
+        "browserAlpha": 1,
+        "sketch": 3192,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "YamlBackdrop",
+      "name": "Backdrop60%",
+      "sourceId": "4B0CE10A-6BB3-44B1-B91C-A90C3F4861BC",
+      "groupId": "4B0CE10A-6BB3-44B1-B91C-A90C3F4861BC",
+      "width": 1480,
+      "height": 850,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 0,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/dialog"
+    },
+    {
+      "kind": "YamlFooter",
+      "name": "Footer / Step @2_mid",
+      "sourceId": "5D8BD386-F577-4E79-B123-70A48FEF4895",
+      "groupId": "5D8BD386-F577-4E79-B123-70A48FEF4895",
+      "width": 1270,
+      "height": 50,
+      "verified": {
+        "max": 2,
+        "browserRGBA": 0,
+        "browserMaximum": 2,
+        "browserComposited": 2,
+        "browserAlpha": 2,
+        "sketch": 333,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "ECEC82F5-05BA-440D-A35E-DA038F7DBA99",
+        "master": "4E6E0E4E-C344-4517-A797-682AEA68CF62"
+      },
+      "designKey": "extend/step-layout"
+    },
+    {
+      "kind": "YamlLabel",
+      "name": "Text field / Label / Label Right / 03@with star",
+      "sourceId": "627C0E1E-1FEE-4658-9005-810DE6DFF7BE",
+      "groupId": "627C0E1E-1FEE-4658-9005-810DE6DFF7BE",
+      "width": 180,
+      "height": 20,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 343,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "E77597F0-7A1F-49AD-AF76-AB5708C8039B",
+        "master": "B1E0B709-83E2-472B-92FB-84404F4D5462"
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "ReportTable",
+      "name": "Table",
+      "sourceId": "6448ABED-E1DD-4A03-B8D6-33CA96647BFF",
+      "groupId": "6448ABED-E1DD-4A03-B8D6-33CA96647BFF",
+      "width": 1010,
+      "height": 257,
+      "verified": {
+        "max": 8,
+        "browserRGBA": 0,
+        "browserMaximum": 8,
+        "browserComposited": 8,
+        "browserAlpha": 1,
+        "sketch": 5016,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/table"
+    },
+    {
+      "kind": "ReportMenu",
+      "name": "Dropdown List / 02_w-delete / 2",
+      "sourceId": "65EC8681-A85E-4CCC-A23B-6BC8BF5809E0",
+      "groupId": "65EC8681-A85E-4CCC-A23B-6BC8BF5809E0",
+      "width": 140,
+      "height": 106,
+      "verified": {
+        "max": 8,
+        "browserRGBA": 0,
+        "browserMaximum": 8,
+        "browserComposited": 3,
+        "browserAlpha": 3,
+        "sketch": 214,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "0A02C245-F960-499E-8F02-36D32D8E1B94",
+        "master": "416979CD-8971-4194-ACD9-AE0BFF3E94A2"
+      },
+      "designKey": "core/dropdown"
+    },
+    {
+      "kind": "YamlEditor",
+      "name": "Yaml / 02_700*400",
+      "sourceId": "8A88D43A-53EA-4479-BB87-657F145145E1",
+      "groupId": "8A88D43A-53EA-4479-BB87-657F145145E1",
+      "width": 700,
+      "height": 380,
+      "verified": {
+        "max": 4,
+        "browserRGBA": 0,
+        "browserMaximum": 3,
+        "browserComposited": 3,
+        "browserAlpha": 1,
+        "sketch": 5141,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "9DE35287-2DEE-4834-A6C9-8EB5170F36B0",
+        "master": "BCA26EDF-1756-4B9E-8607-2DECC1BFAAF7"
+      },
+      "designKey": "extend/code-editor"
+    },
+    {
+      "kind": "ReportDialog",
+      "name": "Dialog / 02_Standard Empty",
+      "sourceId": "9C6406F6-D040-49DA-A148-3039125CE5B7",
+      "groupId": "9C6406F6-D040-49DA-A148-3039125CE5B7",
+      "width": 1000,
+      "height": 1503,
+      "verified": {
+        "max": 9,
+        "browserRGBA": 2,
+        "browserMaximum": 24,
+        "browserComposited": 5,
+        "browserAlpha": 5,
+        "sketch": 554,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "DBF82AE2-D121-4E8D-9AFD-B21502A2D4EF",
+        "master": "158A1C39-3C59-41B3-BE0C-4B9AF6743509"
+      },
+      "designKey": "core/dialog"
+    },
+    {
+      "kind": "YamlHelp",
+      "name": "Text / 05_Helptext / 1_text @grey",
+      "sourceId": "B2C444E4-F10A-4265-9131-366C99523706",
+      "groupId": "B2C444E4-F10A-4265-9131-366C99523706",
+      "width": 420,
+      "height": 18,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 2410,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "28C93FBD-D959-4156-91D0-162E089D9248",
+        "master": "29A6DACD-BCD3-4757-A076-8DB2B844806E"
+      },
+      "designKey": "core/form"
+    },
+    {
+      "kind": "ReportBackdrop",
+      "name": "Backdrop60%",
+      "sourceId": "DDB096D5-D734-4EE3-A900-C86582D13151",
+      "groupId": "DDB096D5-D734-4EE3-A900-C86582D13151",
+      "width": 1280,
+      "height": 1700,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 0,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/dialog"
+    },
+    {
+      "kind": "ScaleBackdrop",
+      "name": "mask-drop",
+      "sourceId": "C919F1A6-6EEE-4137-A347-E6825030AC1D",
+      "groupId": "C919F1A6-6EEE-4137-A347-E6825030AC1D",
+      "width": 1280,
+      "height": 600,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 0,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/dialog"
+    },
+    {
+      "kind": "ScaleSimple",
+      "name": "Dialog",
+      "sourceId": "D148FDCB-59C4-4D55-8A3E-BDA44F5BCED6",
+      "groupId": "D148FDCB-59C4-4D55-8A3E-BDA44F5BCED6",
+      "width": 600.000000000002,
+      "height": 236,
+      "verified": {
+        "max": 9,
+        "browserRGBA": 2,
+        "browserMaximum": 24,
+        "browserComposited": 5,
+        "browserAlpha": 5,
+        "sketch": 1548,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/dialog"
+    },
+    {
+      "kind": "SyncDialog",
+      "name": "Dialog / 02_Standard Empty",
+      "sourceId": "06937542-1DD0-417B-A117-FBC7CDEE00C5",
+      "groupId": "06937542-1DD0-417B-A117-FBC7CDEE00C5",
+      "width": 1360,
+      "height": 970,
+      "verified": {
+        "max": 9,
+        "browserRGBA": 2,
+        "browserMaximum": 24,
+        "browserComposited": 5,
+        "browserAlpha": 5,
+        "sketch": 1751,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "DBF82AE2-D121-4E8D-9AFD-B21502A2D4EF",
+        "master": "158A1C39-3C59-41B3-BE0C-4B9AF6743509"
+      },
+      "designKey": "core/dialog"
+    },
+    {
+      "kind": "SyncDesired",
+      "name": "Text / 01_Title / 02_14px @1_txt-only Copy",
+      "sourceId": "20BBA8B0-EDDF-4D8A-BA68-6724A42086FF",
+      "groupId": "20BBA8B0-EDDF-4D8A-BA68-6724A42086FF",
+      "width": 72,
+      "height": 20,
+      "verified": {
+        "max": 2,
+        "browserRGBA": 0,
+        "browserMaximum": 2,
+        "browserComposited": 1,
+        "browserAlpha": 2,
+        "sketch": 298,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "00DA77D5-E38A-41B0-B1EB-E23C61B9E205",
+        "master": "A134F672-F6D2-4EB9-B563-0A6663F239B3"
+      },
+      "designKey": "extend/code-editor"
+    },
+    {
+      "kind": "OutOfSyncTag",
+      "name": "Tag / 01_Standard / 03_Canary",
+      "sourceId": "20CCB9BF-4FB2-4035-93C5-9F9FD48F72EB",
+      "groupId": "20CCB9BF-4FB2-4035-93C5-9F9FD48F72EB",
+      "width": 75,
+      "height": 20,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 140,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "F6952D42-E81D-42D6-B5A3-B22138224E8E",
+        "master": "0B35C46B-17F2-4347-8665-8D102FFAAA06"
+      },
+      "designKey": "core/tag"
+    },
+    {
+      "kind": "DeleteDialog",
+      "name": "Dialog Delete V1",
+      "sourceId": "52E36266-D333-47B0-83E8-276091FFB45E",
+      "groupId": "52E36266-D333-47B0-83E8-276091FFB45E",
+      "width": 600,
+      "height": 372,
+      "verified": {
+        "max": 9,
+        "browserRGBA": 2,
+        "browserMaximum": 24,
+        "browserComposited": 10,
+        "browserAlpha": 5,
+        "sketch": 1800,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/dialog"
+    },
+    {
+      "kind": "SyncBackdrop",
+      "name": "Backdrop60%",
+      "sourceId": "52F9D6F8-8CFF-4600-B800-68FD31F70BA1",
+      "groupId": "52F9D6F8-8CFF-4600-B800-68FD31F70BA1",
+      "width": 1380,
+      "height": 990,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 0,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/dialog"
+    },
+    {
+      "kind": "SyncOpen",
+      "name": "Accordions / 02_EditorStyle / 00_policy @normal Copy 2",
+      "sourceId": "64BB94B2-48C7-457B-8A4E-98336E370F52",
+      "groupId": "64BB94B2-48C7-457B-8A4E-98336E370F52",
+      "width": 1060,
+      "height": 40,
+      "verified": {
+        "max": 15,
+        "browserRGBA": 0,
+        "browserMaximum": 15,
+        "browserComposited": 15,
+        "browserAlpha": 0,
+        "sketch": 430,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "B7ED7F6E-E29E-47C0-A31B-7515B5B7A8CE",
+        "master": "B1C1C452-0AD7-400F-A453-C7F6A93C9946"
+      },
+      "designKey": "core/expansion"
+    },
+    {
+      "kind": "RetryOption",
+      "name": "Card / 06_Workspace / 1_normal Copy",
+      "sourceId": "71C0BD58-D83E-4717-802E-22E47EE05C31",
+      "groupId": "71C0BD58-D83E-4717-802E-22E47EE05C31",
+      "width": 560,
+      "height": 60,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 4,
+        "browserComposited": 4,
+        "browserAlpha": 1,
+        "sketch": 864,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "65E4FD8E-D885-46DD-A6B9-A0E4435B0D3A",
+        "master": "4DAB2DF3-B547-4FEF-935B-291D96C5CF39"
+      },
+      "designKey": "core/card"
+    },
+    {
+      "kind": "SyncCollapsed5",
+      "name": "Accordions / 02_EditorStyle / 00_policy @normal Copy 3",
+      "sourceId": "9827A369-BD9D-418B-BCF4-5C7DBF7BEC4F",
+      "groupId": "9827A369-BD9D-418B-BCF4-5C7DBF7BEC4F",
+      "width": 1060,
+      "height": 40,
+      "verified": {
+        "max": 16,
+        "browserRGBA": 0,
+        "browserMaximum": 16,
+        "browserComposited": 16,
+        "browserAlpha": 0,
+        "sketch": 445,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "280A838B-4DCE-4B38-A887-685D3F0FF578",
+        "master": "F54E98BF-6609-4A10-B590-CBD5C54EB4C5"
+      },
+      "designKey": "core/expansion"
+    },
+    {
+      "kind": "SyncInfo",
+      "name": "System Message / 01_Info ",
+      "sourceId": "AF298CBE-4E3C-4986-98BF-8B0330EE689E",
+      "groupId": "AF298CBE-4E3C-4986-98BF-8B0330EE689E",
+      "width": 1320,
+      "height": 40,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 3,
+        "browserComposited": 3,
+        "browserAlpha": 0,
+        "sketch": 2108,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "084624EE-F3FD-4513-B457-B97C4FF45EDD",
+        "master": "E784EB01-B9DF-4223-B094-B41F5663B3BE"
+      },
+      "designKey": "core/dialog"
+    },
+    {
+      "kind": "SyncResources",
+      "name": "Selectable List",
+      "sourceId": "B0F96578-F996-4817-A42B-4F185363372B",
+      "groupId": "B0F96578-F996-4817-A42B-4F185363372B",
+      "width": 240,
+      "height": 789,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 5,
+        "browserComposited": 5,
+        "browserAlpha": 0,
+        "sketch": 9064,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/dialog"
+    },
+    {
+      "kind": "ConfirmDialog",
+      "name": "Dialog / 01_Alert",
+      "sourceId": "B203EB72-2B9E-4D2F-890C-525902678EC4",
+      "groupId": "B203EB72-2B9E-4D2F-890C-525902678EC4",
+      "width": 600,
+      "height": 302,
+      "verified": {
+        "max": 9,
+        "browserRGBA": 2,
+        "browserMaximum": 24,
+        "browserComposited": 5,
+        "browserAlpha": 5,
+        "sketch": 1555,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "A29788FC-DF1A-449D-936E-0DE2F9DE4446",
+        "master": "D4E59D25-C35A-446D-A6CE-8D51742B8835"
+      },
+      "designKey": "core/dialog"
+    },
+    {
+      "kind": "SyncCurrent",
+      "name": "Text / 01_Title / 02_14px @1_txt-only",
+      "sourceId": "B4086A27-1A54-4417-B067-2898A91DBCB1",
+      "groupId": "B4086A27-1A54-4417-B067-2898A91DBCB1",
+      "width": 72,
+      "height": 20,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 272,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "00DA77D5-E38A-41B0-B1EB-E23C61B9E205",
+        "master": "A134F672-F6D2-4EB9-B563-0A6663F239B3"
+      },
+      "designKey": "extend/code-editor"
+    },
+    {
+      "kind": "SyncRegion",
+      "name": "bg-accordions copy",
+      "sourceId": "B81FA1BA-77A1-47B4-8F3F-B180A30E9D70",
+      "groupId": "B81FA1BA-77A1-47B4-8F3F-B180A30E9D70",
+      "width": 1060,
+      "height": 503,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 0,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "extend/code-editor"
+    },
+    {
+      "kind": "SyncCollapsed4",
+      "name": "Accordions / 02_EditorStyle / 00_policy @normal Copy",
+      "sourceId": "C4CFBB04-51BB-4AF5-AC68-6DC7B2494CD8",
+      "groupId": "C4CFBB04-51BB-4AF5-AC68-6DC7B2494CD8",
+      "width": 1060,
+      "height": 40,
+      "verified": {
+        "max": 16,
+        "browserRGBA": 0,
+        "browserMaximum": 16,
+        "browserComposited": 16,
+        "browserAlpha": 0,
+        "sketch": 685,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "280A838B-4DCE-4B38-A887-685D3F0FF578",
+        "master": "F54E98BF-6609-4A10-B590-CBD5C54EB4C5"
+      },
+      "designKey": "core/expansion"
+    },
+    {
+      "kind": "UnhealthyTag",
+      "name": "Tag / 03_Status / 01_Standard @2_Yellow Copy",
+      "sourceId": "CF5D5522-FDB0-4C99-B846-AAAE50F12FF1",
+      "groupId": "CF5D5522-FDB0-4C99-B846-AAAE50F12FF1",
+      "width": 64,
+      "height": 20,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 225,
+        "saved": true,
+        "master": 0
+      },
+      "occurrence": {
+        "symbolId": "FFB29955-945F-457E-97ED-E1506208EC7C",
+        "master": "62F4AC16-86CB-4A34-BF5D-BB659556ACBC"
+      },
+      "designKey": "core/tag"
+    },
+    {
+      "kind": "TaskBackdrop",
+      "name": "Backdrop60%",
+      "sourceId": "D156C6DB-FA45-4A95-99B4-888CD2815158",
+      "groupId": "D156C6DB-FA45-4A95-99B4-888CD2815158",
+      "width": 1280,
+      "height": 700,
+      "verified": {
+        "max": 0,
+        "browserRGBA": 0,
+        "browserMaximum": 0,
+        "browserComposited": 0,
+        "browserAlpha": 0,
+        "sketch": 0,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/dialog"
+    },
+    {
+      "kind": "RetryDialog",
+      "name": "Dialog",
+      "sourceId": "DC6E8FC4-B391-4114-81B6-49BBF4DF048D",
+      "groupId": "DC6E8FC4-B391-4114-81B6-49BBF4DF048D",
+      "width": 600,
+      "height": 372,
+      "verified": {
+        "max": 9,
+        "browserRGBA": 2,
+        "browserMaximum": 24,
+        "browserComposited": 5,
+        "browserAlpha": 5,
+        "sketch": 3411,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "core/dialog"
+    }
+  ]
+}

@@ -2888,7 +2888,11 @@ function WorkbenchSurface({
 
   const [designFile, setDesignFile] = useState('');
   const openDesign = () => {
-    if (route.page !== 'requirement' || !activeScreen) return;
+    if (route.page !== 'requirement') return;
+    if (!activeScreen) {
+      window.location.assign('?' + new URLSearchParams({ figProject: activeReq.projectId, figRequirement: activeReq.id, figMode: 'design' }));
+      return;
+    }
     if (activeMode === 'document') navigate({ ...route, mode: 'prototype' });
     setDesignFile(activeScreen.id);
   };
@@ -3712,8 +3716,7 @@ function WorkbenchSurface({
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 {!skipRemoteHydration && currentDetail && activeMode !== 'review' && (
-                  <button type="button" className="wb-btn wb-btn-sm wb-btn-primary" onClick={openDesign}
-                    disabled={!activeScreen}>
+                  <button type="button" className="wb-btn wb-btn-sm wb-btn-primary" onClick={openDesign}>
                     <PenTool size={13} aria-hidden="true" />
                     <span>{isZh ? '设计模式' : 'Design mode'}</span>
                   </button>
@@ -3803,7 +3806,7 @@ function WorkbenchSurface({
                   activeCommentId={activeCommentId}
                   onAiCompletePrd={handleAiCompleteMissingPrd}
                   generatePrototypeBusy={isSending}
-                  figHref={skipRemoteHydration || activeScreen ? undefined : '?' + new URLSearchParams({ figProject: activeReq.projectId, figRequirement: activeReq.id })}
+                  figHref={skipRemoteHydration ? undefined : '?' + new URLSearchParams({ figProject: activeReq.projectId, figRequirement: activeReq.id })}
                   onGeneratePrototype={() => {
                     if (isSending) return;
                     if (!skipRemoteHydration) {

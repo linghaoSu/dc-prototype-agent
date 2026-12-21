@@ -35,8 +35,8 @@ export function patchWorkbenchPin(projectId: string, id: string, body: Workbench
   return mutation<WorkbenchPinResponse>(`${pinsPath(projectId)}/${encodeURIComponent(id)}`, 'PATCH', body, headers);
 }
 
-export function replyWorkbenchPin(projectId: string, id: string, body: string) {
-  return mutation<PinReplyResponse>(`${pinsPath(projectId)}/${encodeURIComponent(id)}/replies`, 'POST', { body });
+export function replyWorkbenchPin(projectId: string, id: string, body: string, headers?: HeadersInit) {
+  return mutation<PinReplyResponse>(`${pinsPath(projectId)}/${encodeURIComponent(id)}/replies`, 'POST', { body }, headers);
 }
 
 export async function deleteWorkbenchPin(projectId: string, id: string): Promise<void> {

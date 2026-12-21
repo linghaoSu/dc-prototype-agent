@@ -14,7 +14,7 @@ exports[`composeSystemPrompt — scenario × section golden matrix > keeps the s
       "clarifying-questions",
       "role-marker-guard",
     ],
-    "totalChars": 67186,
+    "totalChars": 68884,
   },
   "ask-mode-full-context": {
     "sections": [
@@ -35,7 +35,7 @@ exports[`composeSystemPrompt — scenario × section golden matrix > keeps the s
       "clarifying-questions",
       "role-marker-guard",
     ],
-    "totalChars": 21027,
+    "totalChars": 22700,
   },
   "codex-image-dispatcher": {
     "sections": [
@@ -156,7 +156,7 @@ exports[`composeSystemPrompt — scenario × section golden matrix > keeps the s
       "clarifying-questions",
       "role-marker-guard",
     ],
-    "totalChars": 74547,
+    "totalChars": 76245,
   },
   "design-minimal": {
     "sections": [
@@ -188,7 +188,7 @@ exports[`composeSystemPrompt — scenario × section golden matrix > keeps the s
       "clarifying-questions",
       "role-marker-guard",
     ],
-    "totalChars": 71805,
+    "totalChars": 73503,
   },
   "example-prompt": {
     "sections": [
@@ -204,7 +204,7 @@ exports[`composeSystemPrompt — scenario × section golden matrix > keeps the s
       "clarifying-questions",
       "role-marker-guard",
     ],
-    "totalChars": 70052,
+    "totalChars": 71750,
   },
   "freeform-other": {
     "sections": [
@@ -282,7 +282,7 @@ exports[`composeSystemPrompt — scenario × section golden matrix > keeps the s
       "clarifying-questions",
       "role-marker-guard",
     ],
-    "totalChars": 73000,
+    "totalChars": 74673,
   },
   "plugin-stages": {
     "sections": [
@@ -316,7 +316,7 @@ exports[`composeSystemPrompt — scenario × section golden matrix > keeps the s
       "clarifying-questions",
       "role-marker-guard",
     ],
-    "totalChars": 69563,
+    "totalChars": 71261,
   },
   "slim-design-full-stack": {
     "sections": [
@@ -343,7 +343,7 @@ exports[`composeSystemPrompt — scenario × section golden matrix > keeps the s
       "skill-write-boundary",
       "role-marker-guard",
     ],
-    "totalChars": 51085,
+    "totalChars": 52783,
   },
   "slim-freeform-no-deck-signal": {
     "sections": [
