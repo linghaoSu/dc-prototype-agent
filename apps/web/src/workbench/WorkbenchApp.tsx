@@ -7,7 +7,6 @@ import {
   type DraftCheckpointDto,
   type FeishuBotConfigDto,
   type FeishuNotificationDto,
-  type ProjectFlowResponse,
   type UpdateFeishuBotConfigRequest,
   type RequirementSummary,
   type RequirementsConfirmResponse,
@@ -75,16 +74,15 @@ import {
 } from './seed';
 import { buildWorkbenchPath, parseWorkbenchRoute } from './workbench-router';
 import { readWorkbenchRequirementDraft, workbenchRequirementFromStatus } from './requirement-draft';
-import { listLivePrototypeScreens, mapLivePin } from './project-prototypes';
+import { figProjectScreens, mapLivePin } from './project-prototypes';
 import { useWorkbenchFeishuComments } from './use-feishu-comments';
 import { sectionsFromMarkdown } from './requirement-draft';
 import { splitSectionIntoSubblocks } from './components/subblocks';
 import { useWorkbenchFig } from './views/useWorkbenchFig';
 import { runFigConversation, figTarget, figReference } from './views/fig-conversation';
-import { LivePrototypeStage } from './components/LivePrototypeStage';
 import { LiveWorkbenchDesignSystems } from './components/LiveWorkbenchSettings';
 import { WorkbenchShell, type WorkbenchBreadcrumb } from './components/WorkbenchShell';
-import { ProductFeatureTree, ProjectPrototypeInventory, type FeatureTreeFilter } from './components/ProductFeatureTree';
+import { ProductFeatureTree, type FeatureTreeFilter } from './components/ProductFeatureTree';
 import { DocumentStage, type PrdCheckKey } from './components/DocumentStage';
 import { CompareStage } from './components/CompareStage';
 import { LiveRequirementFeishuDrift } from './components/LiveRequirementFeishuDrift';
@@ -145,9 +143,7 @@ import {
 } from '../providers/feishu-workbench';
 import { fetchFeishuLinkStatus } from '../providers/feishu';
 import { useProjectFileEvents } from '../providers/project-events';
-import { fetchProjectFlow, observeProjectFlow } from '../providers/project-flow';
 import {
-  alignPageWithRequirements,
   createWorkbenchCheckpoint,
   createWorkbenchFeatureGroup,
   createWorkbenchRequirement,
@@ -168,7 +164,7 @@ import {
   runWorkbenchRoutine,
   updateWorkbenchRoutine,
 } from '../providers/workbench-automation';
-import { fetchAgents, invalidateProjectFilesCache, prepareChatAttachmentFiles, uploadProjectFiles } from '../providers/registry';
+import { fetchAgents, prepareChatAttachmentFiles, uploadProjectFiles } from '../providers/registry';
 import { createWorkbenchMemory, deleteWorkbenchMemory, loadWorkbenchMemories } from '../providers/workbench-memory';
 import {
   createWorkbenchTicket,
@@ -496,10 +492,6 @@ function WorkbenchSurface({
   const intakeGeneration = useRef<{ projectId: string; reqId: string; prompt: string; attachmentPaths: string[] } | null>(null);
   const feishuDraftWritePending = useRef(false);
   const [feishuDraftWriting, setFeishuDraftWriting] = useState(false);
-  const [prototypeRefresh, setPrototypeRefresh] = useState(0);
-  const [prototypeListResult, setPrototypeListResult] = useState<{ projectId: string; status: 'ready' | 'error' } | null>(null);
-  const [projectFlowResult, setProjectFlowResult] = useState<{ projectId: string; flow: ProjectFlowResponse | null } | null>(null);
-  const [observingFlowProjectId, setObservingFlowProjectId] = useState<string | null>(null);
   const [projectPlanRefresh, setProjectPlanRefresh] = useState(0);
   const [checkpointRefresh, setCheckpointRefresh] = useState(0);
   const [pinRefresh, setPinRefresh] = useState(0);
@@ -633,8 +625,6 @@ function WorkbenchSurface({
   const [remoteCheckpoints, setRemoteCheckpoints] = useState<{ projectId: string; reqId: string; items: DraftCheckpoint[] } | null>(null);
   const rollbackPending = useRef(false);
   const pinMutationPending = useRef(false);
-  const screenAlignmentPending = useRef(false);
-  const [aligningScreen, setAligningScreen] = useState(false);
   const pinLoadEpoch = useRef(0);
   const ticketPending = useRef(false);
   const ticketEpoch = useRef(0);
@@ -1162,53 +1152,17 @@ function WorkbenchSurface({
     [requirements, activeProject.id],
   );
 
+  // The project inventory is a small index of saved FIGs, never a scan of project files.
   const projectScreens = useMemo(
-    () => screens.filter((s) => s.projectId === activeProject.id),
-    [screens, activeProject.id],
+    () => skipRemoteHydration ? screens.filter((s) => s.projectId === activeProject.id)
+      : figProjectScreens(projectRequirements, route.page === 'project'),
+    [screens, activeProject.id, projectRequirements, skipRemoteHydration, route.page],
   );
-  const referenceScreens = useMemo(() => {
-    if (skipRemoteHydration) return screens;
-    if (linkedProject?.project) return projectScreens;
-    return screens.filter((screen) => daemonProjectIds.includes(screen.projectId));
-  }, [daemonProjectIds, linkedProject?.project, projectScreens, screens, skipRemoteHydration]);
+  const referenceScreens = useMemo(
+    () => skipRemoteHydration ? screens : projectScreens, [skipRemoteHydration, screens, projectScreens]);
 
   const prototypeProjectId = route.page === 'intake' ? null : liveWorkbenchProjectId;
-  const overviewProjectId = route.page === 'project' && route.view !== 'prototype' ? liveWorkbenchProjectId : null;
   const showProjectPins = route.page === 'requirement';
-
-  useEffect(() => {
-    if (!prototypeProjectId) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    void listLivePrototypeScreens(prototypeProjectId, signal, projectWorkspaceContext).then(
-      (rows) => {
-        if (signal.aborted) return;
-        setScreens((prev) => [...prev.filter((screen) => screen.projectId !== prototypeProjectId), ...rows]);
-        setPrototypeListResult({ projectId: prototypeProjectId, status: 'ready' });
-      },
-      (error: Error) => {
-        if (signal.aborted) return;
-        setPrototypeListResult({ projectId: prototypeProjectId, status: 'error' });
-        pushNotice('warning', isZh ? '无法读取项目原型：' + error.message : 'Could not load prototypes: ' + error.message);
-      },
-    );
-    return () => controller.abort();
-  }, [isZh, projectWorkspaceContext, prototypeProjectId, prototypeRefresh, pushNotice]);
-
-  useEffect(() => {
-    if (!overviewProjectId) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    void fetchProjectFlow(overviewProjectId, { signal, workspaceContext: projectWorkspaceContext }).then(
-      (flow) => {
-        if (!signal.aborted) setProjectFlowResult({ projectId: overviewProjectId, flow });
-      },
-      () => {
-        if (!signal.aborted) setProjectFlowResult({ projectId: overviewProjectId, flow: null });
-      },
-    );
-    return () => controller.abort();
-  }, [overviewProjectId, projectWorkspaceContext, prototypeRefresh]);
 
   useEffect(() => {
     if (!prototypeProjectId || !showProjectPins) return;
@@ -1294,12 +1248,6 @@ function WorkbenchSurface({
     return () => controller.abort();
   }, [checkpointRefresh, isZh, liveProjectId, liveReqId, pushNotice, requirementRefresh]);
 
-  const refreshLivePrototypes = useCallback((projectId: string | null) => {
-    if (!projectId) return;
-    invalidateProjectFilesCache(projectId, projectWorkspaceContext);
-    setPrototypeRefresh((value) => value + 1);
-  }, [projectWorkspaceContext]);
-
   const feishuDocToken = currentDetail?.status.feishu?.docToken ?? currentDetail?.status.feishuDoc?.token;
   const notifyNewFeishuComments = useCallback(() => {
     pushNotice('info', isZh ? '飞书文档有新的评论或回复' : 'New comments or replies in the Feishu document');
@@ -1320,7 +1268,6 @@ function WorkbenchSurface({
         break;
       case 'requirements-changed':
         setProjectPlanRefresh((value) => value + 1);
-        refreshLivePrototypes(prototypeProjectId);
         if (!event.reqId || event.reqId === liveReqId || event.previousReqId === liveReqId) {
           setRequirementRefresh((value) => value + 1);
         }
@@ -1338,7 +1285,7 @@ function WorkbenchSurface({
         setShareRefresh((value) => value + 1);
         break;
       case 'file-changed':
-        if (/\.html?$/iu.test(event.path)) refreshLivePrototypes(prototypeProjectId);
+        if (/\.fig$/iu.test(event.path)) setProjectPlanRefresh(value => value + 1);
         break;
     }
   }, {
@@ -1348,7 +1295,6 @@ function WorkbenchSurface({
       setPinRefresh((value) => value + 1);
       setShareRefresh((value) => value + 1);
       if (feishuDocToken) refreshFeishuComments();
-      refreshLivePrototypes(prototypeProjectId);
     },
   }, projectWorkspaceContext);
 
@@ -1558,75 +1504,20 @@ function WorkbenchSurface({
   const activeMode = route.page === 'requirement' ? route.mode : 'document';
   const activeContextTab = route.page === 'requirement' ? route.contextTab : 'ai';
 
-  const htmlLinkedScreens = useMemo(
-    () =>
-      projectScreens.filter(
-        (screen) => screen.reqId === activeReq.id || screen.dependencies.some((d) => d.reqId === activeReq.id),
-      ),
-    [projectScreens, activeReq.id],
-  );
-
-  const activeLinkedScreens = fig.doc ? fig.screens : htmlLinkedScreens;
+  const activeLinkedScreens = useMemo(() => skipRemoteHydration
+    ? projectScreens.filter(s => s.reqId === activeReq.id || s.dependencies.some(d => d.reqId === activeReq.id))
+    : fig.screens, [projectScreens, activeReq.id, fig.screens, skipRemoteHydration]);
   const activeScreen = useMemo(() => {
-    if (route.page === 'project' && route.view === 'prototype') {
-      return projectScreens.find((screen) => screen.id === route.screenId)
-        ?? projectScreens.find((screen) => screen.id === 'index.html')
-        ?? projectScreens[0] ?? null;
+    if (!skipRemoteHydration) {
+      const owner = fig.doc?.states?.find(state => state.id === fig.screen)?.scene?.deployment?.owner;
+      return fig.screens.find(s => s.id === (owner ?? fig.screen)) ?? fig.screens[0] ?? null;
     }
-    if (route.page==='requirement' && fig.doc) {
-      const owner=fig.doc.states?.find(state=>state.id===fig.screen)?.scene?.deployment?.owner;
-      return fig.screens.find(s=>s.id===(owner??fig.screen))??fig.screens[0]??null;
-    }
-    if (route.page === 'requirement' && route.screenId) {
-      const found = projectScreens.find((s) => s.id === route.screenId);
-      if (found) return found;
-    }
-    return activeLinkedScreens[0] ?? projectScreens[0] ?? null;
-  }, [route, projectScreens, activeLinkedScreens,fig.doc,fig.screens,fig.screen]);
+    const screenId = route.page === 'requirement' ? route.screenId : null;
+    return projectScreens.find(s => s.id === screenId) ?? activeLinkedScreens[0] ?? projectScreens[0] ?? null;
+  }, [route, projectScreens, activeLinkedScreens, fig.doc, fig.screens, fig.screen, skipRemoteHydration]);
   const annotationScopeKey = JSON.stringify([liveProjectId, liveReqId, activeScreen?.id]);
   const visiblePendingPin = skipRemoteHydration || (pendingPin && pendingPin.projectId === liveProjectId
     && pendingPin.reqId === liveReqId && pendingPin.screenId === activeScreen?.id) ? pendingPin : null;
-  const confirmedVersion = currentDetail?.status.current ?? null;
-  const canAlignScreen = Boolean(activeScreen?.projectId === liveProjectId && confirmedVersion !== null
-    && currentDetail?.status.permissions.canConfirm
-    && (activeVersion === 'draft' || activeVersion === confirmedVersion));
-
-  async function alignLiveScreen() {
-    if (!canAlignScreen || !liveProjectId || !liveReqId || !activeScreen || screenAlignmentPending.current) return;
-    screenAlignmentPending.current = true;
-    setAligningScreen(true);
-    try {
-      await alignPageWithRequirements(liveProjectId, activeScreen.id, projectWorkspaceContext, liveReqId);
-      refreshLivePrototypes(liveProjectId);
-      pushNotice('success', isZh ? '原型页面已标记对齐' : 'Screen marked aligned');
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      pushNotice('warning', isZh ? '无法标记原型对齐：' + message : 'Could not align prototype: ' + message);
-    } finally {
-      screenAlignmentPending.current = false;
-      setAligningScreen(false);
-    }
-  }
-  const projectPreviewStatus = skipRemoteHydration || activeScreen ? 'ready'
-    : prototypeListResult?.projectId === activeProjectId ? prototypeListResult.status : 'loading';
-  const showProjectInventory = projectPreviewStatus === 'ready' && projectScreens.length > 0;
-  const projectPrototypeDependencies = route.page === 'project' && route.view === 'prototype' && activeScreen
-    ? activeScreen.dependencies.flatMap(({ reqId, appliedVersion, appliedVersionAvailable }) => {
-      const requirement = projectRequirements.find((item) => item.id === reqId);
-      if (!requirement) return [];
-      const unavailable = appliedVersion !== null && appliedVersionAvailable === false;
-      const targetVersion = unavailable ? requirement.currentVersion : appliedVersion;
-      const href = buildWorkbenchPath({
-        page: 'requirement', projectId: activeProject.id, reqId, mode: 'document',
-        version: targetVersion ?? 'draft', screenId: activeScreen.id, contextTab: 'ai',
-      });
-      const versionLabel = appliedVersion === null ? (isZh ? '草稿' : 'Draft')
-        : unavailable ? (isZh ? `v${appliedVersion} 不可用，打开当前需求` : `v${appliedVersion} unavailable. Open current requirement`)
-          : `v${appliedVersion}`;
-      return [{ reqId, title: requirement.title[locale], versionLabel, href }];
-    })
-    : [];
-
   const boundPrototypeDataForVersion = useMemo(() => {
     if (activeVersion === 'draft') {
       return activeReq.draftPrototypeData;
@@ -1673,12 +1564,9 @@ function WorkbenchSurface({
     return matched.map((item) => ({ ...item, selected: chosenSet.has(item.id) }));
   }, [activeReq, locale, projectScreens, activeProject.id, projects, departments, referenceScreens, promotedComponents, selectedRefIdsByReq]);
 
-  const overviewFlow = projectFlowResult?.projectId === overviewProjectId ? projectFlowResult : null;
-  const projectUserFlow = useMemo(() => {
-    if (overviewFlow?.flow) return buildProjectUserFlowGraph(projectGroups, projectRequirements, projectScreens, overviewFlow.flow);
-    return skipRemoteHydration ? buildProjectUserFlowGraph(projectGroups, projectRequirements, projectScreens) : undefined;
-  }, [overviewFlow, projectGroups, projectRequirements, projectScreens, skipRemoteHydration]);
-  const userFlowStatus = overviewProjectId && !projectUserFlow ? (overviewFlow ? 'error' : 'loading') : undefined;
+  const projectUserFlow = useMemo(() =>
+    buildProjectUserFlowGraph(projectGroups, projectRequirements, projectScreens),
+    [projectGroups, projectRequirements, projectScreens]);
 
   const activeVerificationReport = useMemo(
     () =>
@@ -2100,7 +1988,7 @@ function WorkbenchSurface({
         }
       })();
     },
-    [fig, navigate, activeReq, activeAgent, activeChatKey, chatByReq, disabledMemoryIdsByProject, isZh, route, locale, currentDetail, memories, projectWorkspaceContext, pushNotice, refreshFeishuComments, refreshLivePrototypes, remoteMemories, skipRemoteHydration, syncLiveDraftToFeishu],
+    [fig, navigate, activeReq, activeAgent, activeChatKey, chatByReq, disabledMemoryIdsByProject, isZh, route, locale, currentDetail, memories, projectWorkspaceContext, pushNotice, refreshFeishuComments, remoteMemories, skipRemoteHydration, syncLiveDraftToFeishu],
   );
 
   useEffect(() => {
@@ -2855,12 +2743,12 @@ function WorkbenchSurface({
         route: { page: 'project', projectId: activeProject.id },
       });
     }
-    if (route.page === 'project' && route.view === 'prototype') {
-      crumbs.push({ label: isZh ? '原型工作区' : 'Prototype Workspace' });
-    } else if (route.page === 'intake') {
+    if (route.page === 'intake') {
       crumbs.push({ label: isZh ? '对话式新建需求' : 'New Requirement' });
     } else if (route.page === 'requirement') {
-      crumbs.push({ label: tr(activeReq.title, locale) });
+      if (skipRemoteHydration || (activeReq.id === route.reqId && activeReq.projectId === route.projectId)) {
+        crumbs.push({ label: tr(activeReq.title, locale) });
+      }
     } else if (route.page === 'memory') {
       crumbs.push({ label: isZh ? '记忆库' : 'Memory' });
     } else if (route.page === 'automation') {
@@ -2869,7 +2757,7 @@ function WorkbenchSurface({
       crumbs.push({ label: isZh ? '设置' : 'Settings' });
     }
     return crumbs;
-  }, [route, skipRemoteHydration, activeProject.id, activeProject.name, activeReq.title, locale, isZh]);
+  }, [route, skipRemoteHydration, activeProject.id, activeProject.name, activeReq.title, activeReq.id, activeReq.projectId, locale, isZh]);
 
   const activeShareLink = useMemo(() => {
     if (!skipRemoteHydration) return null;
@@ -2888,79 +2776,7 @@ function WorkbenchSurface({
     };
   }, [skipRemoteHydration, shareLinks, activeProject.id, activeScreen?.id]);
 
-  const liveHighlightTarget = useMemo(() => {
-    if (activeMode !== 'compare' || !highlightedDocSectionId) return null;
-    const sec = activeVersionSections.find((s) => s.id === highlightedDocSectionId);
-    if (!sec) return null;
-    const subMatch = highlightedSubblock && highlightedSubblock.sectionId === sec.id ? highlightedSubblock : null;
-    const title = subMatch?.title || sec.title[locale] || sec.key || sec.id;
-    const sourceText = subMatch ? `${subMatch.title}\n${subMatch.body}` : (sec.body[locale] ?? '');
-    const bodyHeadings = sourceText
-      .split('\n')
-      .map((line) => line.replace(/^#+\s*/, '').replace(/^[-*]\s*/, '').split(/[：:]/)[0]?.trim() ?? '')
-      .filter((t) => t.length >= 2 && t.length <= 24)
-      .slice(0, 8);
-    const keywords = Array.from(new Set([...(subMatch ? [] : (sec.keywords ?? [])), ...bodyHeadings]));
-    return { sectionId: sec.id, title, keywords };
-  }, [activeMode, highlightedDocSectionId, highlightedSubblock, activeVersionSections, locale]);
-
-  const handleSelectPrototypeRegion = useCallback((info: { sectionId: string; heading: string; text: string }) => {
-    if (!activeVersionSections.length) return;
-    if (info.sectionId) {
-      const exact = activeVersionSections.find((s) => s.id === info.sectionId || s.key === info.sectionId);
-      if (exact) {
-        setHighlightedDocSectionId(exact.id);
-        setLinkedHighlight({
-          reqId: activeReq.id,
-          sectionId: exact.id,
-          screenId: activeScreen?.id,
-          sourceLabel: info.heading || exact.title[locale],
-        });
-        return;
-      }
-    }
-    const query = `${info.heading} ${info.text}`.toLowerCase();
-    const headingLower = info.heading.toLowerCase();
-    let bestSec = null as (typeof activeVersionSections)[number] | null;
-    let bestScore = 0;
-    for (const sec of activeVersionSections) {
-      const titleLower = (sec.title[locale] ?? '').toLowerCase().replace(/[（(][pP]\d[)）]/g, '').trim();
-      const bodyLower = (sec.body[locale] ?? '').toLowerCase();
-      let score = 0;
-      if (titleLower.length >= 2) {
-        if (headingLower && (headingLower.includes(titleLower) || titleLower.includes(headingLower))) score += 20;
-        else if (query.includes(titleLower)) score += 12;
-      }
-      if (headingLower.length >= 2 && bodyLower.includes(headingLower)) score += 10;
-      for (const kw of sec.keywords ?? []) {
-        const k = kw.toLowerCase().trim();
-        if (k.length >= 2 && query.includes(k)) score += 6;
-      }
-      // Match Chinese 2-character tokens from heading against section title/body
-      const cjkTokens = headingLower.match(/[\u4e00-\u9fa5]{2,}/g) ?? [];
-      for (const tok of cjkTokens) {
-        if (titleLower.includes(tok)) score += 8;
-        else if (bodyLower.includes(tok)) score += 3;
-      }
-      if (score > bestScore) {
-        bestScore = score;
-        bestSec = sec;
-      }
-    }
-    if (bestSec && bestScore > 0) {
-      setHighlightedDocSectionId(bestSec.id);
-      setLinkedHighlight({
-        reqId: activeReq.id,
-        sectionId: bestSec.id,
-        screenId: activeScreen?.id,
-        sourceLabel: info.heading || bestSec.title[locale],
-      });
-    }
-  }, [activeVersionSections, activeReq.id, activeScreen?.id, locale]);
-
-  const [designFile, setDesignFile] = useState('');
-  const showFig = !!fig.doc || Boolean(!skipRemoteHydration && requirementRoute &&
-    (!activeScreen || (!requirementRoute.screenId && (liveVersion !== 'draft' || !htmlLinkedScreens.length))));
+  const showFig = !skipRemoteHydration && !!requirementRoute;
   const canChatOnFig = !skipRemoteHydration && fig.editable && showFig && (activeMode === 'prototype' || activeMode === 'compare');
   const openFigAction=(target:'设计'|'分享'|'交付'|'预览')=>{
     if(route.page!=='requirement')return;
@@ -2972,20 +2788,14 @@ function WorkbenchSurface({
     if(fig.doc) fig.open('预览',{screen:id});
     navigate({...route,mode:activeMode==='compare'?'compare':'prototype',screenId:id});
   };
-  const openDesign = () => {
-    if (route.page !== 'requirement') return;
-    if (showFig) return openFigAction('设计');
-    if(!activeScreen)return;
-    if (activeMode === 'document') navigate({ ...route, mode: 'prototype' });
-    setDesignFile(activeScreen.id);
-  };
+  const openDesign = () => openFigAction('设计');
   const livePrototypeStage = !skipRemoteHydration && route.page === 'requirement' ? (
-    (fig.loading || (showFig && !fig.data)) ? (
+    (fig.loading || !fig.data) ? (
       <div className="wb-fig-loading" role="status">
         {fig.error || (fig.loading ? (isZh?'正在载入 FIG…':'Loading FIG…') : (isZh?'暂无匹配的 FIG':'No matching FIG'))}
         {fig.error&&<button type="button" onClick={()=>void fig.reload()}>{isZh?'重试':'Retry'}</button>}
       </div>
-    ) : showFig && fig.data ? (
+    ) : (
       <Suspense fallback={<div className="wb-fig-loading" role="status">{isZh?'正在打开交互原型…':'Opening interactive prototype…'}</div>}>
         <WorkbenchFigStage key={fig.key} project={activeReq.projectId} req={activeReq.id} review={null}
           initialPage={fig.screen} headers={fig.headers} embed={{
@@ -3014,63 +2824,7 @@ function WorkbenchSurface({
             },
           }}/>
       </Suspense>
-    ) : <LivePrototypeStage
-      design={{
-        requirement: activeReq.id,
-        headers: projectWorkspaceContext ? workspaceProjectHeaders(projectWorkspaceContext) : {},
-        editing: Boolean(designFile && designFile === activeScreen?.id),
-        close: () => setDesignFile(''),
-      }}
-      screen={activeScreen}
-      locale={locale}
-      highlightTarget={liveHighlightTarget}
-      onSelectPrototypeRegion={handleSelectPrototypeRegion}
-      {...(canAlignScreen ? { aligning: aligningScreen, onAlign: () => void alignLiveScreen() } : {})}
-      annotations={{
-        scopeKey: annotationScopeKey,
-        pins: projectPins,
-        placing: pinPlacementMode,
-        activePinId,
-        pendingPin: visiblePendingPin,
-        onSavePendingPin: handleSavePendingPin,
-        onCancelPendingPin: () => setPendingPin(null),
-        onClosePin: () => setActivePinId(null),
-        onReplyPin: handleReplyPin,
-        onToggleResolvePin: handleToggleResolvePin,
-        onDeletePin: handleDeletePin,
-        onFixPinWithAi: (pin) => {
-          const repliesText = (pin.replies ?? []).map((r) => `- ${r.author}: ${r.body}`).join('\n');
-          const prompt = isZh
-            ? `请根据原型画布图钉 #${pin.pinNumber}（页面 ${pin.screenId}，位置 ${Math.round(pin.xPct)}%, ${Math.round(pin.yPct)}%）的批注修改原型：\n${pin.body}${repliesText ? `\n补充讨论：\n${repliesText}` : ''}`
-            : `Please update the prototype based on pin #${pin.pinNumber} on ${pin.screenId} (${Math.round(pin.xPct)}%, ${Math.round(pin.yPct)}%):\n${pin.body}${repliesText ? `\nReplies:\n${repliesText}` : ''}`;
-          setContextPanelOpen(true);
-          navigate({ ...route, contextTab: 'ai' });
-          void handleSendAiMessage(prompt, { modeOverride: 'design' });
-        },
-        onTogglePinPlacement: () => {
-          setPinPlacementMode((previous) => !previous);
-          setPendingPin(null);
-        },
-        onPlacePin: (xPct, yPct, anchor) => {
-          if (!currentDetail || !activeScreen) return;
-          handlePlacePin({
-            screenId: activeScreen.id,
-            reqId: currentDetail.item.id,
-            layerLabel: activeScreen.name,
-            uiState: { ...prototypeUiState, anchor },
-            xPct: Math.min(100, Math.max(0, xPct)),
-            yPct: Math.min(100, Math.max(0, yPct)),
-          });
-          setPinPlacementMode(false);
-        },
-        onSelectPin: (pin) => {
-          setPendingPin(null);
-          setActivePinId(pin.id);
-          setContextPanelOpen(true);
-          navigate({ ...route, contextTab: 'annotations' });
-        },
-      }}
-    />
+    )
   ) : null;
   const canOpenProject = skipRemoteHydration || liveWorkbenchProjectId !== null;
 
@@ -3164,53 +2918,7 @@ function WorkbenchSurface({
         </section>
       ) : null}
 
-      {route.page === 'project' && route.view === 'prototype' && canOpenProject ? (
-        <section className="wb-project-preview" aria-label={isZh ? '原型工作区' : 'Prototype Workspace'}>
-          <div className={showProjectInventory ? 'wb-3col wb-3col--no-context' : undefined}>
-            {showProjectInventory && (
-              <ProjectPrototypeInventory
-                locale={locale}
-                groups={projectGroups}
-                requirements={projectRequirements}
-                screens={projectScreens}
-                selectedScreenId={activeScreen?.id ?? null}
-                onSelectScreen={(screenId) => navigate({ ...route, screenId })}
-              />
-            )}
-            <div className="wb-stage-col">
-              {projectPreviewStatus === 'loading' && (
-                <p role="status">{isZh ? '正在读取项目原型…' : 'Loading project prototypes…'}</p>
-              )}
-              {projectPreviewStatus === 'error' && (
-                <button className="wb-btn" type="button" onClick={() => {
-                  setPrototypeListResult(null);
-                  refreshLivePrototypes(prototypeProjectId);
-                }}>{isZh ? '重试读取原型' : 'Retry loading prototypes'}</button>
-              )}
-              {projectPrototypeDependencies.length > 0 && (
-                <nav className="wb-project-dependencies" aria-label={isZh ? '关联需求' : 'Linked requirements'}>
-                  <span>{isZh ? '关联需求' : 'Linked requirements'}</span>
-                  {projectPrototypeDependencies.map(({ reqId, title, versionLabel, href }) => (
-                    <a key={reqId} className="wb-chip-btn" href={href}>
-                      <span>{title}</span>
-                      <span>{versionLabel}</span>
-                    </a>
-                  ))}
-                </nav>
-              )}
-              {projectPreviewStatus === 'ready' && (
-                <LivePrototypeStage
-                  screen={activeScreen}
-                  locale={locale}
-                  {...(!skipRemoteHydration ? { onShare: () => setShareModalOpen(true) } : {})}
-                />
-              )}
-            </div>
-          </div>
-        </section>
-      ) : null}
-
-      {route.page === 'project' && route.view !== 'prototype' && canOpenProject ? (
+      {route.page === 'project' && canOpenProject ? (
         <ProjectOverviewView
           key={activeProject.id}
           locale={locale}
@@ -3231,7 +2939,6 @@ function WorkbenchSurface({
           requirements={projectRequirements}
           screens={projectScreens}
           userFlow={projectUserFlow}
-          {...(userFlowStatus ? { userFlowStatus } : {})}
           feishuGate={feishuGate}
           onNewRequirement={() => navigate({ page: 'intake', projectId: activeProject.id })}
           {...(liveWorkbenchProjectId ? {
@@ -3247,75 +2954,19 @@ function WorkbenchSurface({
               contextTab: 'ai',
             })
           }
-          {...(!skipRemoteHydration && liveWorkbenchProjectId ? {
-            onAlignPageToRequirement: async (reqId: string, screenId: string) => {
-              try {
-                await alignPageWithRequirements(liveWorkbenchProjectId, screenId, projectWorkspaceContext, reqId);
-                refreshLivePrototypes(liveWorkbenchProjectId);
-                pushNotice('success', isZh ? `已将 ${screenId} 关联到需求文档` : `Linked ${screenId} to requirement`);
-              } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                pushNotice('warning', isZh ? '关联失败：' + message : 'Failed to link page: ' + message);
-              }
-            },
-            onObserveFlow: async () => {
-              if (observingFlowProjectId === liveWorkbenchProjectId) return;
-              setObservingFlowProjectId(liveWorkbenchProjectId);
-              const controller = new AbortController();
-              const timeoutId = window.setTimeout(() => controller.abort(), 90_000);
-              try {
-                let latest = null as Awaited<ReturnType<typeof observeProjectFlow>> | null;
-                let totalObserved = 0;
-                for (let batch = 0; batch < 4; batch++) {
-                  const observed = await observeProjectFlow(
-                    liveWorkbenchProjectId,
-                    { force: false, maxElementsPerPage: 1, timeBudgetMs: 18_000 },
-                    { signal: controller.signal, workspaceContext: projectWorkspaceContext },
-                  );
-                  latest = observed;
-                  totalObserved += observed.observed.length;
-                  setProjectFlowResult({ projectId: liveWorkbenchProjectId, flow: observed });
-                  if (observed.skipped.length === 0 || observed.observed.length === 0) break;
-                }
-                const edgeCount = latest?.edges.length ?? 0;
-                pushNotice(
-                  'success',
-                  isZh
-                    ? `流转探测完成：本轮扫描 ${totalObserved} 页，共识别 ${edgeCount} 条页面跳转`
-                    : `Flow observation complete: scanned ${totalObserved} pages, ${edgeCount} transitions detected`,
-                );
-              } catch (error) {
-                const message = controller.signal.aborted
-                  ? (isZh ? '探测超时，请刷新查看已识别的流转' : 'Observation timed out')
-                  : (error instanceof Error ? error.message : String(error));
-                pushNotice('warning', isZh ? '流转探测失败：' + message : 'Flow observation failed: ' + message);
-              } finally {
-                window.clearTimeout(timeoutId);
-                setObservingFlowProjectId((curr) => (curr === liveWorkbenchProjectId ? null : curr));
-              }
-            },
-            observingFlow: observingFlowProjectId === liveWorkbenchProjectId,
-          } : {})}
           onOpenPrototypeWorkspace={(reqId, screenId) => {
             const selected = projectRequirements.find(item => item.id === reqId);
-            const opensFig = selected?.fig && (!screenId || screenId === selected.fig.firstScreen);
-            const screenSelection = screenId ? { screenId } : {};
-            const hasRequirement = reqId && (projectRequirements.some((requirement) => requirement.id === reqId)
-              || projectScreens.find((screen) => screen.id === screenId)?.dependencies.some((link) => link.reqId === reqId));
-            if (skipRemoteHydration || hasRequirement) {
-              navigate({
-                page: 'requirement',
-                projectId: activeProject.id,
-                reqId: reqId ?? projectRequirements[0]?.id ?? 'scale-policy',
-                mode: 'prototype',
-                version: opensFig && selected?.fig?.digest === selected?.confirmedDigest && selected?.currentVersion
-                  ? selected.currentVersion : 'draft',
-                ...screenSelection,
-                contextTab: opensFig ? 'ai' : 'annotations',
-              });
-            } else {
-              navigate({ page: 'project', projectId: activeProject.id, view: 'prototype', ...screenSelection });
-            }
+            if (!selected) return;
+            const board = projectScreens.find(screen => screen.reqId === reqId && screen.id === screenId);
+            const page = board?.figBoard?.id ?? selected.fig?.firstScreen ?? (skipRemoteHydration ? screenId : undefined);
+            navigate({
+              page: 'requirement', projectId: activeProject.id, reqId: selected.id,
+              mode: 'prototype',
+              version: !skipRemoteHydration && selected.currentVersion && (!selected.fig || selected.fig.digest === selected.confirmedDigest)
+                ? selected.currentVersion : 'draft',
+              ...(page ? { screenId: page } : {}),
+              contextTab: 'ai',
+            });
           }}
           onUpdateFeishuTarget={(nextTarget) => {
             setProjects((prev) =>
@@ -3720,7 +3371,7 @@ function WorkbenchSurface({
               locale={locale}
               groups={projectGroups}
               requirements={projectRequirements.map((item) => item.id === activeReq.id ? activeReq : item)}
-              screens={fig.doc ? [...fig.screens,...projectScreens.filter(s=>s.reqId!==activeReq.id)] : projectScreens}
+              screens={skipRemoteHydration ? projectScreens : [...fig.screens,...projectScreens.filter(s=>s.reqId!==activeReq.id)]}
               annotations={projectPins}
               selectedReqId={activeReq.id}
               selectedVersion={activeVersion}
@@ -3755,7 +3406,10 @@ function WorkbenchSurface({
                   projectId: activeProject.id,
                   reqId,
                   mode: activeMode === 'compare' ? 'compare' : 'prototype',
-                  version: reqId === activeReq.id ? activeVersion : 'draft',
+                  version: reqId === activeReq.id ? activeVersion : (() => {
+                    const item = projectRequirements.find(row => row.id === reqId);
+                    return item?.currentVersion && item.fig?.digest === item.confirmedDigest ? item.currentVersion : 'draft';
+                  })(),
                   screenId,
                   contextTab: activeContextTab,
                 });
@@ -3864,11 +3518,13 @@ function WorkbenchSurface({
                     <span>{showFig && !fig.doc ? (isZh ? '生成 FIG 原型' : 'Generate FIG') : (isZh ? '设计模式' : 'Design mode')}</span>
                   </button>
                 )}
-                <button type="button" className="wb-btn wb-btn-sm" onClick={() => setSketchModalOpen(true)}>
+                {skipRemoteHydration && <button type="button" className="wb-btn wb-btn-sm" onClick={() => setSketchModalOpen(true)}>
                   <PenTool size={13} aria-hidden="true" />
                   <span>{isZh ? '草图' : 'Sketch'}</span>
-                </button>
-                <button type="button" className="wb-btn wb-btn-sm" onClick={() => fig.doc?openFigAction('交付'):setHandoffModalOpen(true)}>
+                </button>}
+                <button type="button" className="wb-btn wb-btn-sm" disabled={!skipRemoteHydration && !fig.doc}
+                  title={!skipRemoteHydration && !fig.doc ? (isZh ? '请先生成 FIG' : 'Generate the FIG first') : undefined}
+                  onClick={() => fig.doc?openFigAction('交付'):setHandoffModalOpen(true)}>
                   <Package size={13} aria-hidden="true" />
                   <span>{isZh ? '交付包' : 'Handoff'}</span>
                 </button>
@@ -4425,30 +4081,14 @@ function WorkbenchSurface({
           }));
         }}
       />}
-      {!skipRemoteHydration && shareModalOpen && route.page === 'project' && route.view === 'prototype' && canOpenProject && (
-        <LiveShareLinkModal
-          key={activeProject.id}
-          projectId={activeProject.id}
-          screenId={activeScreen?.projectId === activeProject.id ? activeScreen.id : undefined}
-          screens={projectScreens}
-          screenStatus={projectPreviewStatus}
-          title={activeProject.name[locale]}
-          locale={locale}
-          refreshKey={shareRefresh}
-          onClose={() => setShareModalOpen(false)}
-        />
-      )}
       {!skipRemoteHydration && shareModalOpen && route.page === 'requirement' && currentDetail && (
         <LiveShareLinkModal
           key={`${currentDetail.item.projectId}/${currentDetail.item.id}`}
           projectId={currentDetail.item.projectId}
           reqId={currentDetail.item.id}
-          screenId={activeScreen?.projectId === currentDetail.item.projectId
-            && (route.page === 'requirement' && route.screenId === activeScreen.id
-              || activeLinkedScreens.some((screen) => screen.id === activeScreen.id)) ? activeScreen.id : undefined}
-          screens={projectScreens}
-          screenStatus={prototypeListResult?.projectId === currentDetail.item.projectId
-            ? prototypeListResult.status : 'loading'}
+          screenId={undefined}
+          screens={[]}
+          screenStatus="ready"
           versions={currentDetail.status.versions}
           activeVersion={activeVersion}
           title={currentDetail.item.title[locale]}

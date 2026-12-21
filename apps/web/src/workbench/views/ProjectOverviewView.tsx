@@ -346,7 +346,7 @@ export function ProjectOverviewView({
     return sections;
   }, [isZh, locale, requirements, sortedGroups]);
 
-  const firstScreen = screens.find(({ id }) => id === 'index.html') ?? screens[0];
+  const firstScreen = screens[0];
   const firstReq = requirements[0];
   const firstFig = requirements.find(item => item.fig?.count);
   const boardCount = requirements.reduce((sum, item) => sum + (item.fig?.count ?? 0), 0);
@@ -360,7 +360,7 @@ export function ProjectOverviewView({
   );
 
   const thumbnailUrlFor = (screenId: string): string | null => {
-    if (!liveProjectId) return null;
+    if (!liveProjectId || screensById.get(screenId)?.figBoard) return null;
     const params = new URLSearchParams({ file: screenId });
     const mtime = screensById.get(screenId)?.previewMtime;
     if (mtime !== undefined) params.set('v', String(mtime));
@@ -402,8 +402,8 @@ export function ProjectOverviewView({
           <div className="wb-row-meta">
             <span>
               {isZh
-                ? `共 ${requirements.length} 项需求 · ${totalScreens} 个原型画布`
-                : `${requirements.length} requirements · ${totalScreens} screens`}
+                ? `共 ${requirements.length} 项需求 · ${totalScreens} 个${liveProjectId ? ' FIG 画板' : '原型画布'}`
+                : `${requirements.length} requirements · ${totalScreens} ${liveProjectId ? 'FIG boards' : 'screens'}`}
             </span>
             <span>·</span>
             <span>
@@ -425,7 +425,7 @@ export function ProjectOverviewView({
         </div>
 
         <div className="wb-header-actions">
-          <button
+          {firstReq && <button
             type="button"
             className="wb-btn"
             onClick={() =>
@@ -435,8 +435,9 @@ export function ProjectOverviewView({
               )
             }
           >
-            {isZh ? '原型工作区' : 'Prototype Workspace'}
-          </button>
+            {liveProjectId ? (firstFig ? (isZh ? '打开 FIG 原型' : 'Open FIG prototype')
+              : (isZh ? '生成 FIG 原型' : 'Generate FIG prototype')) : (isZh ? '原型工作区' : 'Prototype Workspace')}
+          </button>}
 
           {onSaveFeatureGroup ? (
             <button type="button" className="wb-btn" onClick={() => setEditingGroup({ id: null })} disabled={groupEditor !== null}>
@@ -870,7 +871,7 @@ export function ProjectOverviewView({
                 onClick={() => setFlowViewMode('grid')}
               >
                 <LayoutGrid size={13} aria-hidden="true" />
-                <span>{isZh ? '网格缩略图' : 'Grid'}</span>
+                <span>{isZh ? (liveProjectId ? '画板列表' : '网格缩略图') : (liveProjectId ? 'Boards' : 'Grid')}</span>
               </button>
               <button
                 type="button"
@@ -945,7 +946,7 @@ export function ProjectOverviewView({
                   : (screenName && screenName !== node.screenId
                     ? screenName
                     : (node.screenId.split('/').at(-1) ?? node.screenId));
-                const showFileSubtitle = rawTitle !== node.screenId && rawTitle !== (node.screenId.split('/').at(-1) ?? node.screenId);
+                const showFileSubtitle = !screen?.figBoard && rawTitle !== node.screenId && rawTitle !== (node.screenId.split('/').at(-1) ?? node.screenId);
                 const thumbnailUrl = thumbnailUrlFor(node.screenId);
                 const boundReqId = resolvedReqIdForNode(node);
                 const boundReq = boundReqId ? reqById.get(boundReqId) : null;

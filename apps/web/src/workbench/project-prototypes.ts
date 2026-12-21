@@ -1,44 +1,29 @@
-import { classifyProjectFiles, readWorkbenchPinAnchor, type RequirementsProjectPagesResponse, type WorkbenchPinDto, type WorkspaceCollabContext } from '@open-design/contracts';
-import { workspaceProjectHeaders } from '../collab/workspace-identity';
-import { fetchProjectFiles } from '../providers/registry';
-import type { LayerPinAnnotation, LocalizedText, PrototypeScreen } from './types';
+import { readWorkbenchPinAnchor, type WorkbenchPinDto } from '@open-design/contracts';
+import type { LayerPinAnnotation, LocalizedText, PrototypeScreen, RequirementItem } from './types';
 
 const both = (text: string): LocalizedText => ({ zh: text, en: text });
 
-export async function listLivePrototypeScreens(projectId: string, signal: AbortSignal, workspaceContext: WorkspaceCollabContext | null = null): Promise<PrototypeScreen[]> {
-  const request = `/api/projects/${encodeURIComponent(projectId)}/requirements/pages`;
-  const [files, pageLinks] = await Promise.all([
-    fetchProjectFiles(projectId, { signal, workspaceContext, requireAuthoritative: true }),
-    fetch(request, { cache: 'no-store', signal, ...(workspaceContext ? { headers: workspaceProjectHeaders(workspaceContext) } : {}) }).then(async (response) => response.ok
-      ? (await response.json() as RequirementsProjectPagesResponse).pages
-      : []),
-  ]);
-  const linksByFile = new Map(pageLinks.map((page) => [page.file, page]));
-  const outline = classifyProjectFiles(files);
-  return files.filter((file) => {
-    const kind = outline.get(file.name)?.kind;
-    return kind === 'page' || kind === 'variant';
-  }).map((file) => {
-    const page = linksByFile.get(file.name);
-    const links = page?.links.filter((link) => !link.archived) ?? [];
-    return {
-      id: file.name,
-      previewMtime: file.mtime,
-      projectId,
-      reqId: links[0]?.reqId ?? 'main',
-      parentId: outline.get(file.name)?.parent ?? null,
-      name: both(file.name),
-      description: both(''),
-      status: page?.state === 'stale' ? 'outdated' : page?.state === 'current' ? 'aligned' : 'pending',
+/** No file discovery. A board is usable only in the scope of its owning requirement. */
+export function figProjectScreens(requirements: RequirementItem[], projectWide: boolean): PrototypeScreen[] {
+  return requirements.flatMap((item): PrototypeScreen[] => {
+    const fig = item.fig;
+    if (!fig) return [];
+    const current = fig.digest === item.confirmedDigest;
+    const stale = !current && !!item.contentSha256 && item.contentSha256 !== fig.digest;
+    const qualify = (id: string) => projectWide ? encodeURIComponent(item.id) + '/' + id : id;
+    return fig.pages.map((board) => ({
+      id: qualify(board.id),
+      figBoard: {
+        id: board.id,
+        links: board.links.map(link => ({ ...link, target: qualify(link.target) })),
+      },
+      projectId: item.projectId, reqId: item.id,
+      name: both(board.name), description: item.title,
+      status: stale ? 'outdated' : 'aligned',
       kind: 'screen',
-      dependencies: links.map((link) => ({
-        reqId: link.reqId,
-        appliedVersion: link.designedFrom.docVersion ?? null,
-        ...(link.appliedVersionAvailable !== undefined ? { appliedVersionAvailable: link.appliedVersionAvailable } : {}),
-        sectionIds: Object.keys(link.designedFrom.sections),
-      })),
+      dependencies: [{ reqId: item.id, appliedVersion: current ? item.currentVersion : null, sectionIds: [] }],
       dataSchema: { columns: [both(''), both(''), both('')], rows: [] },
-    };
+    }));
   });
 }
 

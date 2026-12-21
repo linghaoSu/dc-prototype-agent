@@ -50,6 +50,17 @@ export function buildProjectUserFlowGraph(
   });
 
   const screenIds = new Set(screens.map((s) => s.id));
+  if (screens.some(screen => screen.figBoard)) {
+    const edges: UserFlowEdge[] = [];
+    for (const screen of screens) {
+      for (const {target, label} of screen.figBoard?.links ?? []) {
+        if (!screenIds.has(target) || screen.id === target) continue;
+        edges.push({ id: JSON.stringify([screen.id, target]), fromScreenId: screen.id,
+          toScreenId: target, label: { zh: label, en: label } });
+      }
+    }
+    return { nodes, edges };
+  }
   if (flow) {
     const fileByNodeId = new Map(flow.nodes.filter((node) => !node.retired).map((node) => [node.id, node.file]));
     const edges = flow.edges.flatMap((edge): UserFlowEdge[] => {

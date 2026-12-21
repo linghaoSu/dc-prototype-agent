@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { parseRequirementSections, requirementsContentSha, type FeishuBotConfigDto, type RequirementsConfirmRequest, type RequirementsStatusResponse } from '@open-design/contracts';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetWorkspaceContextCache } from '../../src/collab/useWorkspaceContext';
 import { WorkbenchApp } from '../../src/workbench/WorkbenchApp';
@@ -615,7 +615,8 @@ describe('Wave 4A persistence & daemon hydration', () => {
     expect(mapped[2]?.status).toBe('unconnected');
   });
 
-  it('aligns the stored prototype path and keeps unsent pins and replies on the originating project', async () => {
+  it('opens only the matching FIG and scopes comments and pending replies to that project', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
     const projectId = 'live-preview-project';
     const secondProjectId = 'second-preview-project';
     const reqId = 'orders';
@@ -626,8 +627,7 @@ describe('Wave 4A persistence & daemon hydration', () => {
     const readOtherDocument = workbenchDocument(secondProjectId, reqId, '第二项目订单页');
     const pinWrites: unknown[] = [];
     let pinPayload: unknown;
-    let alignedFile: string | undefined;
-    let rereadAlignedPages = false;
+    const canvasRequests: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const document = readDocument(url, init) ?? readOtherDocument(url, init);
@@ -635,20 +635,18 @@ describe('Wave 4A persistence & daemon hydration', () => {
       if (url === '/api/projects') return Response.json({
         projects: [{ id: projectId, name: '订单中心' }, { id: secondProjectId, name: '第二项目' }],
       });
-      if (url === `${base}/files` || url === `${secondBase}/files`) return Response.json({
-        files: [{ name: file, type: 'file', kind: 'html', size: 84, mtime: 1733100000000 }],
-      });
-      if (url === `${base}/requirements/pages`) {
-        if (alignedFile) rereadAlignedPages = true;
-        return Response.json({ pages: [], stale: 0 });
+      if (/\/(files|preview-url|requirements\/pages)(?:\?|$)/u.test(url)) {
+        canvasRequests.push(url);
+        return Response.json({ files: [{ name: file, type: 'file', kind: 'html', size: 84, mtime: 1733100000000 }] });
       }
-      if (url === `${secondBase}/requirements/pages`) return Response.json({ pages: [], stale: 0 });
-      if (url.startsWith(`${base}/preview-url?`) || url.startsWith(`${secondBase}/preview-url?`)) {
-        return Response.json({ url: `${url.split('/preview-url?')[0]}/preview/test-scope/${file}` });
+      if (url === `${secondBase}/requirements/${reqId}/fig`) {
+        return Response.json({ linked: false, document: null });
       }
-      if (url === `${base}/requirements/${reqId}/pages/align` && init?.method === 'POST') {
-        alignedFile = (JSON.parse(String(init.body)) as { file: string }).file;
-        return Response.json({ file: alignedFile, reqId, state: 'current' });
+      if (url === `${base}/requirements/${reqId}/fig`) {
+        return Response.json({ linked: false, document: {
+          title: '订单', revision: 4, source: 'draft', createdAt: 0, sourceDigest: 'sample',
+          screens: [{ id: 'orders', name: '订单画板', elements: [], width: 1000, height: 500 }],
+        } });
       }
       if (url === `${base}/pins/pin-stored/replies`) {
         return Response.json({ error: { message: '暂时无法保存回复' } }, { status: 503 });
@@ -669,57 +667,31 @@ describe('Wave 4A persistence & daemon hydration', () => {
     render(<WorkbenchApp disablePersistence initialRoute={{
       page: 'requirement', projectId, reqId, mode: 'prototype', screenId: file, version: 'draft', contextTab: 'annotations',
     }} />);
-    const frame = await screen.findByTitle(file);
-    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
-    expect(frame.getAttribute('src')).toContain(`${base}/preview/test-scope/${file}`);
-    fireEvent.click(screen.getByRole('button', { name: '对齐需求' }));
-    expect(await screen.findByText('原型页面已标记对齐')).toBeTruthy();
-    expect(alignedFile).toBe(file);
-    await waitFor(() => expect(rereadAlignedPages).toBe(true));
-
-    const pinFrame = screen.getByTitle(file) as HTMLIFrameElement;
-    const frameWindow = pinFrame.contentWindow!;
-    const nonce = new URL(pinFrame.src).searchParams.get('odWorkbenchPins');
-    const sendToFrame = vi.fn();
-    const port = { postMessage: sendToFrame, close: vi.fn(), onmessage: null as ((event: MessageEvent) => void) | null };
-    const sendFromFrame = (message: Record<string, unknown>) => {
-      act(() => port.onmessage?.(new MessageEvent('message', { data: { ...message, nonce } })));
-    };
-    fireEvent.load(pinFrame);
-    const ready = new MessageEvent('message', {
-      origin: 'null', source: frameWindow, data: { type: 'od:workbench-pin-ready', nonce },
-    });
-    Object.defineProperty(ready, 'ports', { value: [port] });
-    fireEvent(window, ready);
-    const placePin = () => {
-      fireEvent.click(screen.getByRole('button', { name: '放置图钉' }));
-      fireEvent.click(screen.getByRole('button', { name: '在此处放置图钉' }));
-      const request = sendToFrame.mock.calls.map(([message]) => message)
-        .filter((message) => message?.type === 'od:workbench-pin-place').at(-1);
-      expect(request).toBeTruthy();
-      sendFromFrame({
-        type: 'od:workbench-pin-point', request: request.request,
-        anchor: { path: [1, 0], tag: 'main', x: 0.5, y: 0.5 },
-      });
-    };
-    const pinBodyPlaceholder = '输入针对该原型层级的修改批注…';
+    const comment = await screen.findByTitle('定位评论', {}, { timeout: 8000 });
+    expect(screen.queryByTitle(file)).toBeNull();
+    fireEvent.click(comment);
+    const frame = document.querySelector<HTMLElement>('.fs-frame')!;
+    expect(frame).toBeTruthy();
+    vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, width: 1000, height: 500,
+    } as DOMRect);
+    const placePin = () => fireEvent.click(frame, { clientX: 500, clientY: 250 });
+    const pinBodyPlaceholder = '添加评论';
     placePin();
     fireEvent.change(screen.getByPlaceholderText(pinBodyPlaceholder), { target: { value: '检查订单筛选器' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存标点' }));
+    fireEvent.click(screen.getByRole('button', { name: '发送评论' }));
     expect(await screen.findByText(/暂时无法保存图钉/)).toBeTruthy();
     expect(screen.getByPlaceholderText(pinBodyPlaceholder)).toHaveValue('检查订单筛选器');
-    const savePin = screen.getByRole('button', { name: '保存标点' });
+    const savePin = screen.getByRole('button', { name: '发送评论' });
     await waitFor(() => expect(savePin).toBeEnabled());
     fireEvent.click(savePin);
     await waitFor(() => expect(pinPayload).toBeTruthy());
-    sendFromFrame({ type: 'od:workbench-pin-positions', positions: [{ id: 'pin-stored', x: 50, y: 50 }] });
-    expect(await screen.findByRole('button', { name: '图钉 #3' })).toBeTruthy();
-    expect(pinPayload).toMatchObject({ reqId, screenId: file, xPct: 50, yPct: 50, body: '检查订单筛选器' });
+    expect(await screen.findByText('检查订单筛选器')).toBeTruthy();
+    expect(pinPayload).toMatchObject({ reqId, screenId: 'fig/4/orders', layerId: 'orders', xPct: 50, yPct: 50, body: '检查订单筛选器' });
 
-    fireEvent.click(screen.getByRole('button', { name: '图钉 #3' }));
-    const reply = screen.getByRole('textbox', { name: '图钉回复' });
+    const reply = screen.getByRole('textbox', { name: '回复评论' });
     fireEvent.change(reply, { target: { value: '这个筛选器需要日期范围' } });
-    fireEvent.click(screen.getByRole('button', { name: '发送回复' }));
+    fireEvent.click(screen.getByRole('button', { name: '回复' }));
     expect(await screen.findByText(/暂时无法保存回复/)).toBeTruthy();
     expect(reply).toHaveValue('这个筛选器需要日期范围');
 
@@ -727,10 +699,14 @@ describe('Wave 4A persistence & daemon hydration', () => {
     fireEvent.change(screen.getByPlaceholderText(pinBodyPlaceholder), { target: { value: '只属于第一个项目的图钉' } });
     window.history.pushState(null, '', `/projects/${secondProjectId}/req/${reqId}?mode=prototype&screen=${encodeURIComponent(file)}&tab=annotations`);
     fireEvent(window, new PopStateEvent('popstate'));
-    await waitFor(() => expect(screen.getByTitle(file).getAttribute('src')).toContain(secondBase));
+    expect(await screen.findByRole('button', { name: '从需求草稿生成 FIG' })).toBeTruthy();
+    expect(screen.queryByTitle(file)).toBeNull();
+    expect(document.querySelector('.fs-frame')).toBeNull();
+    expect(canvasRequests).toEqual([]);
     expect(screen.queryByPlaceholderText(pinBodyPlaceholder)).toBeNull();
-    expect(screen.queryByRole('textbox', { name: '图钉回复' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: '回复评论' })).toBeNull();
     expect(pinWrites).toHaveLength(2);
+    vi.unstubAllGlobals();
   });
 
   it('streams real AI responses via POST /api/runs SSE and surfaces errors cleanly', async () => {

@@ -722,7 +722,17 @@ export interface RequirementSummary {
   /** Digest of the confirmed manuscript. The working copy can differ from Feishu. */
   confirmedDigest?: string;
   /** The saved FIG's navigation summary, excluding state frames and editor data. */
-  fig?: { revision: number; count: number; firstScreen: string; digest: string };
+  fig?: {
+    revision: number;
+    count: number;
+    firstScreen: string;
+    digest: string;
+    pages: Array<{
+      id: string;
+      name: string;
+      links: Array<{ target: string; label: string }>;
+    }>;
+  };
   /** Pages linked to this requirement. */
   linkedPages: number;
   /** Linked pages a newer confirmed version made stale (0 for an archived requirement: it asks for no update). */

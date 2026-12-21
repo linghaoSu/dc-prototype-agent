@@ -129,6 +129,8 @@ export interface PrototypeDependencyRef {
 
 export interface PrototypeScreen {
   id: string;
+  /** Project-wide lists qualify IDs by requirement. Only the board ID enters the FIG player. */
+  figBoard?: { id: string; links: Array<{ target: string; label: string }> };
   projectId: string;
   reqId: string;
   parentId?: string | null;

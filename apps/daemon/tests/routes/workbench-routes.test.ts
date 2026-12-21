@@ -1118,7 +1118,12 @@ it('generates and edits the latest locked FIG without reading a newer draft, and
   includeFigSummaries(db, projectId, requirements);
   const row = requirements.find(item => item.id === ctx.reqId);
   expect(row?.confirmedDigest).toBe(v2);
-  expect(row?.fig).toEqual({ revision: 3, digest: v2, count: 3, firstScreen: next.body.document.screens[0].id });
+  expect(row?.fig).toEqual({
+    revision: 3, digest: v2, count: 3, firstScreen: next.body.document.screens[0].id,
+    pages: next.body.document.screens.map(({ id, name }: { id: string; name: string }) =>
+      ({ id, name, links: expect.any(Array) })),
+  });
+  expect(JSON.stringify(row?.fig)).not.toMatch(/fileBase64|nativePreview|elements/);
 });
 
 it('compiles linked Feishu content without prototype files and preserves the last FIG on read failure', { timeout: 180_000 }, async () => {

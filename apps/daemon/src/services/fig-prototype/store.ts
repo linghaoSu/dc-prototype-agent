@@ -1,4 +1,5 @@
 import { decodeFigUpload } from './archive-input.js';
+import { indexFigBoards } from './summary.js';
 import { diffFig } from './diff.js';
 import { createProjectionReader } from './projection.js';
 import { journalFor, projectRequirement, setLink, type RequirementJournal } from './requirements.js';
@@ -730,7 +731,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
     if (!file && result.screens.length && result.requirement) {
       next.overrides = JSON.stringify({
         ...state(next),
-        boards: { count: result.screens.length, firstScreen: result.screens[0]!.id },
+        boards: indexFigBoards(result.screens),
       });
     }
     if (protectedBefore && input.action === 'generate' && input.onlyScreen) {

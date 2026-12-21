@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WorkbenchApp } from '../../src/workbench/WorkbenchApp';
+import { figProjectScreens } from '../../src/workbench/project-prototypes';
 import { matchSmartReferences } from '../../src/workbench/checkpoint-store';
 import {
   INITIAL_COMMENTS,
@@ -16,6 +17,23 @@ import {
   promotePatternToDesignSystem,
   runRequirementVerification,
 } from '../../src/workbench/wave3-engines';
+
+it('isolates identically named FIG boards across requirements and draws only declared links', () => {
+  const requirements = ['one', 'two'].map(id => ({
+    ...INITIAL_REQUIREMENTS[0]!, id, currentVersion: 1, confirmedDigest: 'confirmed-v1',
+    fig: { count: 2, revision: 2, firstScreen: 'list', digest: 'confirmed-v1', pages: [
+      { id: 'list', name: '记录列表', links: [{ target: 'detail', label: '查看详情' }] },
+      { id: 'detail', name: '详情', links: [] },
+    ] },
+  }));
+  const screens = figProjectScreens(requirements, true);
+  const graph = buildProjectUserFlowGraph([], requirements, screens);
+  expect(graph.nodes.map(node => node.screenId)).toEqual(['one/list', 'one/detail', 'two/list', 'two/detail']);
+  expect(graph.edges.map(edge => [edge.fromScreenId, edge.toScreenId])).toEqual([
+    ['one/list', 'one/detail'], ['two/list', 'two/detail'],
+  ]);
+  expect(figProjectScreens(requirements, false).map(item => item.id)).toEqual(['list', 'detail', 'list', 'detail']);
+});
 
 beforeEach(() => {
   window.localStorage.setItem('od.workbench.prefs.v1', JSON.stringify({ locale: 'zh' }));
