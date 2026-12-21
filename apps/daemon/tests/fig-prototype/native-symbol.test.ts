@@ -5,6 +5,7 @@ import { parseFigFile } from '@open-pencil/core/io/formats/fig';
 import type { FigElement, FigScreen } from '@open-design/contracts';
 import { createDce6Library, encode, decode } from '../../src/services/fig-prototype/codec.js';
 import { bindDce6, handoff } from '../../src/services/fig-prototype/dce6.js';
+import { updateNativeDocument } from '../../src/services/fig-prototype/native-edits.js';
 import { sketchOutlines } from '../../src/services/fig-prototype/native-paths.js';
 import { nativeParts, renderSymbol } from '../../src/services/fig-prototype/native-symbol.js';
 
@@ -146,6 +147,24 @@ it('keeps complete DCE6 masters, original nested drawings and handoff after FIG 
   );
   expect(authoredLabels).toBe(48);
 }, 30000);
+it('projects the current page title into the preview label, links and handoff after a native edit', async () => {
+  const { screens } = await fixture();
+  const screen = screens.find((s) => s.id === 'PageTitle')!;
+  const original = screen.elements[0]!;
+  original.name = '集群列表';
+  const file = await encode([screen]);
+  const edited = await updateNativeDocument(file, await decode(file), [
+    { id: original.id, attributes: { text: '集群目录' } },
+  ]);
+  const [saved] = await decode(edited);
+  const instance = saved!.elements[0]!;
+  expect(instance.id).toBe(original.id);
+  expect(instance.text).toBe('集群目录');
+  expect(instance.name).toBe('集群目录');
+  expect(instance.nativePreview?.svg).toContain('<title>集群目录</title>');
+  expect(handoff(saved!)[0]?.props.title).toBe('集群目录');
+}, 30000);
+
 it('requires the original disabled variant for single-page data and retains nested controls', async () => {
   const { screens } = await fixture();
   const s = screens.find((s) => s.id === 'DisabledPagination')!;

@@ -734,11 +734,19 @@ export async function decode(bytes: Buffer): Promise<FigScreen[]> {
               ...(ref.symbolID ? { symbolId: ref.symbolID } : {}),
             };
           }
+          // Single page titles have one editable label. The stored layer name
+          // predates native edits, so use the live label for links, review pins
+          // and the accessible preview. A breadcrumb names the whole group.
+          const title =
+            binding.component === 'dao-header' && binding.hints?.heading && binding.hints.type === '2nd'
+              ? label?.text.trim()
+              : undefined;
           const imageHash = node.fills.find((p) => p.type === 'IMAGE')?.imageHash;
           const image = imageHash && graph.images.get(imageHash);
           elements.push({
             ...binding,
             ...nativeProjection(graph, page!.id, node, binding, outlines),
+            name: title || binding.name,
             ...(image ? { iconPng: Buffer.from(image).toString('base64') } : {}),
             x,
             y,
