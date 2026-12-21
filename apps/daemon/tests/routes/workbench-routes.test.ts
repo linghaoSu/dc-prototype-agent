@@ -6,6 +6,8 @@ import path from 'node:path';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
+import { figBoardRefs } from '../../src/services/fig-prototype/summary.js';
+import { computeRequirementFeishuDrift } from '../../src/services/feishu-gate.js';
 import { registerFigUploadParser } from '../../src/routes/fig-upload.js';
 import { installRouteLibraryFixture } from '../fig-prototype/public-fixture.js';
 import * as sketchAssembly from '../../src/services/fig-prototype/sketch-assembly.js';
@@ -955,7 +957,7 @@ it('refuses to publish a freehand draft without a verified Sketch precedent', as
 
 it('round trips editable FIG, checks source, isolates versions and refuses stale saves', { timeout: 180_000 }, async () => {
   await sketchFixture(true);
-  const { projectId, projectDir, requirementsDoc, reqJson } = await setupHarness();
+  const { db, projectId, projectDir, requirementsDoc, reqJson } = await setupHarness();
   await requirementsDoc.create(
     { projectId, metadata: null, actor: null, workspace: null },
     { id: 'orders', title: 'Orders', content: '# Orders\n## 订单列表\n## 新建订单\n' },
@@ -969,6 +971,17 @@ it('round trips editable FIG, checks source, isolates versions and refuses stale
   expect(Buffer.from(first.body.document.fileBase64, 'base64').subarray(0, 2).toString()).toBe('PK');
   const screens = first.body.document.screens;
   expect(screens).toHaveLength(2);
+  const refs = figBoardRefs(db, projectId, 'orders')!;
+  expect(refs.map(ref => ref.file)).toEqual(screens.map((screen: {name:string}) => screen.name));
+  const section = refs[0]!.sectionIds[0]!;
+  expect(section).toBeTruthy();
+  const drift = await computeRequirementFeishuDrift({
+    projectsRoot: path.dirname(projectDir),
+    readFigRefs: async (pid, req) => figBoardRefs(db, pid, req),
+    listFiles: async () => { throw Error('FIG drift must not discover HTML files'); },
+  }, {projectId, reqId:'orders', actor:null, metadata:null}, [section]);
+  expect(drift.affectedPages).toEqual([screens[0].name]);
+  expect(drift.unaffectedPages).toEqual([screens[1].name]);
   expect((await post(gen)).status).toBe(409);
   const id = screens[0].elements[1].id;
   const edit = (text: string) => post({ action: 'edit', expected: 1, changes: [{ id, attributes: { text } }] });

@@ -36,6 +36,7 @@ export type RegisterFeishuGateRoutesDeps = Pick<
   projectsRoot?: string;
   readProjectFile?: RequirementFeishuRefsDeps['readProjectFile'];
   listFiles?: RequirementFeishuRefsDeps['listFiles'];
+  readFigRefs?: RequirementFeishuRefsDeps['readFigRefs'];
   awaitGitLabCloneReady?: (req: Request, project: { id: string; metadata?: unknown }) => Promise<void>;
 };
 
@@ -95,6 +96,7 @@ export function registerFeishuGateRoutes(app: Express, deps: RegisterFeishuGateR
     projectsRoot: deps.projectsRoot,
     ...(deps.readProjectFile ? { readProjectFile: deps.readProjectFile } : {}),
     ...(deps.listFiles ? { listFiles: deps.listFiles } : {}),
+    ...(deps.readFigRefs ? { readFigRefs: deps.readFigRefs } : {}),
   };
 
   type Project = { id: string; metadata?: Record<string, unknown> | null };

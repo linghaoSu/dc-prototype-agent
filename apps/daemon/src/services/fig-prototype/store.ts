@@ -731,7 +731,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
     if (!file && result.screens.length && result.requirement) {
       next.overrides = JSON.stringify({
         ...state(next),
-        boards: indexFigBoards(result.screens),
+        boards: indexFigBoards(result.screens, result.requirement.links),
       });
     }
     if (protectedBefore && input.action === 'generate' && input.onlyScreen) {

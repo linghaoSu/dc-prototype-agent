@@ -19,6 +19,7 @@ import {
   pickFeishuLinkStatus,
   readFeishuRequirementBinding,
   requirementsDirPath,
+  requirementsDraftPath,
   requirementsMetaPath,
   type ApiErrorCode,
   type FeishuDriftPageInput,
@@ -441,6 +442,7 @@ export async function probeFeishuGate(
 
 export interface RequirementFeishuRefsDeps {
   projectsRoot: string;
+  readFigRefs?: (projectId: string, reqId: string) => Promise<FeishuPageRefEntry[] | null>;
   readProjectFile?: typeof readProjectFile;
   listFiles?: (projectsRoot: string, projectId: string, opts: { metadata?: unknown; actor?: RunActor | null }) => Promise<Array<{ name: string; type?: string; artifactManifest?: { metadata?: Record<string, unknown> | null } | null }>>;
 }
@@ -490,6 +492,24 @@ export async function readRequirementFeishuRefs(
   }
 
   const binding = rawMeta ? readFeishuRequirementBinding(rawMeta.feishu) : null;
+  // A GitLab member's working copy may not contain this requirement. Never
+  // disclose FIG names by probing the project database before checking it.
+  if (deps.readFigRefs) {
+    let visible = rawMeta !== null;
+    if (!visible && reqId === REQUIREMENTS_MAIN_ID) {
+      try {
+        await readFile(deps.projectsRoot, projectId, requirementsDraftPath(reqId), ctx.metadata, { actor: ctx.actor });
+        visible = true;
+      } catch (error) {
+        const code = (error as { code?: string } | null)?.code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+      }
+    }
+    if (visible) {
+      const refs = await deps.readFigRefs(projectId, reqId);
+      if (refs) return { projectId, reqId, feishu: binding, pages: refs };
+    }
+  }
   const files = await list(deps.projectsRoot, projectId, { metadata: ctx.metadata, actor: ctx.actor });
 
   const pages: FeishuPageRefEntry[] = [];
@@ -527,7 +547,7 @@ export async function computeRequirementFeishuDrift(
     reqId: ctx.reqId,
     feishuRef: page.feishuRef,
     feishuRefs: page.feishuRefs,
-    sectionIds: page.sectionIds,
+    sectionIds: [...page.sectionIds, ...page.blockIds],
   }));
   const report = computeAffectedPagesForFeishuDrift(driftInputs, changedSectionIds);
   return {

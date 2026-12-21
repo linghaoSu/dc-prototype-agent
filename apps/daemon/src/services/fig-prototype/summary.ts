@@ -1,9 +1,9 @@
 import type Database from 'better-sqlite3';
-import type { FigScreen, RequirementSummary } from '@open-design/contracts';
+import type { FeishuPageRefEntry, FigLink, FigScreen, RequirementSummary } from '@open-design/contracts';
 
 /** An index for read-only navigation. All names and transitions come from the
  * reopened file. States stay inside the player, never as standalone pages. */
-export function indexFigBoards(screens: FigScreen[]) {
+export function indexFigBoards(screens: FigScreen[], links: readonly FigLink[]) {
   const pages = new Set(screens.map(screen => screen.id));
   const entries = screens.map(({id, name, elements}) => {
     const targets = new Map<string, string>();
@@ -14,7 +14,27 @@ export function indexFigBoards(screens: FigScreen[]) {
     }
     return { id, name, links: Array.from(targets, ([target, label]) => ({ target, label })) };
   });
-  return { count: entries.length, firstScreen: entries[0]?.id, pages: entries };
+  // Keep the document anchors separate from the project-wide navigation
+  // payload. Only the authorized requirement reader needs these for drift.
+  const refs = entries.map(({ id, name }) => {
+    const anchors = links.filter(link => link.screen === id);
+    const sectionIds = Array.from(new Set(anchors.map(link => link.section)));
+    const blockIds = Array.from(new Set(anchors.flatMap(link => link.block ? [link.block.id] : [])));
+    return {
+      file: entries.some(entry => entry.name === name && entry.id !== id) ? name + ' · ' + id : name,
+      sectionIds, blockIds, granular: sectionIds.length > 0, docVersion: null,
+      feishuRef: null, feishuRefs: [],
+    } satisfies FeishuPageRefEntry;
+  });
+  return { count: entries.length, firstScreen: entries[0]?.id, pages: entries, refs };
+}
+
+export function figBoardRefs(db: Database.Database, project: string, req: string): FeishuPageRefEntry[] | null {
+  const row = db.prepare(`SELECT json_extract(overrides, '$.boards.refs') AS refs
+    FROM workbench_fig_versions WHERE project_id = ? AND req_id = ?
+    ORDER BY revision DESC LIMIT 1`).get(project, req) as { refs: string | null } | undefined;
+  if (!row) return null;
+  return row.refs ? JSON.parse(row.refs) as FeishuPageRefEntry[] : [];
 }
 
 /** Only query the requirements visible to this caller. Each lookup reads

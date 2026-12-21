@@ -6263,6 +6263,10 @@ export async function startServer({
   registerFeishuGateRoutes(app, {
     ...userSettingsRouteDeps,
     ...projectCaptureRouteDeps,
+    readFigRefs: async (projectId, reqId) => {
+      const { figBoardRefs } = await import('./services/fig-prototype/summary.js');
+      return figBoardRefs(db, projectId, reqId);
+    },
     projectsRoot: PROJECTS_DIR,
     awaitGitLabCloneReady: (req, project) => gitlabWarm.ready(req, project),
   });
