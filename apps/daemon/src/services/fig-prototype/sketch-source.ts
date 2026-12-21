@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { isAbsolute, dirname, join } from 'node:path';
 import JSZip from 'jszip';
+import { maxFigArchiveBytes } from './archive-input.js';
 
 export interface SketchLayer {
   _class: string;
@@ -312,7 +313,6 @@ export function designFingerprint(board: SketchLayer, masters: ReadonlyMap<strin
 // or select a trusted mirror. Only the digest in the shipped placement
 // catalogue authorizes the original master set. Do not cache parsed graphs:
 // OpenPencil mutates a graph when it creates project instances.
-const MAX_LIBRARY_BYTES = 16 * 1024 * 1024;
 const verifiedAssets = new Map<string, { key: string; bytes: Buffer }>();
 async function trustedAsset(
   expected: string,
@@ -336,13 +336,13 @@ async function trustedAsset(
     });
     try {
       const info = await handle.stat();
-      if (!info.isFile() || info.size > MAX_LIBRARY_BYTES) throw Error(name + '类型或大小不支持');
+      if (!info.isFile() || info.size > maxFigArchiveBytes) throw Error(name + '类型或大小不支持');
       bytes = await handle.readFile();
     } finally {
       await handle.close();
     }
   } else {
-    bytes = await remoteAsset(endpoint!, request, MAX_LIBRARY_BYTES, name);
+    bytes = await remoteAsset(endpoint!, request, maxFigArchiveBytes, name);
   }
   if (!bytes.length || digest(bytes) !== expected) throw Error(name + '与已验收的母版摘要不一致');
   verifiedAssets.set(kind, { key, bytes });

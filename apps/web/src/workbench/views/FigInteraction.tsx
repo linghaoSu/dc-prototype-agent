@@ -4,6 +4,7 @@ import { NativeSymbolPreview } from './NativeSymbolPreview';
 import type { Row } from './FigTasks';
 import { serviceYaml } from './FigServices';
 import { syncView } from './FigSync';
+import { FigYamlComparison } from './FigYamlComparison';
 
 type Props = {
   frame: FigScreen;
@@ -34,58 +35,6 @@ function variants(frame: FigScreen, choice: number) {
         };
       }
   return states;
-}
-
-// Only the data in Sketch's raster editor sample is replaced. Its container,
-// two headings, margins and available scroll height come from FIG instances.
-function YamlDiff({
-  frame,
-  current,
-  target,
-  inline,
-  offset,
-}: {
-  frame: FigScreen;
-  current: string;
-  target: string;
-  inline: boolean;
-  offset: number;
-}) {
-  const get = (key: string) => frame.elements.find((e) => part(e) === key);
-  const body = get('SyncRegion'),
-    left = get('SyncCurrent'),
-    right = get('SyncDesired');
-  if (!body || !left || !right) return null;
-  const gutter = left.x - body.x;
-  const top = Math.max(left.y + left.height, right.y + right.height) + gutter + offset;
-  const end = body.x + body.width - gutter;
-  const height = body.y + body.height + offset - top - gutter;
-  if (inline) {
-    const before = current.split('\n'),
-      after = target.split('\n');
-    const lines = Array.from({ length: Math.max(before.length, after.length) }, (_, i) => {
-      if (before[i] === after[i]) return ['  ' + before[i]];
-      return [
-        ...(before[i] === undefined ? [] : ['- ' + before[i]]),
-        ...(after[i] === undefined ? [] : ['+ ' + after[i]]),
-      ];
-    }).flat();
-    return (
-      <pre aria-label="YAML 变更" style={{ left: left.x, top, height, width: end - left.x }}>
-        {lines.join('\n')}
-      </pre>
-    );
-  }
-  return (
-    <>
-      <pre aria-label="当前 YAML" style={{ left: left.x, top, height, width: right.x - left.x - gutter }}>
-        {current}
-      </pre>
-      <pre aria-label="目标 YAML" style={{ left: right.x, top, height, width: end - right.x }}>
-        {target}
-      </pre>
-    </>
-  );
 }
 
 // The native dialog owns focus and Escape. Its content is exactly the
@@ -131,7 +80,6 @@ export function FigInteraction({
       el.setAttribute('opacity', '0.45');
     }
   };
-  const offset = offsets.get(frame.elements.find((e) => part(e) === 'SyncRegion')?.id ?? '') ?? 0;
   const viewed = new Set(
     [...seen, viewData.original?.hints?.resource, active].filter((n) => typeof n === 'number'),
   );
@@ -204,13 +152,6 @@ export function FigInteraction({
         return f.text;
     }
   }
-  const yaml =
-    kind === 'sync' && selected
-      ? serviceYaml(record, previous, {
-          name: resourceName(String(selected.hints?.resourceName)),
-          kind: String(selected.hints?.resourceType),
-        })
-      : undefined;
   const label = frame.name.replace(/^交互 · /, '');
   return (
     <dialog
@@ -235,8 +176,22 @@ export function FigInteraction({
           if (hidden.has(e.id)) return null;
           const section = part(e);
           const backdrop = section.endsWith('Backdrop');
-          if (!expanded && ['SyncCurrent', 'SyncDesired', 'SyncRegion'].includes(section)) return null;
+          const continuation = section === 'SyncContinuation';
+          if (
+            !expanded &&
+            ['SyncCurrent', 'SyncDesired', 'SyncRegion', 'SyncSample', 'SyncContinuation'].includes(section)
+          )
+            return null;
           if (inline && section === 'SyncDesired') return null;
+          const rect = kind === 'sync' && e.nativePreview?.fields?.find((f) => slot(f) === 'yaml-comparison');
+          const item = continuation ? headers.get(e.id) : selected;
+          const comparison =
+            rect &&
+            item &&
+            serviceYaml(record, previous, {
+              name: resourceName(String(item.hints?.resourceName)),
+              kind: String(item.hints?.resourceType),
+            });
           return (
             <div
               key={e.id}
@@ -247,6 +202,7 @@ export function FigInteraction({
                 top: e.y + (offsets.get(e.id) ?? 0),
                 width: e.width,
                 height: e.height,
+                overflow: continuation ? 'hidden' : undefined,
                 ...(backdrop
                   ? {
                       transform:
@@ -280,7 +236,10 @@ export function FigInteraction({
                   locked: (f) =>
                     (slot(f) === 'confirm' && kind === 'delete' && (!name || confirmation !== name)) ||
                     (changed && typeof f.hints?.option === 'number' && f.hints.option !== 1),
-                  visible: (f) => !hidden.has(slot(f)),
+                  visible: (f) =>
+                    !hidden.has(slot(f)) &&
+                    !(comparison && slot(f) === 'yaml-comparison') &&
+                    !(inline && slot(f) === 'target-heading'),
                   pressed: (f) =>
                     slot(f) === 'expand'
                       ? section === 'SyncOpen' && expanded
@@ -296,10 +255,18 @@ export function FigInteraction({
                   change: (_f, v) => (kind === 'delete' ? setConfirmation(v) : setSearch(v)),
                 }}
               />
+              {rect && comparison && (
+                <FigYamlComparison
+                  key={String(item?.hints?.resource)}
+                  rect={rect}
+                  preview={continuation}
+                  inline={inline}
+                  {...comparison}
+                />
+              )}
             </div>
           );
         })}
-        {expanded && yaml && <YamlDiff frame={frame} inline={inline} offset={offset} {...yaml} />}
       </div>
     </dialog>
   );

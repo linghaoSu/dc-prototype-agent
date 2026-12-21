@@ -40,10 +40,18 @@ export function syncView(frame: FigScreen, name: string, search: string, id?: nu
     const candidate = remaining.splice(index < 0 ? 0 : index, 1)[0];
     if (candidate) headers.set(header.id, candidate);
   }
+  // Diff2 is a clipped preview of a further item in the Sketch scrolling list.
+  // Never repeat the active resource, or a resource excluded by the search.
+  const continuation = frame.elements.find((e) => part(e) === 'SyncContinuation');
+  if (continuation) {
+    const next = remaining[0];
+    if (next) headers.set(continuation.id, next);
+    else hidden.add(continuation.id);
+  }
   if (open) {
     const gap = open.y - (collapsed.filter((e) => !headers.has(e.id))[0]?.y ?? open.y);
     for (const e of frame.elements) {
-      if (/^Sync(Open|Region|Current|Desired)$/.test(part(e))) {
+      if (/^Sync(Open|Region|Current|Desired|Sample|Continuation)$/.test(part(e))) {
         if (!selected) hidden.add(e.id);
         else offsets.set(e.id, -gap);
       } else if (collapsed.includes(e) && !headers.has(e.id)) hidden.add(e.id);

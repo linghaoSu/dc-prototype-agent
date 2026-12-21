@@ -364,6 +364,10 @@
   --fig-shadow: #0006;
   --fig-hover: #33353a;
   --fig-ink: #10110e;
+  /* Modal background and diff rows sampled from Sketch's Sync editor data. */
+  --fig-yaml-bg: #1e1e1e;
+  --fig-yaml-remove: #541b1d;
+  --fig-yaml-add: #4f602a;
   --fig-selection: #413452;
   --fig-selection-ink: #e6d9ff;
   --fig-alert: #783441;

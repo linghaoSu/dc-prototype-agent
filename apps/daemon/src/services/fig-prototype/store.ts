@@ -1,3 +1,4 @@
+import { decodeFigUpload } from './archive-input.js';
 import { diffFig } from './diff.js';
 import { createProjectionReader } from './projection.js';
 import { journalFor, projectRequirement, setLink, type RequirementJournal } from './requirements.js';
@@ -642,13 +643,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
         } else refuse('未知组件操作');
         changes = [];
       } else if (input.action === 'native') {
-        if (
-          typeof input.fileBase64 !== 'string' ||
-          input.fileBase64.length > 3900000 ||
-          !input.fileBase64.startsWith('UEsDB')
-        )
-          refuse('Invalid FIG archive');
-        document = Buffer.from(input.fileBase64, 'base64');
+        document = decodeFigUpload(input.fileBase64) ?? refuse('Invalid FIG archive');
         const incoming = await readNative(document).catch(() => refuse('无法解析 OpenPencil FIG 文件'));
         changes = differences(screens, incoming);
         if (linked) {

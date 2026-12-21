@@ -10,6 +10,7 @@ import type {
 } from '@open-design/contracts';
 import frames from './dce6-frames.json' with { type: 'json' };
 import { libraryFingerprint, libraryRevision, type FigLibraryAsset } from './codec.js';
+import { decodeFigUpload } from './archive-input.js';
 import { loadFigLibrary } from './sketch-source.js';
 import { runLibraryJob } from './library-worker.js';
 
@@ -57,15 +58,7 @@ async function getBytes(db: Database.Database, id: string) {
   return id === original.id ? Buffer.from(await loadFigLibrary(original.sha256)) : releaseAsset(db, id).bytes;
 }
 function readInput(value: string) {
-  if (
-    typeof value !== 'string' ||
-    value.length > 3900000 ||
-    value.length % 4 !== 0 ||
-    !value.startsWith('UEsDB') ||
-    !/^[A-Za-z0-9+/]+={0,2}$/.test(value)
-  )
-    fail('请选择从组件库打开的 FIG 文件。', 400);
-  return Buffer.from(value, 'base64');
+  return decodeFigUpload(value) ?? fail('请选择从组件库打开的 FIG 文件。', 400);
 }
 
 type CachedMasters = { hash: string; rows: Promise<FigLibraryMaster[]> };

@@ -166,13 +166,25 @@ export function formProjection(
     }
     return fields;
   }
-  if(kind==='SyncOpen'||kind==='SyncCollapsed4'||kind==='SyncCollapsed5'){
-    const label=dynamic('0.2.0','resource-heading');
-    const header = at('0');
+  if(kind==='SyncSample'||kind==='SyncContinuation'){
+    // These are the two editor samples in the original Diff and Diff2.
+    // Only the bitmap's data varies in playback. Its owning group keeps
+    // its own clip, typography and sibling instances from the master.
+    const sample=at(kind==='SyncSample'?'0':'0.2');
+    if(!sample.node.fills.some(f=>f.type==='IMAGE'&&f.imageHash))throw Error('找不到原稿中的 YAML 对照内容');
+    add('yaml-comparison',sample,{kind:'panel',name:'YAML 对照',designKey:'extend/code-editor',hints:{language:'yaml',readonly:true}});
+    if(kind==='SyncSample')return fields;
+    dynamic('0.3.0','current-heading');
+    dynamic('0.4.0','target-heading');
+  }
+  if(kind==='SyncOpen'||kind==='SyncCollapsed4'||kind==='SyncCollapsed5'||kind==='SyncContinuation'){
+    const head=kind==='SyncContinuation'?'0.0':'0';
+    const label=dynamic(head+'.2.0','resource-heading');
+    const header = at(head);
     // Text stays at its native origin. Live resource names can consume
     // the remaining header up to the opposite inset of the chevron.
-    const icon = at('0.3');
-    const trailing = at('0.1');
+    const icon = at(head+'.3');
+    const trailing = at(head+'.1');
     projection.mark('resource-arrow', icon);
     const inset = Math.max(0, icon.x - header.x);
     const end = trailing.node.visible ? trailing.x : header.x + header.node.width;

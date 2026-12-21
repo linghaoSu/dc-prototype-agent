@@ -705,9 +705,25 @@ test.describe('Original Sketch to interactive FIG', () => {
     await status('Sync 恢复').click();
     await expect(layer(page, 'SyncDialog')).toBeVisible();
     const resources = layer(page, 'SyncResources');
+    const sample = layer(page, 'SyncSample');
+    const following = layer(page, 'SyncContinuation');
+    await expect(sample.getByLabel('目标 YAML')).toContainText(selected);
+    const nextHeader = following.getByRole('button');
+    await expect(nextHeader).toBeVisible();
+    const nextName = await nextHeader.getAttribute('aria-label');
+    expect(nextName).toContain(selected);
+    // The source SVG keeps the Sketch title for the designer. Check the
+    // data and accessible label actually presented during playback.
+    const preview = following.locator('.fs-yaml-comparison');
+    await expect(preview).toContainText(selected);
+    await expect(preview).not.toContainText('qwen3-06b-demo-1027');
+    await nextHeader.click();
+    await expect(layer(page, 'SyncOpen').getByRole('button')).toHaveAccessibleName(nextName!);
+    await expect(sample.getByLabel('目标 YAML')).toContainText('kind: ' + nextName!.split(' ')[0]);
     const search = resources.getByRole('textbox', { name: '输入资源名称搜索' });
     const label = 'Deployment ' + selected + '-epp';
     await search.fill('deployment');
+    await expect(following).toBeHidden();
     await button(resources, label).click();
     await expect(dialog.getByLabel('目标 YAML')).toContainText('kind: Deployment');
     await dialog.getByRole('button', { name: label, expanded: true }).click();

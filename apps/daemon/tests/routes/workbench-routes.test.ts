@@ -6,6 +6,7 @@ import path from 'node:path';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
+import { registerFigUploadParser } from '../../src/routes/fig-upload.js';
 import { installRouteLibraryFixture } from '../fig-prototype/public-fixture.js';
 import * as sketchAssembly from '../../src/services/fig-prototype/sketch-assembly.js';
 import frames from '../../src/services/fig-prototype/dce6-frames.json' with { type: 'json' };
@@ -87,6 +88,7 @@ async function setupHarness(opts: {
   });
 
   const app = express();
+  registerFigUploadParser(app);
   app.use(express.json({ limit: '4mb' }));
 
   // Supply the principal and workspace pair that the native selector would verify.

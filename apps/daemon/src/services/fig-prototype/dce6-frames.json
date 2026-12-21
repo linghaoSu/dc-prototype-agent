@@ -1,7 +1,7 @@
 {
   "sourceSha256": "86cdb94ae965ed8869f336391395f438aae81a9f01ae3b06e900931fbb0154f5",
   "previewSha256": "38b5d7d530b684980ba79a792f937349da6e7f0c079b78decd86d91d1c312c9f",
-  "librarySha256": "d04c63c1387b224001983aba6c7b0990f50d65ff909e48552e4a4d5b59191447",
+  "librarySha256": "4b9dd9eb64150e11a659c86d8b49745d9d2ad1b2c1a993681ba5fa199fb70777",
   "symbolsPage": "83FF5570-371E-44D3-A451-2DA838E0C383",
   "entries": [
     {
@@ -2969,6 +2969,44 @@
         "master": 0
       },
       "designKey": "core/dialog"
+    },
+    {
+      "kind": "SyncContinuation",
+      "name": "Diff2",
+      "sourceId": "0128F333-E82B-49C2-A537-9693801745CD",
+      "groupId": "0128F333-E82B-49C2-A537-9693801745CD",
+      "width": 1060,
+      "height": 135,
+      "verified": {
+        "max": 15,
+        "browserRGBA": 0,
+        "browserMaximum": 15,
+        "browserComposited": 15,
+        "browserAlpha": 0,
+        "sketch": 900,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "extend/code-editor"
+    },
+    {
+      "kind": "SyncSample",
+      "name": "Screenshot 2026-10-28 at 3.08.54 PM",
+      "sourceId": "36E56AAB-93E7-4FD1-B62A-C633B83073A8",
+      "groupId": "36E56AAB-93E7-4FD1-B62A-C633B83073A8",
+      "width": 1020,
+      "height": 441.679245283019,
+      "verified": {
+        "max": 2,
+        "browserRGBA": 0,
+        "browserMaximum": 1,
+        "browserComposited": 4,
+        "browserAlpha": 4,
+        "sketch": 1160,
+        "saved": true,
+        "master": 0
+      },
+      "designKey": "extend/code-editor"
     }
   ]
 }

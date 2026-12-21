@@ -1189,6 +1189,9 @@ export async function assembleFromSource(source: SketchSource, draft: FigScreen[
         {
           section: kind,
           interactionState: template.state,
+          ...(template.state === 'sync' && item.designKey === 'extend/code-editor'
+            ? { readonly: true, language: 'yaml' }
+            : {}),
           ...(kind.endsWith('Dialog') ? { interactionDialog: true } : {}),
         },
       );

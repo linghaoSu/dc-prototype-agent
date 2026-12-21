@@ -104,6 +104,23 @@ it('round-trips interaction frames including their original dialog instances and
         const controls = e.nativePreview!.fields!;
         expect(controls.filter((f) => f.hints?.closeYaml)).toHaveLength(2);
         expect(controls.find((f) => f.hints?.yamlPreview)).toMatchObject({ width: 600, height: 419 });
+      } else if (section === 'SyncSample' || section === 'SyncContinuation') {
+        expect(svg.match(/<image\b/g)).toHaveLength(1);
+        expect(svg).toContain('data-loom-slot="yaml-comparison"');
+        const editor = e.nativePreview!.fields!.find((f) => f.hints?.slot === 'yaml-comparison')!;
+        expect(editor).toMatchObject({
+          component: 'dao-code-editor',
+          props: { language: 'yaml', readonly: true },
+          x: section === 'SyncSample' ? 0 : 20,
+          y: section === 'SyncSample' ? 0 : 80,
+          width: 1020,
+        });
+        expect(editor.height).toBeCloseTo(441.679, 2);
+        if (section === 'SyncContinuation') {
+          expect(e.height).toBe(135);
+          expect(svg).toContain('clip-path');
+          expect(svg).toContain('data-loom-slot="resource-heading"');
+        }
       } else expect(svg).not.toMatch(/<image\b/);
       if (section === 'ConfirmDialog') {
         expect(svg).toContain('<title>确认暂停当前服务的更新？');

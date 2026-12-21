@@ -13,6 +13,7 @@ import {
   upcoming,
 } from '../../src/workbench/views/FigServices';
 import { syncView } from '../../src/workbench/views/FigSync';
+import { yamlComparison } from '../../src/workbench/views/FigYamlComparison';
 
 const base = {
   服务名称: 'model',
@@ -142,7 +143,7 @@ it('substitutes the complete service stem only at a segment boundary and expands
 });
 
 it('keeps the selected resource, accessible names, hit boxes and shifted accordions aligned while filtering', () => {
-  const items = ['ConfigMap', 'Service', 'Deployment'].map((resourceType, index) => ({
+  const items = ['ConfigMap', 'Service', 'Deployment', 'HTTPRoute'].map((resourceType, index) => ({
     kind: 'button',
     y: 80 + index * 60,
     name: 'reference',
@@ -159,7 +160,14 @@ it('keeps the selected resource, accessible names, hit boxes and shifted accordi
     hints: { section: 'SyncResources' },
     nativePreview: { fields: items },
   } as unknown as FigElement;
-  const sections = ['SyncCollapsed5', 'SyncCollapsed4', 'SyncOpen', 'SyncRegion'].map((section, i) => ({
+  const sections = [
+    'SyncCollapsed5',
+    'SyncCollapsed4',
+    'SyncOpen',
+    'SyncRegion',
+    'SyncSample',
+    'SyncContinuation',
+  ].map((section, i) => ({
     id: section,
     hints: { section },
     y: i * 45,
@@ -168,6 +176,9 @@ it('keeps the selected resource, accessible names, hit boxes and shifted accordi
   const frame = { elements: [list, ...sections] } as unknown as FigScreen;
   const data = syncView(frame, 'new', '');
   expect(data.active).toBe(1);
+  expect(data.headers.size).toBe(4);
+  expect(new Set(data.headers.values()).size).toBe(4);
+  expect(data.headers.get('SyncContinuation')).not.toBe(data.selected);
   const opened = sections[2]!.nativePreview.fields[0] as unknown as FigElement;
   expect(data.heading(opened)).toBe('Service new-epp');
   const select = syncView(frame, 'new', 'Deployment');
@@ -175,8 +186,36 @@ it('keeps the selected resource, accessible names, hit boxes and shifted accordi
   expect(select.aria(select.selected!)).toBe('Deployment new-epp');
   expect(select.hidden.has('resource-1')).toBe(true);
   expect(select.offsets.get('SyncRegion')).toBe(-90);
+  expect(select.offsets.get('SyncSample')).toBe(-90);
+  expect(select.hidden.has('SyncContinuation')).toBe(true);
   expect(select.project(list).nativePreview!.fields![2]!.y).toBe(items[0]!.y);
   expect(items[2]!.y).toBe(200);
   expect(syncView(frame, 'new', 'no matches', 2).selected).toBeUndefined();
   expect(syncView(frame, 'new', '', 2).active).toBe(2);
+});
+
+it('aligns inserted YAML rows and replacements without trimming indentation or losing repeated keys', () => {
+  const before = 'spec:\n  cpu: 1\n\n  gpu: 1\nlabels:\n  cpu: 1';
+  const after = 'spec:\n  cpu: 2\n  ram: 8\n\n  gpu: 1\nlabels:\n  cpu: 1';
+  const { rows, combined } = yamlComparison(before, after);
+  expect(rows).toHaveLength(7);
+  expect(rows[1]).toMatchObject({
+    left: { change: 'remove', number: 2, text: '  cpu: 1' },
+    right: { change: 'add', number: 2, text: '  cpu: 2' },
+  });
+  expect(rows[2]!.left).toBeUndefined();
+  expect(rows[4]!.left?.number).toBe(4);
+  expect(rows[4]!.right?.number).toBe(5);
+  expect(
+    combined
+      .filter((l) => l.change !== 'add')
+      .map((l) => l.text)
+      .join('\n'),
+  ).toBe(before);
+  expect(
+    combined
+      .filter((l) => l.change !== 'remove')
+      .map((l) => l.text)
+      .join('\n'),
+  ).toBe(after);
 });

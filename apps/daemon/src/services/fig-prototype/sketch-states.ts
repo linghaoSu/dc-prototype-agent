@@ -79,8 +79,10 @@ export const stateTemplates: Template[] = [
       'SyncCollapsed4',
       'SyncOpen',
       'SyncRegion',
+      'SyncSample',
       'SyncCurrent',
       'SyncDesired',
+      'SyncContinuation',
     ],
   },
   {

@@ -1068,6 +1068,7 @@ import { registerFeishuLinkRoutes } from './routes/feishu-link.js';
 import { registerFeishuSpacesRoutes } from './routes/feishu-spaces.js';
 import { registerProjectFeishuBotRoutes } from './routes/project/feishu-bot.js';
 import { registerProjectDevTicketRoutes } from './routes/project/dev-tickets.js';
+import { registerFigUploadParser } from './routes/fig-upload.js';
 import { registerFigLibraryRoutes } from './routes/fig-library.js';
 import { registerFeishuGateRoutes } from './routes/feishu-gate.js';
 import { feishuCommentsBodyParser, registerFeishuCommentsRoutes } from './routes/project/feishu-comments.js';
@@ -2972,6 +2973,7 @@ export async function startServer({
   app.use(publicGitLabCommentBodyParser);
   app.use(feishuCommentsBodyParser);
   app.use(feishuRequirementBodyParser);
+  registerFigUploadParser(app);
   app.use(express.json({ limit: '4mb' }));
   const projectPreviewScopes = createProjectPreviewScopeRegistry();
   // Package pages (template / component previews) shown in sandboxed frames:

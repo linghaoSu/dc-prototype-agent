@@ -59,10 +59,10 @@ it('ships the same versioned DCE6 masters in unrelated projects and an independe
     expect(linked).toEqual(originals);
     const groups = linked.flatMap((n) => (n.groupID ? [n.groupID] : []));
     const authored = frames.entries.flatMap((entry) => (entry.groupId ? [entry.groupId] : []));
-    expect(groups).toHaveLength(124);
+    expect(groups).toHaveLength(126);
     expect(new Set(groups)).toEqual(new Set(authored));
     const parts = new Set(stateTemplates.flatMap((state) => state.parts));
-    expect(parts.size).toBe(19);
+    expect(parts.size).toBe(21);
     for (const part of parts) {
       const entry = frames.entries.find((frame) => frame.kind === part);
       expect(groups, part).toContain(entry?.groupId);
