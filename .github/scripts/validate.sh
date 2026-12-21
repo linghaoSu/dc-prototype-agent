@@ -185,6 +185,7 @@ case "$1" in
       tests/router.test.ts \
       tests/components/WorkspaceHome.test.tsx \
       tests/workbench/checkpoint-and-api.test.ts \
+      tests/workbench/v020-workbench.test.ts \
       tests/workbench/fig-records.test.ts \
       tests/workbench/w1-3-stages.test.tsx \
       tests/workbench/w1-4-components.test.tsx \

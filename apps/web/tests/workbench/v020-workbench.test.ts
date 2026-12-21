@@ -1,10 +1,45 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { splitThinkingBlocks } from '../../src/workbench/components/ContextPanel';
 import {
   emptyProjectRepoMapping,
+  fetchProjectRepoMapping,
+  persistProjectRepoMapping,
+  searchGitLabRepos,
   resolveRepoForModule,
   type ProjectRepoMapping,
 } from '../../src/workbench/components/project-repo-mapping';
+
+describe('GitLab mapping for a project', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const repository = { repositoryId: 41, pathWithNamespace: 'team/sample', webUrl: 'https://gitlab.example.test/team/sample' };
+  const expected = { projectId: 41, label: 'team/sample', webUrl: repository.webUrl };
+
+  it('maps repositoryId from the GitLab picker and resolves a path, a URL or an ID directly', async () => {
+    const request = vi.fn().mockResolvedValueOnce(Response.json({ items: [repository], nextCursor: null }))
+      .mockImplementation(async () => Response.json({ repository }));
+    vi.stubGlobal('fetch', request);
+    expect(await searchGitLabRepos('sample')).toEqual([expected]);
+    expect(request.mock.calls[0]?.[0]).toBe('/api/gitlab/repos?search=sample');
+    for (const reference of ['team/sample', repository.webUrl, '41']) {
+      expect(await searchGitLabRepos(reference)).toEqual([expected]);
+      expect(request).toHaveBeenLastCalledWith('/api/gitlab/resolve', expect.objectContaining({
+        method: 'POST', body: JSON.stringify({ reference }),
+      }));
+    }
+  });
+
+  it('distinguishes no matches from a failed lookup and an empty mapping from a failed save', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ items: [] }))
+      .mockResolvedValueOnce(Response.json({}, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ mapping: null }))
+      .mockResolvedValueOnce(Response.json({}, { status: 403 })));
+    expect(await searchGitLabRepos('missing')).toEqual([]);
+    await expect(searchGitLabRepos('sample')).rejects.toMatchObject({ status: 403 });
+    expect(await fetchProjectRepoMapping('one')).toEqual(emptyProjectRepoMapping());
+    expect(await persistProjectRepoMapping('one', { ...emptyProjectRepoMapping(), frontend: expected })).toBeNull();
+  });
+});
 
 describe('v0.2.0 workbench helpers', () => {
   it('resolves frontend, backend, and QA repo reuse modes', () => {

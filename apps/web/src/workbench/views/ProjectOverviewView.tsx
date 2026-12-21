@@ -3,9 +3,9 @@ import { GitBranch, LayoutGrid, Workflow } from 'lucide-react';
 import { OverviewDagreFlow } from '../components/OverviewDagreFlow';
 import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
 import {
-  fetchProjectRepoMapping,
+  emptyProjectRepoMapping,
   loadProjectRepoMapping,
-  persistProjectRepoMapping,
+  saveProjectRepoMapping,
   resolveRepoForModule,
   searchGitLabRepos,
   type GitLabRepoSearchHit,
@@ -29,6 +29,9 @@ export interface ProjectOverviewViewProps {
   locale: WorkbenchLocale;
   project: ProjectSummary;
   liveProjectId?: string;
+  liveRepoMapping?: ProjectRepoMapping | null | undefined;
+  onRetryRepoMapping?: () => void;
+  onSaveRepoMapping?: (mapping: ProjectRepoMapping) => Promise<boolean>;
   department?: DepartmentInfo;
   featureGroups: FeatureGroup[];
   requirements: RequirementItem[];
@@ -197,6 +200,9 @@ export function ProjectOverviewView({
   locale,
   project,
   liveProjectId,
+  liveRepoMapping,
+  onRetryRepoMapping,
+  onSaveRepoMapping,
   department,
   featureGroups,
   requirements,
@@ -232,9 +238,8 @@ export function ProjectOverviewView({
     void onObserveFlow();
   }, [flowViewMode, onObserveFlow, observingFlow, project.id, userFlow]);
   const [editingRepos, setEditingRepos] = useState(false);
-  const [repoMapping, setRepoMapping] = useState<ProjectRepoMapping>(() =>
-    loadProjectRepoMapping(project.id),
-  );
+  const [localMapping, setLocalMapping] = useState(() => liveProjectId ? emptyProjectRepoMapping() : loadProjectRepoMapping(project.id));
+  const repoMapping = liveProjectId ? liveRepoMapping ?? emptyProjectRepoMapping() : localMapping;
   const [feIdInput, setFeIdInput] = useState(() =>
     repoMapping.frontend ? String(repoMapping.frontend.projectId) : '',
   );
@@ -253,9 +258,40 @@ export function ProjectOverviewView({
   const [repoSearchHits, setRepoSearchHits] = useState<GitLabRepoSearchHit[]>([]);
   const [searchingRepos, setSearchingRepos] = useState(false);
 
-  useEffect(() => {
-    const loaded = loadProjectRepoMapping(project.id);
-    setRepoMapping(loaded);
+  const [repoSearchState, setRepoSearchState] = useState<'idle' | 'empty' | 'failed'>('idle');
+  const searchId = useRef(0);
+  const [savingRepos, setSavingRepos] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  function resetSearch(query = '') {
+    searchId.current++;
+    setSearchingRepos(false);
+    setRepoSearchQuery(query);
+    setRepoSearchHits([]);
+    setRepoSearchState('idle');
+  }
+
+  async function lookupRepos() {
+    if (searchingRepos || savingRepos) return;
+    const id = ++searchId.current;
+    setSearchingRepos(true);
+    setRepoSearchHits([]);
+    setRepoSearchState('idle');
+    try {
+      const matches = await searchGitLabRepos(repoSearchQuery);
+      if (id !== searchId.current) return;
+      setRepoSearchHits(matches);
+      if (!matches.length) setRepoSearchState('empty');
+    } catch {
+      if (id === searchId.current) setRepoSearchState('failed');
+    } finally {
+      if (id === searchId.current) setSearchingRepos(false);
+    }
+  }
+
+  function toggleRepoEditing() {
+    resetSearch();
+    setSaveError('');
+    const loaded = repoMapping;
     setFeIdInput(loaded.frontend ? String(loaded.frontend.projectId) : '');
     setFeLabelInput(loaded.frontend?.label ?? '');
     setBeIdInput(loaded.backend ? String(loaded.backend.projectId) : '');
@@ -263,23 +299,8 @@ export function ProjectOverviewView({
     setQaModeInput(loaded.qaMode);
     setQaIdInput(loaded.qa ? String(loaded.qa.projectId) : '');
     setQaLabelInput(loaded.qa?.label ?? '');
-    if (!liveProjectId) return;
-    let cancelled = false;
-    void fetchProjectRepoMapping(liveProjectId).then((remote) => {
-      if (cancelled || !remote) return;
-      setRepoMapping(remote);
-      setFeIdInput(remote.frontend ? String(remote.frontend.projectId) : '');
-      setFeLabelInput(remote.frontend?.label ?? '');
-      setBeIdInput(remote.backend ? String(remote.backend.projectId) : '');
-      setBeLabelInput(remote.backend?.label ?? '');
-      setQaModeInput(remote.qaMode);
-      setQaIdInput(remote.qa ? String(remote.qa.projectId) : '');
-      setQaLabelInput(remote.qa?.label ?? '');
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [project.id, liveProjectId]);
+    setEditingRepos(prev => !prev);
+  }
   const [spaceNameInput, setSpaceNameInput] = useState(
     project.feishuTarget?.spaceName ?? (isZh ? '产研知识库' : 'Product Space'),
   );
@@ -490,7 +511,13 @@ export function ProjectOverviewView({
             <GitBranch size={12} aria-hidden="true" />
             <span>{isZh ? '关联研发仓库' : 'R&D GitLab Repos'}</span>
           </span>
-          {repoMapping.frontend || repoMapping.backend || resolveRepoForModule(repoMapping, 'qa') ? (
+          {liveProjectId && liveRepoMapping === undefined ? (
+            <span role="status">{isZh ? '读取仓库映射中…' : 'Loading repositories…'}</span>
+          ) : liveProjectId && liveRepoMapping === null ? (
+            <button type="button" className="wb-btn wb-btn-sm" onClick={onRetryRepoMapping}>
+              {isZh ? '读取仓库映射失败，重试' : 'Could not load repositories. Retry'}
+            </button>
+          ) : repoMapping.frontend || repoMapping.backend || resolveRepoForModule(repoMapping, 'qa') ? (
             <span style={{ color: 'var(--text-strong)', fontSize: 12 }}>
               {isZh ? '前端' : 'FE'}:{' '}
               <code>{repoMapping.frontend ? `${repoMapping.frontend.label} (#${repoMapping.frontend.projectId})` : '-'}</code>
@@ -528,7 +555,8 @@ export function ProjectOverviewView({
         <button
           type="button"
           className="wb-btn wb-btn-sm"
-          onClick={() => setEditingRepos((prev) => !prev)}
+          disabled={savingRepos || (!!liveProjectId && !liveRepoMapping)}
+          onClick={toggleRepoEditing}
         >
           {editingRepos
             ? isZh
@@ -541,7 +569,9 @@ export function ProjectOverviewView({
       </div>
 
       {editingRepos && (
-        <div className="wb-panel-card">
+        <fieldset className="wb-panel-card" disabled={savingRepos}>
+          <p className="wb-modal-hint">{isZh ? '用于关联研发任务，设计文件的存储位置保持不变。'
+            : 'These repositories are for development tickets. The design files stay in their current location.'}</p>
           {liveProjectId && (
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10, flexWrap: 'wrap' }}>
               <WorkbenchDropdown
@@ -558,17 +588,13 @@ export function ProjectOverviewView({
               <input
                 className="wb-input"
                 style={{ flex: 1, minWidth: 180 }}
-                placeholder={isZh ? '输入 GitLab 仓库名搜索（无需手填数字 ID）…' : 'Search GitLab repository by name…'}
+                placeholder={isZh ? '输入仓库名称、完整路径、链接或编号…' : 'Name, full path, URL or repository ID…'}
                 value={repoSearchQuery}
-                onChange={(e) => setRepoSearchQuery(e.target.value)}
+                onChange={(e) => resetSearch(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                     e.preventDefault();
-                    setSearchingRepos(true);
-                    void searchGitLabRepos(repoSearchQuery).then((hits) => {
-                      setRepoSearchHits(hits);
-                      setSearchingRepos(false);
-                    });
+                    void lookupRepos();
                   }
                 }}
               />
@@ -576,18 +602,15 @@ export function ProjectOverviewView({
                 type="button"
                 className="wb-btn wb-btn-sm"
                 disabled={searchingRepos}
-                onClick={() => {
-                  setSearchingRepos(true);
-                  void searchGitLabRepos(repoSearchQuery).then((hits) => {
-                    setRepoSearchHits(hits);
-                    setSearchingRepos(false);
-                  });
-                }}
+                onClick={() => void lookupRepos()}
               >
                 {searchingRepos ? (isZh ? '搜索中…' : 'Searching…') : (isZh ? '搜索 GitLab 仓库' : 'Search GitLab')}
               </button>
             </div>
           )}
+          {repoSearchState === 'empty' && <p role="status">{isZh ? '没有匹配的仓库，请尝试完整路径或编号。' : 'No matches. Try a full path or repository ID.'}</p>}
+          {repoSearchState === 'failed' && <p role="alert">{isZh ? '仓库查询失败，请核对仓库地址和 GitLab 访问权限后重试。'
+            : 'Repository lookup failed. Check the repository address and your GitLab access, then retry.'}</p>}
           {repoSearchHits.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
               {repoSearchHits.map((hit) => (
@@ -607,7 +630,7 @@ export function ProjectOverviewView({
                       setQaIdInput(String(hit.projectId));
                       setQaLabelInput(hit.label);
                     }
-                    setRepoSearchHits([]);
+                    resetSearch();
                   }}
                 >
                   {hit.label} (#{hit.projectId})
@@ -693,15 +716,21 @@ export function ProjectOverviewView({
             </div>
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>
-            <button type="button" className="wb-btn wb-btn-sm" onClick={() => setEditingRepos(false)}>
+            {saveError && <span role="alert">{saveError}</span>}
+            <button type="button" className="wb-btn wb-btn-sm" onClick={toggleRepoEditing}>
               {isZh ? '取消' : 'Cancel'}
             </button>
             <button
               type="button"
               className="wb-btn wb-btn-sm wb-btn-primary"
-              onClick={() => {
+              onClick={async () => {
+                const ids = [feIdInput, beIdInput, ...(qaModeInput === 'custom' ? [qaIdInput] : [])];
+                if (ids.some(id => id.trim() && (!/^[1-9]\d*$/.test(id.trim()) || !Number.isSafeInteger(Number(id))))) {
+                  setSaveError(isZh ? '仓库编号需要填写正整数。' : 'Use positive integers for repository IDs.');
+                  return;
+                }
                 const parseEntry = (idStr: string, labelStr: string) => {
-                  const id = Number.parseInt(idStr.trim(), 10);
+                  const id = Number(idStr.trim());
                   if (!Number.isFinite(id) || id <= 0) return null;
                   return { projectId: id, label: labelStr.trim() || `GitLab #${id}` };
                 };
@@ -711,15 +740,28 @@ export function ProjectOverviewView({
                   qaMode: qaModeInput,
                   qa: qaModeInput === 'custom' ? parseEntry(qaIdInput, qaLabelInput) : null,
                 };
-                void persistProjectRepoMapping(liveProjectId ?? project.id, next);
-                setRepoMapping(next);
-                setEditingRepos(false);
+                setSaveError('');
+                setSavingRepos(true);
+                try {
+                  if (liveProjectId) {
+                    if (!await onSaveRepoMapping?.(next)) {
+                      setSaveError(isZh ? '保存仓库映射失败，请重试。' : 'Could not save the mapping. Try again.');
+                      return;
+                    }
+                  } else {
+                    saveProjectRepoMapping(project.id, next);
+                    setLocalMapping(next);
+                  }
+                  setEditingRepos(false);
+                } finally {
+                  setSavingRepos(false);
+                }
               }}
             >
-              {isZh ? '保存仓库映射' : 'Save Repo Mapping'}
+              {savingRepos ? (isZh ? '保存中…' : 'Saving…') : (isZh ? '保存仓库映射' : 'Save Repo Mapping')}
             </button>
           </div>
-        </div>
+        </fieldset>
       )}
 
       {editingTarget && (renderFeishuTargetPicker ? renderFeishuTargetPicker(() => setEditingTarget(false)) : (

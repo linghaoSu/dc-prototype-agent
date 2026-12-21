@@ -6,6 +6,28 @@ export interface LocalizedTextDto {
   en: string;
 }
 
+export interface RepoTargetEntry {
+  projectId: number;
+  label: string;
+}
+
+export type QaRepoMode = 'custom' | 'reuse_frontend' | 'reuse_backend';
+
+export interface ProjectRepoMapping {
+  frontend: RepoTargetEntry | null;
+  backend: RepoTargetEntry | null;
+  qaMode: QaRepoMode;
+  qa: RepoTargetEntry | null;
+}
+
+export interface ProjectRepoMappingResponse {
+  mapping: ProjectRepoMapping | null;
+}
+
+export interface ProjectRepoMappingUpdate {
+  mapping: ProjectRepoMapping;
+}
+
 // ---- Feature Groups ----
 
 export interface FeatureGroupRecord {

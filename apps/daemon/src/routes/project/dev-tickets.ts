@@ -16,6 +16,7 @@ import {
   parseGitLabReference,
   type ApiErrorCode,
   type CreateDevTicketRequest,
+  type ProjectRepoMapping,
   type DevTicketDto,
   type DevTicketImportResponse,
   type DevTicketListResponse,
@@ -868,7 +869,7 @@ export function registerProjectDevTicketRoutes(app: Express, deps: ProjectDevTic
       candidate.qaMode === 'custom' || candidate.qaMode === 'reuse_frontend' || candidate.qaMode === 'reuse_backend'
         ? candidate.qaMode
         : 'reuse_frontend';
-    const normalized = {
+    const normalized: ProjectRepoMapping = {
       frontend: normalizeEntry(candidate.frontend),
       backend: normalizeEntry(candidate.backend),
       qaMode,

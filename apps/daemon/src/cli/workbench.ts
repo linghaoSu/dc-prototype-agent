@@ -38,6 +38,10 @@ const HELP = `Usage
   ${CLI} workbench pins list --project <id> [--requirement <reqId>] [--screen <screenId>]
   ${CLI} workbench pins create --project <id>
   ${CLI} workbench pins update|reply|delete <pinId> --project <id>
+  ${CLI} workbench repo-mapping get --project <id>
+  ${CLI} workbench repo-mapping set --project <id> --request-file <path|->
+    Supply {mapping:{frontend,backend,qaMode,qa}}. Each repository entry is {projectId,label} or null.
+    Use gitlab repos or gitlab resolve for repository IDs. This does not move the design project.
   ${CLI} workbench share-links list|create --project <id>
     Document only: {"reqId":"<id>","access":"public","versionMode":"locked","documentOnly":true,"publishPreview":true}
   ${CLI} workbench share-links revoke <linkId> --project <id>
@@ -136,6 +140,8 @@ const OPERATIONS = new Map<string, Operation>([
   ['pins update', { method: 'PATCH', path: `${PINS}/:id`, body: 'required' }],
   ['pins reply', { method: 'POST', path: `${PINS}/:id/replies`, body: 'required' }],
   ['pins delete', { method: 'DELETE', path: `${PINS}/:id` }],
+  ['repo-mapping get', { method: 'GET', path: `${PROJECT}/repo-mapping` }],
+  ['repo-mapping set', { method: 'PUT', path: `${PROJECT}/repo-mapping`, body: 'required' }],
   ['share-links list', { method: 'GET', path: SHARE_LINKS }],
   ['share-links create', { method: 'POST', path: SHARE_LINKS, body: 'required' }],
   ['share-links revoke', { method: 'DELETE', path: `${SHARE_LINKS}/:id` }],

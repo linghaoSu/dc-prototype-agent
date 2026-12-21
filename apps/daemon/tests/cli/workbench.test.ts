@@ -59,6 +59,8 @@ describe('od workbench', () => {
     { args: ['fig', 'source', '--requirement', 'orders', '--source', 'feishu'], method:'GET',path:'/requirements/orders/fig/source?source=feishu' },
     { args: ['fig', 'show', '--requirement', 'orders', '--source-hash', 'digest'], method:'GET',path:'/requirements/orders/fig?sourceHash=digest' },
     { args: ['fig', 'save', '--requirement', 'orders'], method:'POST',path:'/requirements/orders/fig',body:true },
+    { args: ['repo-mapping', 'get'], method: 'GET', path: '/repo-mapping' },
+    { args: ['repo-mapping', 'set'], method: 'PUT', path: '/repo-mapping', body: true },
     { args: ['feature-groups', 'list'], method: 'GET', path: '/feature-groups' },
     { args: ['feature-groups', 'create'], method: 'POST', path: '/feature-groups', body: true },
     { args: ['feature-groups', 'replace'], method: 'PUT', path: '/feature-groups', body: true },

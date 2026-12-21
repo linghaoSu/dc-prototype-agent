@@ -1,20 +1,13 @@
+import type {
+  ProjectRepoMapping, ProjectRepoMappingResponse, ProjectRepoMappingUpdate, RepoTargetEntry, WorkspaceCollabContext,
+} from '@open-design/contracts';
+import { workspaceProjectHeaders } from '../../collab/workspace-identity';
+import { searchGitLabRepos as listRepositories, resolveGitLabReference } from '../../providers/gitlab-read';
 import type { DevTicketDraft } from '../types';
 
 export type DevTicketModuleTag = DevTicketDraft['moduleTag'];
 
-export interface RepoTargetEntry {
-  projectId: number;
-  label: string;
-}
-
-export type QaRepoMode = 'custom' | 'reuse_frontend' | 'reuse_backend';
-
-export interface ProjectRepoMapping {
-  frontend: RepoTargetEntry | null;
-  backend: RepoTargetEntry | null;
-  qaMode: QaRepoMode;
-  qa: RepoTargetEntry | null;
-}
+export type { ProjectRepoMapping, RepoTargetEntry, QaRepoMode } from '@open-design/contracts';
 
 export interface GitLabRepoSearchHit {
   projectId: number;
@@ -64,17 +57,18 @@ export function saveProjectRepoMapping(projectId: string, mapping: ProjectRepoMa
   }
 }
 
-export async function fetchProjectRepoMapping(projectId: string): Promise<ProjectRepoMapping | null> {
+export async function fetchProjectRepoMapping(
+  projectId: string,
+  context?: WorkspaceCollabContext | null,
+): Promise<ProjectRepoMapping | null> {
   try {
     const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/repo-mapping`, {
-      credentials: 'same-origin',
+      credentials: 'same-origin', cache: 'no-store',
+      ...(context && { headers: workspaceProjectHeaders(context) }),
     });
     if (!resp.ok) return null;
-    const data = (await resp.json()) as { mapping?: Partial<ProjectRepoMapping> | null };
-    if (!data.mapping) return null;
-    const normalized = normalizeMapping(data.mapping);
-    saveProjectRepoMapping(projectId, normalized);
-    return normalized;
+    const data = (await resp.json()) as ProjectRepoMappingResponse;
+    return data && 'mapping' in data ? normalizeMapping(data.mapping) : null;
   } catch {
     return null;
   }
@@ -83,42 +77,31 @@ export async function fetchProjectRepoMapping(projectId: string): Promise<Projec
 export async function persistProjectRepoMapping(
   projectId: string,
   mapping: ProjectRepoMapping,
-): Promise<boolean> {
-  saveProjectRepoMapping(projectId, mapping);
+  context?: WorkspaceCollabContext | null,
+): Promise<ProjectRepoMapping | null> {
   try {
+    const headers = new Headers(context ? workspaceProjectHeaders(context) : undefined);
+    headers.set('Content-Type', 'application/json');
     const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/repo-mapping`, {
-      method: 'PUT',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mapping }),
+      method: 'PUT', credentials: 'same-origin', headers,
+      body: JSON.stringify({ mapping } satisfies ProjectRepoMappingUpdate),
     });
-    return resp.ok;
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as ProjectRepoMappingResponse;
+    return data.mapping ? normalizeMapping(data.mapping) : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 export async function searchGitLabRepos(query: string): Promise<GitLabRepoSearchHit[]> {
-  try {
-    const qs = query.trim() ? `?search=${encodeURIComponent(query.trim())}&perPage=12` : '?perPage=12';
-    const resp = await fetch(`/api/gitlab/repos${qs}`, { credentials: 'same-origin' });
-    if (!resp.ok) return [];
-    const data = (await resp.json()) as {
-      repos?: Array<{ id?: number; pathWithNamespace?: string; path_with_namespace?: string; name?: string; webUrl?: string; web_url?: string }>;
-      items?: Array<{ id?: number; pathWithNamespace?: string; path_with_namespace?: string; name?: string; webUrl?: string; web_url?: string }>;
-    };
-    const rows = Array.isArray(data.repos) ? data.repos : Array.isArray(data.items) ? data.items : [];
-    const out: GitLabRepoSearchHit[] = [];
-    for (const row of rows) {
-      if (typeof row.id !== 'number' || !Number.isSafeInteger(row.id) || row.id <= 0) continue;
-      const label = row.pathWithNamespace || row.path_with_namespace || row.name || `#${row.id}`;
-      const webUrl = row.webUrl || row.web_url;
-      out.push({ projectId: row.id, label, ...(webUrl ? { webUrl } : {}) });
-    }
-    return out;
-  } catch {
-    return [];
-  }
+  const reference = query.trim();
+  const rows = reference.includes('/') || /^\d+$/.test(reference)
+    ? [(await resolveGitLabReference(reference)).repository]
+    : (await listRepositories(reference)).items;
+  return rows.map(({ repositoryId, pathWithNamespace, webUrl }) => ({
+    projectId: repositoryId, label: pathWithNamespace, webUrl,
+  }));
 }
 
 export function resolveRepoForModule(

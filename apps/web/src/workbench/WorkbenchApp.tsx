@@ -110,7 +110,9 @@ import {
   persistDisabledMemoryIds,
 } from './components/feedback-learning';
 import {
+  emptyProjectRepoMapping,
   fetchProjectRepoMapping,
+  persistProjectRepoMapping,
   loadProjectRepoMapping,
   resolveRepoForModule,
   type ProjectRepoMapping,
@@ -603,7 +605,8 @@ function WorkbenchSurface({
   >({});
   const [activeSessionIdByReq, setActiveSessionIdByReq] = useState<Record<string, string>>({});
   const [disabledMemoryIdsByProject, setDisabledMemoryIdsByProject] = useState<Record<string, string[]>>({});
-  const [repoMappingByProject, setRepoMappingByProject] = useState<Record<string, ProjectRepoMapping>>({});
+  const [repoMappingByProject, setRepoMappingByProject] = useState<Record<string, ProjectRepoMapping | null>>({});
+  const [mappingRefresh, setMappingRefresh] = useState(0);
   const requirementDetailCacheRef = useRef<Map<string, typeof requirementDetail>>(new Map());
   const [connectionMode, setConnectionMode] = useState<'connecting' | 'live' | 'offline'>(
     skipRemoteHydration ? 'offline' : 'connecting',
@@ -1103,8 +1106,8 @@ function WorkbenchSurface({
   useEffect(() => {
     if (!liveWorkbenchProjectId) return;
     let cancelled = false;
-    void fetchProjectRepoMapping(liveWorkbenchProjectId).then((remote) => {
-      if (!cancelled && remote) {
+    void fetchProjectRepoMapping(liveWorkbenchProjectId, projectWorkspaceContext).then((remote) => {
+      if (!cancelled) {
         setRepoMappingByProject((prev) => ({ ...prev, [liveWorkbenchProjectId]: remote }));
       }
     });
@@ -1116,7 +1119,7 @@ function WorkbenchSurface({
     return () => {
       cancelled = true;
     };
-  }, [liveWorkbenchProjectId]);
+  }, [liveWorkbenchProjectId, projectWorkspaceContext, mappingRefresh]);
 
   useEffect(() => {
     if (!liveWorkbenchProjectId) return;
@@ -1743,7 +1746,7 @@ function WorkbenchSurface({
       const targetRepo =
         provider === 'gitlab_issue'
           ? resolveRepoForModule(
-              repoMappingByProject[liveProjectId] ?? loadProjectRepoMapping(liveProjectId),
+              repoMappingByProject[liveProjectId] ?? emptyProjectRepoMapping(),
               draft.moduleTag,
             )
           : null;
@@ -3212,7 +3215,17 @@ function WorkbenchSurface({
           key={activeProject.id}
           locale={locale}
           project={activeProject}
-          {...(liveWorkbenchProjectId ? { liveProjectId: liveWorkbenchProjectId } : {})}
+          {...(liveWorkbenchProjectId ? {
+            liveProjectId: liveWorkbenchProjectId,
+            liveRepoMapping: repoMappingByProject[liveWorkbenchProjectId],
+            onRetryRepoMapping: () => setMappingRefresh(n => n + 1),
+            onSaveRepoMapping: async (next: ProjectRepoMapping) => {
+              const saved = await persistProjectRepoMapping(liveWorkbenchProjectId, next, projectWorkspaceContext);
+              if (!saved) return false;
+              setRepoMappingByProject(prev => ({ ...prev, [liveWorkbenchProjectId]: saved }));
+              return true;
+            },
+          } : {})}
           department={departments.find((d) => d.id === activeProject.deptId)}
           featureGroups={projectGroups}
           requirements={projectRequirements}
@@ -4210,7 +4223,8 @@ function WorkbenchSurface({
                   }}
                   ticketDrafts={activeTicketDrafts}
                   devTickets={activeDevTickets}
-                  repoMapping={repoMappingByProject[activeProject.id] ?? loadProjectRepoMapping(activeProject.id)}
+                  repoMapping={skipRemoteHydration ? loadProjectRepoMapping(activeProject.id)
+                    : repoMappingByProject[activeProject.id] ?? emptyProjectRepoMapping()}
                   onCreateDevTicket={handleCreateTicket}
                   onPushDevTicketStatus={handleSyncTicket}
                   onPullDevTicketStatus={handleSyncTicket}
