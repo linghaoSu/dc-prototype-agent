@@ -11,6 +11,7 @@ type Props = {
   record: Row;
   name: string;
   changed: boolean;
+  retryNotice: string;
   previous?: Row | undefined;
   yamlText?: string | undefined;
   confirmation: string;
@@ -44,6 +45,7 @@ export function FigInteraction({
   record,
   name,
   changed,
+  retryNotice,
   previous,
   yamlText,
   confirmation,
@@ -53,7 +55,9 @@ export function FigInteraction({
 }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const [size, setSize] = useState({ width: frame.width, height: frame.height });
-  const [choice, setChoice] = useState(changed ? 1 : 0);
+  const [selection, setChoice] = useState(0);
+  // The linked service can finish loading after this dialog has opened.
+  const choice = changed ? 1 : selection;
   const [inline, setInline] = useState(false);
   const [search, setSearch] = useState('');
   const [resource, setResource] = useState<number>();
@@ -137,7 +141,7 @@ export function FigInteraction({
       case 'delete-label':
         return '请输入 ' + name + ' 执行删除操作';
       case 'retry-instruction':
-        return changed ? '服务版本已更新，必须全部重试' : f.text;
+        return retryNotice || (changed ? '服务版本已更新，必须全部重试' : f.text);
       case 'viewed':
         return visible.length ? '已查看 ' + viewed.size + '/' + options.length : '无匹配资源';
       case 'sync-instruction':
@@ -234,6 +238,7 @@ export function FigInteraction({
                   options: () => [],
                   page: emptyPage,
                   locked: (f) =>
+                    (!!retryNotice && (slot(f) === 'confirm' || typeof f.hints?.option === 'number')) ||
                     (slot(f) === 'confirm' && kind === 'delete' && (!name || confirmation !== name)) ||
                     (changed && typeof f.hints?.option === 'number' && f.hints.option !== 1),
                   visible: (f) =>

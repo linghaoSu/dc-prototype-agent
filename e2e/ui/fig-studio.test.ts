@@ -649,17 +649,44 @@ test.describe('Original Sketch to interactive FIG', () => {
     await button(page, '提交更新').click();
     await board(page, 'index');
     await page.keyboard.press('Escape');
-    await button(layer(page, 'navigation'), '模型测试').click();
+    // The target FIG can be interactive before its service directory arrives.
+    // Keep that lookup in flight until the retry dialog is already open.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(project.endpoint('services'), async (route) => {
+      await gate;
+      await route.continue();
+    }, { times: 1 });
+    const dialog = page.getByRole('dialog');
+    try {
+      await button(layer(page, 'navigation'), '模型测试').click();
+      await board(page, 'tests');
+      await openMenu();
+      await option('重新执行').click();
+      await expect(dialog).toContainText('正在核对服务版本');
+      await expect(button(dialog, '非通过测试项重试')).toBeDisabled();
+      await expect(button(dialog, '重新配置测试项')).toBeDisabled();
+      await expect(button(dialog, '确认重新执行')).toBeDisabled();
+    } finally {
+      release();
+    }
+    await expect(dialog).toContainText('服务版本已更新，必须全部重试', { timeout: T.long });
+    await expect(button(dialog, '全部重试')).toHaveAttribute('aria-pressed', 'true');
+    await expect(button(dialog, '非通过测试项重试')).toBeDisabled();
+    await expect(button(dialog, '重新配置测试项')).toBeDisabled();
+    await button(dialog, '确认重新执行').click();
+    await expect(layer(page, 'cell-0-2')).toHaveAttribute('aria-label', '进行中');
+
+    // An unavailable directory cannot authorize a partial retry either.
+    await page.route(project.endpoint('services'), (route) => route.fulfill({ status: 503 }));
+    await page.goto(project.path('tests', 'tests'));
     await board(page, 'tests');
     await openMenu();
     await option('重新执行').click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toContainText('服务版本已更新，必须全部重试');
+    await expect(dialog).toContainText('无法核对服务版本');
     await expect(button(dialog, '非通过测试项重试')).toBeDisabled();
-    await expect(button(dialog, '重新配置测试项')).toBeDisabled();
-    await button(dialog, '全部重试').click();
-    await button(dialog, '确认重新执行').click();
-    await expect(layer(page, 'cell-0-2')).toHaveAttribute('aria-label', '进行中');
+    await expect(button(dialog, '确认重新执行')).toBeDisabled();
+    await expect(button(dialog, '取消')).toBeEnabled();
   });
 
   test('keeps service state across Sketch menus, dialogs, and detail without conflating equal names', async ({

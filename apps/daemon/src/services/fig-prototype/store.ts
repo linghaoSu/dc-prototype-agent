@@ -19,7 +19,7 @@ import type { FigElement, FigChange, FigMutation, FigPrototype, FigScreen } from
 import { openSketchSource } from './sketch-source.js';
 import { assembleFromSource } from './sketch-assembly.js';
 import { composeScreens } from './compose.js';
-import { decode, encode, readNative, prepareDraft } from './codec.js';
+import { readDraft, encode, readNative, prepareDraft } from './codec.js';
 import { activeLibraryAsset, currentLibrary } from './library-store.js';
 
 type Row = {
@@ -343,7 +343,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
       reader = createProjectionReader();
       readers.set(db, reader);
     }
-    return reader(document, native, native ? readNative : decode);
+    return reader(document, native, native ? readNative : readDraft);
   }
   function libraryStatus(screens: FigScreen[]) {
     const { changes, incompatible, impact } = planUpgrade(screens);

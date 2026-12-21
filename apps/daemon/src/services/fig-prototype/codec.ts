@@ -796,7 +796,18 @@ if (parentPort && workerData?.job === 'read-loom-fig') {
 // don't multiply the peak heap of the OpenPencil graph and path exporter.
 let readerReady = Promise.resolve();
 export function readNative(bytes: Buffer): Promise<FigScreen[]> {
-  const pending = readerReady.then(() => readIsolated(bytes));
+  return queueReader(bytes, 20_000);
+}
+
+// A cold library comparison reopens every FIG in the project. Use the
+// same serialized worker queue for generated archives and native uploads,
+// allowing trusted drafts more time on a shared CPU.
+export function readDraft(bytes: Buffer): Promise<FigScreen[]> {
+  return queueReader(bytes, 60_000);
+}
+
+function queueReader(bytes: Buffer, timeout: number): Promise<FigScreen[]> {
+  const pending = readerReady.then(() => readIsolated(bytes, timeout));
   readerReady = pending.then(
     () => {},
     () => {},
@@ -804,7 +815,7 @@ export function readNative(bytes: Buffer): Promise<FigScreen[]> {
   return pending;
 }
 
-function readIsolated(bytes: Buffer): Promise<FigScreen[]> {
+function readIsolated(bytes: Buffer, timeout: number): Promise<FigScreen[]> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL(import.meta.url), {
       workerData: { job: 'read-loom-fig', bytes },
@@ -813,7 +824,7 @@ function readIsolated(bytes: Buffer): Promise<FigScreen[]> {
     });
     const timer = setTimeout(() => {
       void worker.terminate();
-    }, 20000);
+    }, timeout);
     worker.once('message', (screens) => {
       clearTimeout(timer);
       void worker.terminate();

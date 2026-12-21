@@ -119,22 +119,47 @@ export function useFigPlayback(
   },[screens]);
   const [advanced, setAdvanced] = useState<Row>({});
   const [tables, setTables] = useState<Tables>({});
-  const [directory, setDirectory] = useState<{rows: Row[];tables?:Tables}>();
   // Load only a single accessible service list from this project. Shared
   // reviews are isolated and never receive a lookup function.
-  const hasTestForm = !!taskForm(screens,false) || !!taskForm(screens,true);
-  useEffect(()=>{
-    setDirectory(undefined);
-    if(!hasTestForm || !session.related) return;
-    let cancelled=false;
-    session.related('services').then(result=>{
-      if(cancelled||!result) return;
-      const {screen,tables}=result;
-      const rows=tables?.[screen.id]??records({...screen,elements:screen.elements.flatMap(e=>[e,...(e.nativePreview?.fields??[])])});
-      setDirectory({rows,tables});
-    }).catch(()=>{ if(!cancelled)message('无法读取关联的模型服务，仅显示当前 FIG 的服务选项'); });
-    return ()=>{cancelled=true;};
-  },[session.req,revision,hasTestForm]);
+  const createTask = taskForm(screens, false);
+  const editTask = taskForm(screens, true);
+  const hasTestForm = !!(createTask || editTask);
+  // A task's own snapshot cannot tell us whether the service was updated
+  // during this journey. Guard the first render, including revision switches.
+  const lookupKey = hasTestForm && session.related ? session.req + '/' + revision : undefined;
+  const [lookup, setLookup] = useState<{
+    key: string;
+    directory?: { rows: Row[]; tables: Tables | undefined };
+    failed?: boolean;
+  }>();
+  const currentLookup = lookupKey && lookup?.key === lookupKey ? lookup : undefined;
+  const directory = currentLookup?.directory;
+  const serviceNotice = lookupKey && !currentLookup ? '正在核对服务版本' :
+    currentLookup?.failed ? '无法核对服务版本，请重新打开原型' : '';
+  const taskFormNotice = screen && (screen === createTask || screen === editTask) ? serviceNotice : '';
+  useEffect(() => {
+    setLookup(undefined);
+    if (!lookupKey || !session.related) return;
+    let cancelled = false;
+    session.related('services').then(result => {
+      if (cancelled) return;
+      if (!result) {
+        setLookup({ key: lookupKey });
+        return;
+      }
+      const { screen, tables } = result;
+      const rows = tables?.[screen.id] ?? records({
+        ...screen,
+        elements: screen.elements.flatMap(e => [e, ...(e.nativePreview?.fields ?? [])]),
+      });
+      setLookup({ key: lookupKey, directory: { rows, tables } });
+    }).catch(() => {
+      if (cancelled) return;
+      setLookup({ key: lookupKey, failed: true });
+      message('无法核对关联的模型服务，请重新打开原型后重试');
+    });
+    return () => { cancelled = true; };
+  }, [lookupKey]);
   const [workspace, setWorkspace] = useState<Row[]>([]);
   const hasPresets = screen?.elements.some(field=>field.hints?.hydraTemplate);
   useEffect(() => {
@@ -1056,6 +1081,10 @@ export function useFigPlayback(
       }
       const next: Row = { ...(editing ? (original ?? row) : {}), ...form, ...parsed };
       if (form.任务名称) {
+        if (serviceNotice) {
+          message(serviceNotice);
+          return true;
+        }
         const candidates=directory?.rows.filter(s=>s.状态==='可用');
         const target=candidates && serviceForTask(candidates,
           form.目标服务===advanced.目标服务?form:{目标服务:form.目标服务??''});
@@ -1168,7 +1197,7 @@ export function useFigPlayback(
       : c === 'pause'
         ? record.状态 !== '进行中' && record.资源状态 !== '更新中'
         : c === 'resume'
-          ? !['错误', '暂停'].includes(record.状态 ?? '')
+          ? !!serviceNotice || !['错误', '暂停'].includes(record.状态 ?? '')
           : c === 'sync'
             ? !serviceActionAllowed(record,'sync')
             : c === 'retry'
@@ -1284,7 +1313,7 @@ export function useFigPlayback(
 
   const beforeSync=kind==='sync'?snapshots(row)[1]?.配置:undefined;
   function retry(index:number){
-    if(blocked('retry')||(changed&&index!==1))return;
+    if(serviceNotice || blocked('retry') || (changed && index !== 1)) return;
     if(index===2){
       const dest=taskForm(screens,true);
       open(undefined);
@@ -1299,7 +1328,7 @@ export function useFigPlayback(
     open(undefined);
   }
   const dialog = interactive&&kind ? <FigInteraction key={interactive.id}
-    frame={interactive} record={row} name={key} changed={changed}
+    frame={interactive} record={row} name={key} changed={changed} retryNotice={kind === 'retry' ? serviceNotice : ''}
     yamlText={previewYaml ? (elements.some(e=>e.operation==='update')
       ? '# 当前配置\n'+(row.YAML ?? stringify(row))+'\n---\n# 目标配置\n'+stringify(form)
       : stringify(form)) : undefined}
@@ -1665,7 +1694,9 @@ export function useFigPlayback(
     text,
     caseChecked: (e: FigElement) => (e.caseName ? choices.includes(e.caseName) : undefined),
     templateReadonly,
+    taskFormNotice,
     disabled: (e: FigElement) =>
+      (!!taskFormNotice && e.action === 'submit') ||
       (e.command === 'logs' && resourceDetail && row.资源类型 !== 'Pod') ||
       (templateReadonly && (e.action === 'submit' || e.command === 'upload')) ||
       (e.command === 'rollback' && !!e.parent && byParent.get(e.parent)?.状态 === '当前版本'),
@@ -1677,6 +1708,7 @@ export function useFigPlayback(
     importing,
     locked: (e: FigElement) =>
       (typeof e.hints?.monitorIndex === 'number' && !monitorOptions[e.hints.monitorIndex]) ||
+      (!!e.hints?.availableOnly && !!serviceNotice) ||
       (!!e.hints?.availableOnly && elements.some(f=>f.operation==='update')) ||
       (e.dataKey==='任务名称' && elements.some(f=>f.operation==='update')) ||
       (!!row.任务名称&&((e.name==='测试报告'&&!!e.target)||e.command==='report')&&blocked('report')) ||

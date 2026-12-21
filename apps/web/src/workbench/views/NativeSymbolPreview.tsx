@@ -1,6 +1,6 @@
 import { applyChoiceState } from './FigChoiceState';
 import { FigSelect } from './FigSelect';
-import type { FigElement, FigNavigationLink } from '@open-design/contracts';
+import type { FigElement, FigNavigationLink, FigSymbolControl } from '@open-design/contracts';
 
 import { NativeTablePreview, type TablePlayback } from './NativeTablePreview';
 import DOMPurify from 'dompurify';
@@ -297,8 +297,8 @@ export function NativeSymbolPreview({
 }: {
   element: FigElement;
   playback?: PlaybackFields | undefined;
-  actionDisabled?: ((command?:FigNavigationLink['command'])=>boolean) | undefined;
-  onAction?: (action: 'previous' | 'next' | 'size' | 'activate' | 'navigate', link?: FigNavigationLink) => void;
+  actionDisabled?: ((command: FigNavigationLink['command'], action: FigSymbolControl['action']) => boolean) | undefined;
+  onAction?: (action: FigSymbolControl['action'], link?: FigNavigationLink) => void;
 }) {
   const [focus,setFocus]=useState('');
   const [hover, setHover] = useState<string>();
@@ -407,7 +407,7 @@ export function NativeSymbolPreview({
           aria-label={link?.label??names[action]}
           aria-current={selected?'page':undefined} aria-haspopup={link?.command==='actions'?'menu':undefined}
           disabled={
-            disabled || actionDisabled?.(link?.command) || (action === 'previous' && Number(currentPage) <= 1) ||
+            disabled || actionDisabled?.(link?.command, action) || (action === 'previous' && Number(currentPage) <= 1) ||
             (action === 'next' && Number(currentPage) * Number(pageSize) >= Number(total))
           }
           style={{

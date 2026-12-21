@@ -116,7 +116,12 @@ export function ProjectPreview(props: Props & { headers: HeadersInit }) {
     const matches = [];
     for (const r of requirements.filter((r) => !r.archived && domain.test(r.title))) {
       const response = await fetch(base + '/' + encodeURIComponent(r.id) + '/fig', options);
-      if (!response.ok) continue;
+      // A missing draft has a successful response with no document. Do not
+      // confuse a failed directory read with a project without linked services.
+      if (!response.ok) {
+        if (target === 'services') throw Error('无法读取关联的模型服务');
+        continue;
+      }
       const data: FigResponse = await response.json();
       const board = data.document?.screens.find((s) => page.test(s.name));
       if (board) matches.push({ req: r.id, page: board.id, data, target, payload });
@@ -125,6 +130,7 @@ export function ProjectPreview(props: Props & { headers: HeadersInit }) {
   }
   async function related(target: 'services' | 'templates') {
     const choices = await locate(target);
+    if (target === 'services' && choices.length > 1) throw Error('多个需求包含模型服务列表');
     if (choices.length !== 1) return;
     const choice = choices[0]!;
     const doc = choice.data.document!;
@@ -872,7 +878,8 @@ function Studio({
                     >
                       {e.nativePreview ? (
                         <NativeSymbolPreview element={preview ? playback.cardFor(e) : e}
-                          actionDisabled={e.hints?.overlay||e.hints?.serviceMenu ? playback.menuDisabled : undefined}
+                          actionDisabled={e.hints?.overlay || e.hints?.serviceMenu ? playback.menuDisabled :
+                            playback.disabled(e) ? (_, action) => action === 'activate' : undefined}
                           playback={preview&&!comments ? {states:playback.cardStates(e),value:playback.value,visible:playback.slotVisible,label:playback.controlLabel,locked:playback.locked,pressed:playback.pressed,options:playback.options,change:(field,value)=>{
   if(field.action==='filter'||field.hints?.pageSize) playback.resetPage();
   setValues(prev=>({...prev,[field.id]:value}));
@@ -999,7 +1006,8 @@ function Studio({
             {Math.round(scale * 100)}%<button onClick={() => setZoom(Math.min(3, scale + 0.1))}>＋</button>
             <button onClick={() => setZoom(0)}>适配</button>
             {compact&&<a title="独立预览" aria-label="独立预览" href={readOnly?reviewUrl.href:reviewUrl.href.replace(/&figReview=\d+/, '')} target="_blank" rel="noopener">↗</a>}
-            {notice || (preview && playback.templateReadonly ? '只读 · 请从列表选择工作空间模板后编辑' : '')}
+            {notice || (preview && playback.taskFormNotice) ||
+              (preview && playback.templateReadonly ? '只读 · 请从列表选择工作空间模板后编辑' : '')}
             {doc.conflicts.length > 0 && (
               <span title={doc.conflicts.join(', ')}>{doc.conflicts.length} 个图层待核对</span>
             )}
