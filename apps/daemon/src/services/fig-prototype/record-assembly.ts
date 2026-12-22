@@ -245,8 +245,8 @@ function screenFor(
   }
   return screen;
 }
-export async function buildRecordScreens(source: SketchSource, plan: RecordPlan) {
-  const { samples, sources } = await sampleInventory(source);
+export async function buildRecordScreens(source: SketchSource, plan: RecordPlan, inventory?:Awaited<ReturnType<typeof sampleInventory>>) {
+  const { samples, sources } = inventory??await sampleInventory(source);
   const pages = recordSamples(samples, plan);
   const blocked = pages.find((p) => p.blockers.length);
   if (blocked) throw Error(blocked.name + ' · ' + blocked.blockers.join('、'));

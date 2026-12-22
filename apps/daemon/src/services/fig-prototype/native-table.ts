@@ -123,6 +123,7 @@ export function tableProjection(
         column = columns[j]!;
       const key = element.hints?.recordRole?'field'+j:column.header;
       data[key] = txt.node.text;
+      const across=element.links?.find(link=>link.label==='关联列'+j)?.target;
       add('cell-' + i + '-' + j, txt, {
         name: column.header,
         dataKey: key,
@@ -131,7 +132,8 @@ export function tableProjection(
         ...(j === 0 && open?.target ? { action: 'navigate', target: open.target } : {}),
         ...(j === 0 && open?.destination ? { destination: open.destination } : {}),
         ...(key === '状态' && element.commands ? { command: 'actions', commands: element.commands } : {}),
-        hints: { column: j },
+        ...(across?{action:'navigate' as const,target:across}:{}),
+        hints: { column: j,...(across?{relatedField:key}:{}) },
       });
     }
     samples.push(data);

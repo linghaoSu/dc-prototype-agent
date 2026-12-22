@@ -1,9 +1,15 @@
 import {
   figPlanPrompt,
+  groupPrompt,
+  directPrompt,
+  parseProgram,
+  type FigGroups,
+  parseGroupReply,
   parseFigPlan,
   type FigEditScope,
   type FigResponse,
   type FigSource,
+  type FigSampleReport,
   type FigMutation,
 } from '@open-design/contracts';
 
@@ -18,6 +24,8 @@ type Input = {
   source?: FigSource['source'];
   screen?: string;
   node?: string;
+  groups?: boolean;
+  direct?: boolean;
 };
 
 function invalid(message: string) {
@@ -56,6 +64,38 @@ export async function planAndSaveFig(opts: Input): Promise<Response> {
       headers: body ? { ...headers, 'content-type': 'application/json' } : headers,
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
+  if (opts.groups) {
+    const source = opts.source ?? 'draft';
+    const current = await request(endpoint + '/source?source=' + source);
+    if (!current.ok) return current;
+    const { markdown, digest } = (await current.json()) as FigSource;
+    const samples = await request(endpoint + '/samples?source=' + source);
+    if (!samples.ok) return samples;
+    const report = (await samples.json()) as FigSampleReport;
+    if (report.digest !== digest) return invalid('Requirement changed. Read again.');
+    if (opts.direct) {
+      const response = await request(endpoint + '/groups?source=' + source);
+      if (!response.ok) return response;
+      const plan = (await response.json()) as FigGroups;
+      if (plan.digest !== digest) return invalid('Requirement changed.');
+      const locked = plan.groups.filter((g) => g.locked);
+      if (!locked.length) return invalid('Lock groups before planning FIG nodes.');
+      const raw = await runPlanner(directPrompt(markdown, locked, report, opts.prompt));
+      if (typeof raw !== 'string') return raw;
+      return Response.json({
+        expectedDigest: digest,
+        groups: {
+          revision: plan.revision,
+          ids: locked.filter((g) => g.pages.some((p) => !p.later && p.role === 'list')).map((g) => g.id),
+          mode: 'agent',
+          program: parseProgram(raw, report),
+        },
+      });
+    }
+    const answer = await runPlanner(groupPrompt(markdown, opts.prompt, report));
+    if (typeof answer !== 'string') return answer;
+    return Response.json({ digest, ...parseGroupReply(answer, markdown) });
+  }
   const first = await request(endpoint);
   if (!first.ok) return first;
   const { document: head, linked } = (await first.json()) as FigResponse;
@@ -90,29 +130,38 @@ export async function planAndSaveFig(opts: Input): Promise<Response> {
     scope.expectedDigest = current.digest;
   } else if (doc.requirement) scope.expectedDigest = doc.requirement.digest;
   const prompt = figPlanPrompt({ scope, doc, title, prompt: opts.prompt });
-  const start = await request('/api/runs', {
-    agentId: agent,
-    projectId: project,
-    sessionMode: 'chat',
-    figPlanner: true,
-    message: prompt,
-    currentPrompt: prompt,
-  });
-  if (!start.ok) return start;
-  const { runId } = (await start.json()) as { runId?: unknown };
-  if (typeof runId !== 'string' || !runId || runId === '.' || runId === '..')
-    return invalid('No FIG planning run returned.');
-  const run = '/api/runs/' + encodeURIComponent(runId);
-  const stream = await request(run + '/events');
-  if (!stream.ok) return stream;
-  const frames = await stream.text();
-  const end = await request(run);
-  if (!end.ok) return end;
-  const result = (await end.json()) as { status?: string };
-  if (result.status !== 'succeeded') return invalid('The planning run did not succeed. No change saved.');
+  const answer = await runPlanner(prompt);
+  if (typeof answer !== 'string') return answer;
+  async function runPlanner(prompt: string) {
+    const start = await request('/api/runs', {
+      agentId: agent,
+      projectId: project,
+      sessionMode: 'chat',
+      figPlanner: true,
+      message: prompt,
+      currentPrompt: prompt,
+    });
+    if (!start.ok) return start;
+    const { runId } = (await start.json()) as { runId?: unknown };
+    if (typeof runId !== 'string' || !runId || runId === '.' || runId === '..')
+      return invalid('No FIG planning run returned.');
+    const run = '/api/runs/' + encodeURIComponent(runId);
+    const stream = await request(run + '/events');
+    if (!stream.ok) return stream;
+    const frames = await stream.text();
+    const end = await request(run);
+    if (!end.ok) return end;
+    const result = (await end.json()) as { status?: string };
+    if (result.status !== 'succeeded') return invalid('The planning run did not succeed. No change saved.');
+    try {
+      return assistantText(frames);
+    } catch (error) {
+      return invalid(String(error));
+    }
+  }
   let plan: string;
   try {
-    plan = assistantText(frames);
+    plan = answer;
     const action = parseFigPlan(plan, doc ?? null, scope);
     if (action.action === 'clarify') return Response.json({ ...action, revision: expected });
     if (action.action === 'generate' && !scope.expectedDigest)

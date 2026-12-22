@@ -228,6 +228,14 @@ export interface FigSampleReport {
   pages: FigSamplePage[];
 }
 export interface FigRecordFlow {
+  group?: string;
+  groupName?: string;
+  pageName?: string;
+  groupRevision?: number;
+  generationMode?: 'standard'|'agent';
+  pendingPages?:string[];
+  related?:string;
+  edit?:boolean;
   view: 'list' | 'create' | 'detail' | 'confirm' | 'empty';
   /** Stable field keys survive changes to the displayed column labels. */
   key: string;
@@ -464,7 +472,7 @@ export type FigMutation =
     }
   | { action: 'capture'; expected: number; screen: FigScreen }
   | { action: 'native'; expected: number; fileBase64: string }
-  | { action: 'generate'; expected: number; source: FigPrototype['source']; expectedDigest?: string; onlyScreen?:string }
+  | { action: 'generate'; expected: number; source: FigPrototype['source']; expectedDigest?: string; onlyScreen?:string; groups?:{revision:number; ids:string[];mode:'standard'|'agent';program?:import('../prompts/fig-groups.js').FigProgram} }
   | { action: 'link'; expected: number; link: FigLink; remove?: boolean }
   | { action: 'edit'; expected: number; changes: FigChange[] }
   | { action: 'upgrade'; expected: number; libraryRevision: string }

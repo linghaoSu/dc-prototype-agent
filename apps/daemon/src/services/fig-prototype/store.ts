@@ -19,6 +19,8 @@ import { parseFigPlan } from '@open-design/contracts';
 import type { FigElement, FigChange, FigMutation, FigPrototype, FigScreen } from '@open-design/contracts';
 import { openSketchSource } from './sketch-source.js';
 import { recordPlan } from './record-plan.js';
+import {groupStore} from './groups.js';
+import {assembleGroups} from './group-assembly.js';
 import { buildRecordScreens, verifyRecordScreens } from './record-assembly.js';
 import { assembleFromSource } from './sketch-assembly.js';
 import { composeScreens } from './compose.js';
@@ -459,6 +461,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
       }
     }
     const revision = input.expected + 1;
+    let checkGroups: (()=>void)|undefined;
     let next: Row;
     let reopened: FigScreen[] | undefined;
     let protectedBefore: FigPrototype | undefined;
@@ -531,11 +534,28 @@ export function figStore(db: Database.Database, project: string, requirement: st
       let screens: FigScreen[];
       try {
         const original = await openSketchSource();
+        if(input.groups){
+          const {ids,revision:planRevision,mode}=input.groups;
+          if(mode!=='standard'&&mode!=='agent')refuse('请选择样板或 Agent 生成方式');
+          if(file||input.onlyScreen||!input.expectedDigest||!Array.isArray(ids)||!ids.length)refuse('请选择已锁定的需求组');
+          const groups=groupStore(db,project,req,requirement.digest);
+          const spec=groups.read(markdown);
+          if(!planRevision||planRevision!==spec.revision)refuse('分组已更新，请重新读取。',409);
+          checkGroups=()=>{if(groups.read(markdown).revision!==planRevision)refuse('分组已变更，请刷新。',409)};
+          const prior=prev?await projectScreens(prev.document,!!native):[];
+          const samePlan=source?.digest===requirement.digest && prior.every(s=>s.scene?.records?.generationMode===mode);
+          if(!samePlan){edits.length=0;touched.length=0;}
+          const keep=samePlan?prior.flatMap(s=>s.scene?.records?.group??[]):[];
+          const all=[...new Set([...keep,...ids])];
+          if(all.some(id=>!spec.groups.some(g=>g.id===id&&g.locked)))refuse('请先锁定本组和已生成的需求组。',409);
+          screens=await assembleGroups(original,title,spec,all,mode,input.groups.program);
+        }else{
         const plan = recordPlan(markdown);
         if (plan) screens = await buildRecordScreens(original,plan);
         else {
           screens = composeScreens(markdown, title);
           await assembleFromSource(original, screens);
+        }
         }
         await prepareDraft(screens, asset());
       } catch (error) {
@@ -787,6 +807,7 @@ export function figStore(db: Database.Database, project: string, requirement: st
     if (checkBaseline) await checkBaseline(result.requirement?.digest);
     db.transaction(() => {
       check(row());
+      checkGroups?.();
       if (!file && currentLibrary(db).id !== release.id) refuse('组件库已更新，请重新加载后再保存。', 409);
       db.prepare(
         'INSERT INTO workbench_fig_versions(project_id,req_id,revision,created_at,source,source_digest,title,document,overrides) VALUES(?,?,?,?,?,?,?,?,?)',

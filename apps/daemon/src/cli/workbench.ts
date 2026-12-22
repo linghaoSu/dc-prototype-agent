@@ -10,6 +10,7 @@ const HELP = `Usage
     Pass {expected,master?} for the library FIG. Preview a fileBase64 or restore release id and publish the reviewed body with approvedSha256.
   ${CLI} workbench library impact|sync --project <id> --request-file <path|->
     Review {expected,affected?} and sync {expected,items:[{requirement,revision}]} against the same release.
+  ${CLI} workbench fig groups|suggest|direct|group-save --project <id> --requirement <reqId> [--source draft|feishu|confirmed] [--prompt-file <path|->] [--json]
   ${CLI} workbench fig ai --project <id> --requirement <reqId> --prompt-file <path|-> [--source feishu|draft|confirmed] [--screen <id>] [--node <id>] [--agent codex|claude]
   ${CLI} workbench fig deliveries --project <id> --requirement <reqId>
   ${CLI} workbench fig freeze --project <id> --requirement <reqId> --request-file <path|->
@@ -118,6 +119,10 @@ const OPERATIONS = new Map<string, Operation>([
   ['library publish', { method:'POST',path:'/api/fig-library/publish',body:'required' }],
   ['library impact', { method:'POST',path:PROJECT+'/fig-library/impact',body:'required' }],
   ['library sync', { method:'POST',path:PROJECT+'/fig-library/sync',body:'required' }],
+  ['fig groups', { method:'GET',path:PROJECT+'/requirements/:requirement/fig/groups',query:{source:'source'} }],
+  ['fig group-save', { method:'POST',path:PROJECT+'/requirements/:requirement/fig/groups',query:{source:'source'},body:'required' }],
+  ['fig direct', { method:'POST',path:PROJECT+'/requirements/:requirement/fig',query:{source:'source'} }],
+  ['fig suggest', { method:'POST',path:PROJECT+'/requirements/:requirement/fig',query:{source:'source'} }],
   ['fig ai', { method: 'POST', path: `${PROJECT}/requirements/:requirement/fig`, query:{screen:'screen',source:'source'} }],
   ['fig deliveries', { method:'GET',path:`${PROJECT}/requirements/:requirement/fig/deliveries` }],
   ['fig freeze', { method:'POST',path:`${PROJECT}/requirements/:requirement/fig/deliveries`,body:'required' }],
@@ -234,7 +239,7 @@ export async function runWorkbenchCli(args: string[], deps: WorkbenchCliDeps): P
 
   const requestFile = values['request-file'] ?? values['prompt-file'];
   let body: string | undefined;
-  const ai=group==='fig' && verb==='ai';
+  const ai=group==='fig' && (verb==='ai'||verb==='suggest'||verb==='direct');
   if(!ai && (values.agent!==undefined || values.node!==undefined))return usage('Use --agent and --node only with fig ai.');
   let figPrompt='';
   if(ai){
@@ -280,7 +285,7 @@ export async function runWorkbenchCli(args: string[], deps: WorkbenchCliDeps): P
     if(ai){
       const {planAndSaveFig}=await import('./fig-ai.js');
       response=await planAndSaveFig({
-        fetch:deps.fetch??fetch,base,endpoint,headers,project:values.project!.trim(),prompt:figPrompt,agent:values.agent??'codex',
+        fetch:deps.fetch??fetch,base,endpoint,headers,project:values.project!.trim(),groups:verb==='suggest'||verb==='direct',direct:verb==='direct',prompt:figPrompt,agent:values.agent??'codex',
         ...(values.source==='feishu'||values.source==='draft'||values.source==='confirmed'?{source:values.source}:{}),
         ...(values.screen?{screen:values.screen}:{}),
         ...(values.node?{node:values.node}:{}),

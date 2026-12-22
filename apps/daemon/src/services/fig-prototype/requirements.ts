@@ -110,7 +110,7 @@ function sourceLinks(parts: SourcePart[], screens: FigScreen[]): FigLink[] {
     if (!part.block) {
       for (const screen of pages) {
         const label = header(screen);
-        if (label && part.body.includes(screen.id + '.html')) add(part, screen, label);
+        if (label && (part.body.includes(screen.id + '.html') || (screen.scene?.records?.pageName && part.body.includes(screen.scene.records.pageName)))) add(part, screen, label);
       }
     }
     if (!page) continue;

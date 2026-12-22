@@ -225,6 +225,21 @@ export function registerProjectWorkbenchRoutes(app: Express, ctx: RegisterProjec
     return res.json({ ...result, source, digest: requirementsContentSha(result.markdown) } satisfies FigSource);
   }, { reqScoped: true }));
 
+  for (const verb of ['get','post'] as const) {
+    app[verb](figPath + '/groups', handle(verb==='get'?'read':'writeFiles',async(req,res,context)=>{
+      res.set('Cache-Control','private, no-store');
+      const source=req.query.source??'draft';
+      if(source!=='confirmed' && source!=='draft' && source!=='feishu')
+        throw new RequirementsDocError('BAD_REQUEST',400,'未知需求来源');
+      const {markdown}=await readFigSource(req,res,context,await figSource(context))(source);
+      if(!markdown.trim()||markdown.length>2_000_000)throw new RequirementsDocError('BAD_REQUEST',422,'请核对需求正文');
+      const {groupStore}=await import('../../services/fig-prototype/groups.js');
+      const store=groupStore(ctx.db,context.projectId,String(req.params.reqId),requirementsContentSha(markdown));
+      try{return res.json(verb==='get'?store.read(markdown):store.save(markdown,req.body))}
+      catch(error){throw new RequirementsDocError('BAD_REQUEST',409,error instanceof Error?error.message:'分组保存失败')}
+    },{reqScoped:true}));
+  }
+
   app.get(figPath + '/samples/toolbars', handle('read', async (req, res) => {
     res.set('Cache-Control','private, no-store');
     if (req.query.include !== undefined && req.query.include !== 'fig')

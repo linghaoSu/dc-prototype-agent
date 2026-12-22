@@ -45,6 +45,7 @@ export type FigPane = {
   loadingSource: boolean;
   hasDraft: boolean;
   refreshSource: () => void;
+  onGroups?: (source:FigSource['source'])=>void;
   onDiff: () => void;
 };
 

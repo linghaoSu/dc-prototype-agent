@@ -86,6 +86,10 @@
     color: var(--fig-selection-ink);
   }
   & button[role='alert'] {
+    white-space: normal;
+    height: auto;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
     position: absolute;
     top: 62px;
     left: 20%;

@@ -274,7 +274,9 @@ function Studio({
       write('');
       message(body ? '已保存 v' + json.document.revision : '');
     } catch (e) {
-      if (!signal?.aborted) fail(e);
+      if(body?.action==='generate' && e instanceof Error && e.message.includes('需求分组') && embed?.onGroups) {
+        embed.onGroups(body.source);
+      } else if (!signal?.aborted) fail(e);
     } finally {
       if (!signal?.aborted) setBusy(false);
     }
@@ -416,7 +418,7 @@ function Studio({
   const sourceDigest = (source: 'draft' | 'feishu' | 'confirmed') =>
     source === 'confirmed' ? embed?.confirmedDigest : source === 'feishu' ? embed?.feishuDigest : embed?.draftDigest;
   const generate = (source: 'draft' | 'feishu' | 'confirmed', onlyScreen?: string) =>
-    request({ action: 'generate', source, expected: doc?.revision ?? data?.headRevision ?? 0,
+    embed?.onGroups && (!onlyScreen||doc?.screens.some(s=>s.scene?.records?.group)) ? embed.onGroups(source) : request({ action: 'generate', source, expected: doc?.revision ?? data?.headRevision ?? 0,
       expectedDigest: sourceDigest(source), ...(onlyScreen ? { onlyScreen } : {}) });
   const sources = embed?.confirmedDigest ? (
     <>

@@ -112,6 +112,12 @@ function migrate(db: SqliteDb): void {
       updated_at INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS workbench_fig_groups (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      req_id TEXT NOT NULL, digest TEXT NOT NULL, revision INTEGER NOT NULL, plan TEXT NOT NULL,
+      PRIMARY KEY(project_id,req_id,digest)
+    );
+
     CREATE TABLE IF NOT EXISTS workbench_fig_versions (
       project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
       req_id TEXT NOT NULL,

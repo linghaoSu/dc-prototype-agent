@@ -297,3 +297,43 @@ it('hands off the filter slot with the class that actually scopes the Vue width'
     props: { hideSearch: true },
   });
 });
+
+import Database from 'better-sqlite3';
+import {parseGroupReply,parseProgram,type FigGroup} from '@open-design/contracts';
+import {groupStore} from '../../src/services/fig-prototype/groups.js';
+import {collectionPlan} from '../../src/services/fig-prototype/group-assembly.js';
+import {executeProgram,resolveSlot} from '../../src/services/fig-prototype/agent-assembly.js';
+
+const exampleGroup: FigGroup = {
+  id:'g1',name:'设备',locked:false,columns:['编号','类型','说明'],visible:['编号','类型'],
+  rows:[['A','普通','备注']],pages:[{name:'目录',role:'list',purpose:'查看设备',later:false}],
+};
+it('accepts an agent clarification and a structured list without a markdown table or search keyword',()=>{
+  expect(parseGroupReply('{"question":"展示哪些列？"}','设备').groups).toEqual([]);
+  const reply=parseGroupReply(JSON.stringify({groups:[exampleGroup]}),'权限按所属部门控制');
+  const plan=collectionPlan(reply.groups[0]!,'库存');
+  expect(plan.rows).toEqual([['A','普通']]);
+  expect(reply.groups[0]!.columns).toHaveLength(3);
+  expect(suggestSamples(catalogue,note,'物品借用').length).toBeGreaterThan(0);
+});
+it('rejects stale revisions and changes to locked groups independently of the original document',()=>{
+ const db=new Database(':memory:');
+ try{
+ db.exec('CREATE TABLE workbench_fig_groups(project_id TEXT,req_id TEXT,digest TEXT,revision INTEGER,plan TEXT, PRIMARY KEY(project_id,req_id,digest))');
+ const store=groupStore(db,'a','a','one');
+ const saved=store.save('正文',{operation:'save',digest:'one',revision:0,groups:[exampleGroup]});
+ const locked=store.save('正文',{operation:'lock',digest:'one',revision:saved.revision,id:'g1'});
+ expect(()=>store.save('正文',{operation:'unlock',digest:'one',revision:1,id:'g1'})).toThrow('更新');
+ expect(()=>store.save('正文',{operation:'save',digest:'one',revision:locked.revision,groups:[exampleGroup]})).toThrow('解锁');
+ expect(groupStore(db,'a','a','two').read('新版').groups).toEqual([]);
+ }finally{db.close()}
+});
+it('direct execution validates origin and never substitutes a ranked board',()=>{
+ const inventory={samples:catalogue,sources:new Map()};
+ const report={samples:catalogue,pages:[],sourceDigest:'v1',digest:'doc'};
+ const program=parseProgram('{"pages":[{"name":"目录","nodes":[{"slot":"99.1"}]}]}',report);
+ expect(()=>resolveSlot(inventory,'99.1')).toThrow('99.1');
+ const source={sha256:'v2'} as Parameters<typeof executeProgram>[0];
+ expect(()=>executeProgram(source,inventory,exampleGroup,'库存',program)).toThrow('Sketch');
+ expect(()=>executeProgram(source,inventory,exampleGroup,'库存',{...program,sourceDigest:'v2'})).toThrow('99.1');
+});

@@ -251,7 +251,8 @@ export function useFigPlayback(
   const elements = screen?.elements ?? [];
   const rows = elements.filter((e) => e.rowIndex !== undefined);
   const getRows = (s: FigScreen) => tables[s.id] ?? initialRows.get(s.id) ?? [];
-  const listPage = screens.find(s => s.scene?.records?.view === 'list');
+  const group=screen?.scene?.records?.group;
+  const listPage = screens.find(s => s.scene?.records?.view === 'list' && s.scene.records.group===group);
   const flow = listPage?.scene?.records;
   const recordRows = listPage ? getRows(listPage) : [];
   const focused = flow && current?.table === listPage?.id && current
@@ -804,7 +805,14 @@ export function useFigPlayback(
       }
       const target = e.target && screens.find(s => s.id === e.target);
       if (target && target.scene?.records) {
-        if (target.scene.records.view === 'detail') {
+        if(typeof e.hints?.relatedField==='string'){
+          const index=e.hints.visibleIndex;
+          const row=typeof index==='number'?visibleRows[index]:e.parent?byParent.get(e.parent):undefined;
+          const owner=screens.find(s=>s.scene?.records?.group===target.scene?.records?.group&&s.scene?.records?.view==='list');
+          const match=owner&&row&&getRows(owner).find(r=>r.field0===row[e.hints!.relatedField as string]);
+          if(!owner||!match){message('关联记录未找到，请核对来源名称');return true}
+          select({row:match,table:owner.id});
+        }else if (target.scene.records.view === 'detail') {
           const index = e.hints?.visibleIndex;
           const match = typeof index === 'number' ? visibleRows[index] : e.parent ? byParent.get(e.parent) : undefined;
           if (!match) { message('请先选择一条记录'); return true; }

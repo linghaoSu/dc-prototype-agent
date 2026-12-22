@@ -53,9 +53,19 @@ export function fillRecord(graph: SceneGraph, root: SceneNode, e: FigElement, ch
       }),
       '选中导航项',
     );
-    change(selected, { y: Math.min(...entries.map((n) => n.y)) });
-    for (const n of entries) if (n !== selected) omit(n);
-    text(label(selected, 'Title'), e.links![0]!.label);
+    const available=entries.filter(n=>n!==selected);
+    let y=Math.min(...entries.map(n=>n.y));
+    const links=e.links!;
+    const active=links.find(l=>l.target===hints.activeList)??links[0]!;
+    const visible=links.slice(0,entries.length);
+    if(!visible.includes(active))visible[visible.length-1]=active;
+    for(const item of visible){
+      const entry=item===active?selected:available.shift()!;
+      change(entry,{y});
+      text(label(entry,'Title'),item.label);
+      y+=entry.height;
+    }
+    for(const n of available)omit(n);
     const header = part(root, 'Nav / Header');
     const product = must(
       all(header).find((n) => n.type === 'TEXT' && n.name !== 'Workspace-01'),

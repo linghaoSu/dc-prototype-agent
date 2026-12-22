@@ -989,7 +989,7 @@ export async function assembleFromSource(source: SketchSource, draft: FigScreen[
   const forms = deploymentVariants(screens);
   for (const screen of [...screens, ...forms]) {
     try {
-      if (!screen.scene) throw Error('没有符合当前任务的已验证 Sketch 样板。请核对页面标题、列表样例行、表单字段和操作规则，或补充原稿先例。');
+      if (!screen.scene) throw Error('当前正文尚未拆分为可生成的页面，请打开「需求分组」让 AI 整理并匹配样板。');
       const { layer, page } = await verify(screen.scene.board);
       const companion = templates.find((t) => t.board === layer.do_objectID)?.scale;
       const supplement = companion

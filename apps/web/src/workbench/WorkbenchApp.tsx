@@ -80,6 +80,7 @@ import { sectionsFromMarkdown } from './requirement-draft';
 import { splitSectionIntoSubblocks } from './components/subblocks';
 import { useFeishuDraftSync } from './useFeishuDraftSync';
 import { useWorkbenchFig } from './views/useWorkbenchFig';
+import { FigGroupDialog } from './views/FigGroupDialog';
 import { runFigConversation, figTarget, figReference } from './views/fig-conversation';
 import { LiveWorkbenchDesignSystems } from './components/LiveWorkbenchSettings';
 import { WorkbenchShell, type WorkbenchBreadcrumb } from './components/WorkbenchShell';
@@ -1314,6 +1315,9 @@ function WorkbenchSurface({
     draft:liveVersion==='draft',screen:requirementRoute?.screenId,diff:diffViewEnabled,
   });
   const activeReq = fig.active;
+  const [groupDialog,setGroupDialog]=useState<{key:string;instruction?:string;source:'draft'|'confirmed'|'feishu'}>();
+  const openGroups=(source:'draft'|'confirmed'|'feishu')=>setGroupDialog({key:fig.key,source});
+  const groupSource=fig.confirmedDigest?'confirmed':fig.live||(!fig.hasDraft&&fig.data?.linked)?'feishu':'draft';
   useEffect(()=>()=>{activeRunAbortRef.current?.abort()},[fig.key]);
   function clearFigHighlight(){
     fig.selectAnchor();
@@ -1763,6 +1767,11 @@ function WorkbenchSurface({
       const targetAgent = activeAgent;
       const originalStatus = currentDetail.status;
       const mode = modeOverride ?? (route.page === 'requirement' && route.mode === 'prototype' ? 'design' : 'author');
+      if(mode==='design' && (generateAll||!fig.doc)){
+        activeRunAbortRef.current=null;
+        setGroupDialog({key:fig.key,source:groupSource,instruction:promptText});
+        return;
+      }
       const disabledIds = disabledMemoryIdsByProject[targetProjectId] ?? loadDisabledMemoryIds(targetProjectId);
       const activeProjectMemories = (skipRemoteHydration ? memories : remoteMemories).filter(
         (m) => m.projectId === targetProjectId,
@@ -1956,6 +1965,7 @@ function WorkbenchSurface({
         } catch (err) {
           if (controller.signal.aborted) return;
           const message = err instanceof Error ? err.message : String(err);
+          if(mode==='design' && message.includes('需求分组'))setGroupDialog({key:fig.key,source:fig.confirmedDigest?'confirmed':fig.live||(!fig.hasDraft&&fig.data?.linked)?'feishu':'draft'});
           setChatByReq((prev) => ({
             ...prev,
             [activeChatKey]: (prev[activeChatKey] ?? []).map((msg) =>
@@ -1976,7 +1986,7 @@ function WorkbenchSurface({
         }
       })();
     },
-    [fig, navigate, activeReq, activeAgent, activeChatKey, chatByReq, disabledMemoryIdsByProject, isZh, route, locale, currentDetail, memories, projectWorkspaceContext, pushNotice, refreshFeishuComments, remoteMemories, skipRemoteHydration, syncLiveDraftToFeishu],
+    [fig, groupSource, navigate, activeReq, activeAgent, activeChatKey, chatByReq, disabledMemoryIdsByProject, isZh, route, locale, currentDetail, memories, projectWorkspaceContext, pushNotice, refreshFeishuComments, remoteMemories, skipRemoteHydration, syncLiveDraftToFeishu],
   );
 
   useEffect(() => {
@@ -2776,7 +2786,7 @@ function WorkbenchSurface({
     if(fig.doc) fig.open('预览',{screen:id});
     navigate({...route,mode:activeMode==='compare'?'compare':'prototype',screenId:id});
   };
-  const openDesign = () => openFigAction('设计');
+  const openDesign = () => showFig&&!fig.doc ? openGroups(groupSource) : openFigAction('设计');
   const livePrototypeStage = !skipRemoteHydration && route.page === 'requirement' ? (
     (fig.loading || !fig.data) ? (
       <div className="wb-fig-loading" role="status">
@@ -2788,7 +2798,7 @@ function WorkbenchSurface({
         <WorkbenchFigStage key={fig.key} project={activeReq.projectId} req={activeReq.id} review={null}
           initialPage={fig.screen} headers={fig.headers} embed={{
             data:fig.data,readonly:!fig.editable,baseline:activeVersion==='draft'?undefined:activeVersion,memory:fig.memory,
-            confirmedDigest:fig.confirmedDigest,
+            confirmedDigest:fig.confirmedDigest,onGroups:openGroups,
             intent:fig.request,selected:fig.selected,onFocus:fig.focus,onExit:fig.resetIntent,onSaved:fig.saved,
             arrival:fig.arrival,onVisit:(reqId,screenId,arrival)=>{
               fig.transfer(reqId,screenId,arrival);
@@ -3502,6 +3512,11 @@ function WorkbenchSurface({
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {showFig && currentDetail && activeMode!=='review' && fig.editable && <>
+                  <button type="button" className="wb-btn wb-btn-sm" disabled={fig.loading||isSending} onClick={()=>openGroups(groupSource)}>{isZh?'需求分组':'Page groups'}</button>
+                  {activeVersion==='draft'&&activeMode!=='document'&&detailCacheKey&&<button type="button" className="wb-btn wb-btn-sm" disabled={isSending} onClick={()=>setDirectLock(detailCacheKey)}>{isZh?'锁定需求':'Lock requirement'}</button>}
+                  {groupDialog?.key===fig.key&&<FigGroupDialog key={fig.key} fig={fig} instruction={groupDialog.instruction} source={groupDialog.source} close={()=>setGroupDialog(undefined)} show={showScreen} context={projectWorkspaceContext} agent={activeAgent} locale={locale}/>}
+                </>}
                 {!skipRemoteHydration && currentDetail && activeMode !== 'review' && (!showFig || fig.doc || activeMode === 'document') && (
                   <button type="button" className="wb-btn wb-btn-sm wb-btn-primary" disabled={fig.loading||!fig.editable} onClick={openDesign}>
                     <PenTool size={13} aria-hidden="true" />
