@@ -160,19 +160,19 @@ const COMPLETENESS_DIMENSIONS: readonly CompletenessDimension[] = [
     key: 'goal',
     label: { zh: '业务目标与场景背景', en: 'Business Goal & Background' },
     keyPattern: /goal|overview|background|objective|purpose|scope|summary|intro|target/i,
-    textPattern: /目标|背景|概述|目的|价值|场景|定位|goal|objective|background|purpose|overview|problem/i,
+    textPattern: /目标|背景|概述|需求描述|目的|价值|场景|定位|goal|objective|background|purpose|overview|problem/i,
   },
   {
     key: 'rules',
     label: { zh: '核心业务规则与校验条件', en: 'Core Business Rules & Validation' },
     keyPattern: /rule|logic|validation|constraint|flow|spec|config|field|threshold|limit|quota/i,
-    textPattern: /规则|逻辑|校验|约束|限制|阈值|上限|下限|流程|配置|字段|rule|validation|constraint|limit|threshold|logic|policy|workflow/i,
+    textPattern: /规则|逻辑|校验|约束|限制|阈值|上限|下限|流程|配置|字段|必填|必选|最多\s*\d+|rule|validation|constraint|limit|threshold|logic|policy|workflow/i,
   },
   {
     key: 'edge_cases',
     label: { zh: '边界条件与异常处理', en: 'Edge Cases & Error Handling' },
     keyPattern: /edge|error|exception|fallback|empty|timeout|boundary|failure/i,
-    textPattern: /边界|异常|错误|空状态|超时|降级|重试|失败|冲突|edge|exception|error|empty|timeout|fallback|boundary|conflict|failure/i,
+    textPattern: /边界|异常|错误|空状态|为空|不可复用|不能重复|超时|降级|重试|失败|冲突|edge|exception|error|empty|timeout|fallback|boundary|conflict|failure/i,
   },
   {
     key: 'permissions',
@@ -615,7 +615,7 @@ function deriveConciseTitle(prompt: string): LocalizedText {
     .trim();
   const effective = withoutSourcePrefix || prompt.trim();
   const firstLine = effective.split(/\r?\n/u)[0]?.trim() || effective;
-  const cleaned = firstLine.replace(/\s+/g, ' ');
+  const cleaned = firstLine.replace(/^#{1,6}\s+/, '').replace(/\s+/g, ' ');
   const firstClause = cleaned.split(/[，。,.；;]/u)[0]?.trim() || cleaned;
   const zh = firstClause.length > 24 ? `${firstClause.slice(0, 24)}...` : (firstClause || '新需求提案');
   const asciiMatch = firstClause.match(/[A-Za-z0-9][A-Za-z0-9\s_-]{0,36}/);

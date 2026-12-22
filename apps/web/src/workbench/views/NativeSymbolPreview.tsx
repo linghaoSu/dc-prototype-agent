@@ -9,6 +9,7 @@ import { useLayoutEffect, useState, useRef, type CSSProperties } from 'react';
 // Each native SVG keeps its own clip-path IDs and inherits same-origin fonts.
 // Accept only static vector geometry and text. The host owns every event.
 type PlaybackFields = TablePlayback & {
+  errors?: Record<string, string> | undefined;
   insideDialog?: boolean;
   states?: Record<string,string|{svg:string,from:string}>|undefined;
   // Apply native instance state to a sanitized, detached SVG. This hook
@@ -358,6 +359,9 @@ export function NativeSymbolPreview({
       {playback && fields.map(field=>{
         if(!playback.visible(field)||field.kind==='panel'||statusTag(field))return null;
         const slot=String(field.hints?.slot);
+        const invalid = playback.errors?.[field.id]
+          ? { 'aria-invalid': true, 'aria-describedby': field.id + '-error' } as const
+          : undefined;
         const value=playback.value(field);
         const locked=playback.locked(field);
         if (locked && typeof field.hints?.monitorIndex === 'number') return null;
@@ -391,7 +395,7 @@ export function NativeSymbolPreview({
         if(field.kind==='select'){
           const opts=field.hints?.availableOnly || field.hints?.presetFilter ? playback.options(field) : field.options??[];
           if(field.hints?.menuX===undefined){
-            return <FigSelect key={field.id} field={field} value={value} disabled={locked} choices={opts}
+            return <FigSelect key={field.id} field={field} value={value} disabled={locked} choices={opts} validation={invalid}
               style={{...area,cursor:locked?'not-allowed':'pointer'}} onChange={next=>playback.change(field,next)} />;
           }
           const pick=(v:string)=>{if(!locked)playback.change(field,v);expand(false)};
@@ -404,10 +408,16 @@ export function NativeSymbolPreview({
             </div>}
           </div>
         }
-        const props={...(field.hints?.type==='number'?{inputMode:'numeric' as const}:{}),style:slot==='yaml'?{...area,fontFamily:'monospace',overflow:'auto'}:area,value,readOnly:locked,'aria-label':field.name,'aria-required':field.required,onFocus:()=>{setFocus(field.id);expand(false)},onBlur:()=>setFocus('')};
+        const props={...invalid,...(field.hints?.type==='number'?{inputMode:'numeric' as const}:{}),style:slot==='yaml'?{...area,fontFamily:'monospace',overflow:'auto'}:area,value,readOnly:locked,'aria-label':field.name,'aria-required':field.required,onFocus:()=>{setFocus(field.id);expand(false)},onBlur:()=>setFocus('')};
         return <div key={field.id} data-layer={field.id}>
           {slot==='yaml'||slot==='description'?<textarea {...props} spellCheck={false} onChange={e=>playback.change(field,e.target.value)}/>:<input {...props} onChange={e=>playback.change(field,e.target.value)}/>}
         </div>
+      })}
+      {playback?.errors && fields.map((field) => {
+        const error = playback.errors?.[field.id];
+        return error && <span key={field.id} id={field.id + '-error'} role="alert"
+          style={{ position: 'absolute', left: field.x, top: field.y + field.height, width: field.width,
+            lineHeight: '18px', fontSize: 12, color: 'var(--fig-danger, #d93026)', pointerEvents: 'none' }}>{error}</span>;
       })}
       {controls.map(({ action, x, y, width, height, link, disabled, selected },i) => (
         <button

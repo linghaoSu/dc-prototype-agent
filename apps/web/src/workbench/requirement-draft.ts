@@ -2,12 +2,37 @@ import {
   renderWorkbenchSectionsToMarkdown,
   requirementSectionTexts,
   requirementsContentSha,
+  type FeishuRequirementDocResponse,
+  type FeishuRequirementWriteResponse,
   type RequirementsStatusResponse,
   type RequirementsVersionResponse,
   type WorkspaceCollabContext,
 } from '@open-design/contracts';
 import { fetchProjectFileText } from '../providers/registry';
 import type { RequirementItem, RequirementSection } from './types';
+
+type DraftReceipt = Pick<FeishuRequirementWriteResponse, 'contentSha256' | 'revision' | 'sections'> & {
+  feishu: { docToken: string };
+  doc: { docToken: string };
+};
+
+// The status callout can advance the document revision. Feishu can also
+// normalize Markdown, so compare the ordered remote sections in that case.
+export function matchesFeishuWrite(
+  write: DraftReceipt,
+  read: DraftReceipt & Pick<FeishuRequirementDocResponse, 'markdown'>,
+): boolean {
+  const token = write.feishu.docToken;
+  if (!token || write.doc.docToken !== token || read.feishu.docToken !== token || read.doc.docToken !== token ||
+      !read.markdown.trim() || !read.contentSha256 || read.revision === null ||
+      (write.revision !== null && read.revision < write.revision)) return false;
+  if (write.contentSha256 === read.contentSha256) return true;
+  return write.sections.length > 0 && write.sections.length === read.sections.length &&
+    write.sections.every(({ heading, level, fp }, i) => {
+      const section = read.sections[i];
+      return Boolean(fp && section?.fp === fp && section.heading === heading && section.level === level);
+    });
+}
 
 export function sectionsFromMarkdown(markdown: string): RequirementSection[] {
   return Object.entries(requirementSectionTexts(markdown)).flatMap(([id, section]) => {

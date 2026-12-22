@@ -1288,6 +1288,13 @@ test('saves Intake drafts, retries a Feishu write, and sends a design run for co
   }));
 
   const writes: string[] = [];
+  const readbacks = new Map<string, object>();
+  await page.route((url) => url.pathname.startsWith(`${projectPath}/requirements/`)
+    && url.pathname.endsWith('/feishu/doc'), async (route) => {
+    const doc = readbacks.get(new URL(route.request().url()).pathname);
+    if (!doc) return route.fallback();
+    await route.fulfill({ json: doc });
+  });
   await page.route((url) => url.pathname.startsWith(`${projectPath}/requirements/`)
     && url.pathname.endsWith('/feishu/write'), async (route) => {
     const requirementPath = new URL(route.request().url()).pathname.slice(0, -'/feishu/write'.length);
@@ -1295,7 +1302,7 @@ test('saves Intake drafts, retries a Feishu write, and sends a design run for co
     expect(route.request().postDataJSON()).toEqual({ fromDraft: true });
     const status = await page.request.get(requirementPath);
     expect(status.ok(), await status.text()).toBeTruthy();
-    const { title, contentSha256 } = await status.json() as RequirementsStatusResponse;
+    const { title, contentSha256, draftContent } = await status.json() as RequirementsStatusResponse;
     expect(contentSha256).toMatch(/^[a-f0-9]{64}$/u);
     if (writes.length === 1) {
       await route.fulfill({ status: 503, json: { error: { code: 'FEISHU_UNAVAILABLE', message: '飞书暂不可用' } } });
@@ -1308,6 +1315,10 @@ test('saves Intake drafts, retries a Feishu write, and sends a design run for co
     });
     expect(updated.ok(), await updated.text()).toBeTruthy();
     const feishu = { docToken, title, url, nodeToken: docToken, spaceId: target.spaceId, versions: [] };
+    readbacks.set(requirementPath + '/feishu/doc', {
+      feishu, doc: { ...feishu, hasChild: false, revision: 2 }, revision: 2,
+      sections: [], contentSha256, markdown: draftContent || '# ' + title,
+    });
     await route.fulfill({ json: {
       created: true, feishu, doc: { ...feishu, hasChild: false, revision: 1 }, revision: 1,
       partial: false, sections: [], outcomes: [], conflicts: [], warnings: [], statusBlockId: 'draft-status', contentSha256, error: null,
@@ -1335,6 +1346,7 @@ test('saves Intake drafts, retries a Feishu write, and sends a design run for co
   await page.getByRole('button', { name: '同步草稿到飞书' }).click();
   const openFeishu = page.getByRole('link', { name: '在飞书中打开' });
   await expect(openFeishu).toHaveAttribute('href', 'https://example.com/wiki/doc-2', { timeout: T.long });
+  await expect(page.getByText('已同步并核对飞书修订 2', { exact: true }).first()).toBeVisible();
   expect(writes).toHaveLength(2);
   expect(writes[0]).toBe(writes[1]);
   await page.reload();

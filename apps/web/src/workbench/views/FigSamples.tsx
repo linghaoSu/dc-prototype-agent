@@ -81,7 +81,7 @@ export function SampleDecision({ page, names }: { page: FigSamplePage; names: Ma
       {page.blockers.length > 0 ? (
         <p className="fs-sample-gap">待补充 · {page.blockers.join('、')}</p>
       ) : (
-        !page.selections.length && <p>只供参考，尚未绑定具体实例。</p>
+        !page.selections.length && <p>只供参考，尚未绑定具体实例。请核对页面标题、列表样例行、字段与操作规则。</p>
       )}
     </>
   );
@@ -90,6 +90,7 @@ export function SampleDecision({ page, names }: { page: FigSamplePage; names: Ma
 export function FigSamples({ url, headers, source, digest, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [report, setReport] = useState<FigSampleReport>();
+  const [attempt, retry] = useState(0);
   const [error, fail] = useState('');
   const [index, select] = useState(0);
   const [query, search] = useState('');
@@ -100,8 +101,15 @@ export function FigSamples({ url, headers, source, digest, onClose }: Props) {
   useEffect(() => {
     const node = dialog.current!;
     node.showModal();
+    setReport(undefined);
+    select(0);
+    fail('');
     const controller = new AbortController();
     const { signal } = controller;
+    const timer = setTimeout(() => {
+      controller.abort();
+      fail('样板核对超时。可以重新读取，现有设计将保留。');
+    }, 90_000);
     void (async () => {
       try {
         const r = await fetch(url + '/samples?source=' + source, {
@@ -111,16 +119,20 @@ export function FigSamples({ url, headers, source, digest, onClose }: Props) {
         });
         const data = await r.json();
         if (!r.ok) throw Error(data.error?.message || '无法读取样板');
+        if (!data.pages?.length) throw Error('未识别到业务页面，请检查需求标题和页面内容。');
         if (!signal.aborted) setReport(data);
       } catch (err) {
         if (!signal.aborted) fail(err instanceof Error ? err.message : '读取样板失败');
+      } finally {
+        clearTimeout(timer);
       }
     })();
     return () => {
+      clearTimeout(timer);
       controller.abort();
       node.close();
     };
-  }, [url, source]);
+  }, [url, source, digest, attempt]);
   const page = report?.pages[index];
   const names = new Map(report?.samples.map((s) => [s.board, s.sourceName]));
   const items = all
@@ -159,7 +171,7 @@ export function FigSamples({ url, headers, source, digest, onClose }: Props) {
       {bars ? (
         <ToolbarSamples url={url} headers={headers} sourceDigest={report?.sourceDigest} />
       ) : error ? (
-        <p role="alert">{error}</p>
+        <p role="alert">{error} <button type="button" onClick={() => retry(n => n + 1)}>重新核对</button></p>
       ) : !page || !report ? (
         <p role="status">正在核对原始 Sketch 画板和组件…</p>
       ) : (

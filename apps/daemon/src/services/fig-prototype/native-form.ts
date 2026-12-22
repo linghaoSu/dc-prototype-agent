@@ -120,8 +120,26 @@ export function formProjection(
       choice('2',1,'全部重试');
     }
     if(at('0.2.4').node.visible)action('0.2.4','关闭','cancel-icon');
+    if (element.hints?.recordRole === 'confirm') {
+      const body = slot('0.3');
+      const example = element.hints.recordExample;
+      add('record-prompt', body, {
+        kind: 'text', name: body.node.text,
+        ...(typeof example === 'string' ? { hints: { recordExample: example } } : {}),
+      });
+      for (const [index, key, type] of [[0, 'cancel', 'ghost'], [1, 'confirm', 'primary']] as const) {
+        const path = '0.1.2.' + index;
+        const caption = slot(path + '.0');
+        add(key, at(path), {
+          kind: 'button', name: caption.node.text, designKey: 'core/button',
+          ...(key === 'confirm' ? { command: 'confirmStatus' } : {}),
+          hints: { type },
+        }, caption);
+      }
+      return fields;
+    }
     action('0.1.2.0','取消','cancel');
-    action('0.1.2.1',element.hints?.recordRole?slot('0.1.2.1.0').node.text:retry?'确认重新执行':'确认暂停更新','confirm');
+    action('0.1.2.1',retry?'确认重新执行':'确认暂停更新','confirm');
     return fields;
   }
   if(kind==='SyncDialog'){

@@ -150,7 +150,7 @@ export function useWorkbenchFig(input: {
   context?: WorkspaceCollabContext | null;
   hash?: string;
   currentBaseline?: boolean;
-  syncRevision?: number;
+  verifiedSource?: FigSource | undefined;
   item: RequirementItem;
   ready: boolean;
   draft: boolean;
@@ -265,9 +265,9 @@ export function useWorkbenchFig(input: {
   const attempt = reloadCount?.key === key ? reloadCount.attempt : 0;
   const [live, setLive] = useState<{ id: string; source?: FigSource; error?: string }>();
   const hasDraft = !!item.draftSections.length;
-  const readSource = Boolean(url && draft && data?.linked && ((!source && !hasDraft) || attempt ||
-    (input.syncRevision && reloadCount?.key !== key)));
-  const sourceId = JSON.stringify([key, item.feishuDocToken, item.contentSha256, input.syncRevision, attempt]);
+  const verified = draft && !attempt ? input.verifiedSource : undefined;
+  const readSource = Boolean(url && draft && data?.linked && !verified && ((!source && !hasDraft) || attempt));
+  const sourceId = JSON.stringify([key, item.feishuDocToken, item.contentSha256, input.verifiedSource?.digest, attempt]);
   useEffect(() => {
     if (!readSource) return;
     const controller = new AbortController();
@@ -284,7 +284,8 @@ export function useWorkbenchFig(input: {
     })();
     return () => controller.abort();
   }, [readSource, url, sourceId, headers]);
-  const linked = readSource && live?.id === sourceId ? live : undefined;
+  const linked = verified ? { id: sourceId, source: verified, error: undefined }
+    : readSource && live?.id === sourceId ? live : undefined;
   const visible = linked?.source ?? (!hasDraft ? source : undefined);
   const digest = !draft ? hash : visible?.digest ?? item.contentSha256 ?? undefined;
   const stale = Boolean(draft && source && digest && digest !== source.digest);

@@ -58,16 +58,7 @@ function screenFor(
     view,
     key: fieldKey(0),
     ...(status ? { status: key(status) } : {}),
-    ...(plan.transition
-      ? {
-          transition: {
-            from: plan.transition.from,
-            to: plan.transition.to,
-            ...(plan.transition.success ? { success: plan.transition.success } : {}),
-            ...(plan.transition.repeat ? { repeat: plan.transition.repeat } : {}),
-          },
-        }
-      : {}),
+    ...(plan.transition ? { transition: plan.transition } : {}),
     ...(view === 'list'
       ? {
           ...(plan.search ? { search: key(plan.search) } : {}),
@@ -127,6 +118,8 @@ function screenFor(
   }
   if (view === 'confirm') {
     const action = plan.transition!;
+    const example = plan.rows.find((row) => row[plan.columns.indexOf(status!)] === action.from) ?? plan.rows[0]!;
+    const context = action.context?.map((key) => example[Number(key.slice('field'.length))] || '—').join(' · ');
     const mask = put('对话框遮罩', 'mask', { interactionState: 'confirm', section: 'TaskBackdrop' });
     if (mask.x || mask.y || mask.height !== screen.height || mask.width !== screen.width)
       throw Error('遮罩与确认框画板不匹配');
@@ -135,6 +128,8 @@ function screenFor(
       'confirm',
       {
         caption: action.action,
+        ...(action.confirm ? { confirm: action.confirm } : {}),
+        ...(context ? { recordExample: context } : {}),
         from: action.from,
         to: action.to,
         section: 'ConfirmDialog',

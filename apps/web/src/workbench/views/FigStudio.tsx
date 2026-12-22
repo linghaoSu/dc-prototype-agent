@@ -897,7 +897,7 @@ function Studio({
                         <NativeSymbolPreview element={preview ? playback.cardFor(e) : e}
                           actionDisabled={e.hints?.overlay || e.hints?.serviceMenu ? playback.menuDisabled :
                             playback.disabled(e) ? (_, action) => action === 'activate' : undefined}
-                          playback={preview&&!comments ? {states:playback.cardStates(e),value:playback.value,visible:playback.slotVisible,label:playback.controlLabel,locked:playback.locked,pressed:playback.pressed,options:playback.options,change:(field,value)=>{
+                          playback={preview&&!comments ? {errors:playback.recordErrors,states:playback.cardStates(e),value:playback.value,visible:playback.slotVisible,label:playback.controlLabel,locked:playback.locked,pressed:playback.pressed,options:playback.options,change:(field,value)=>{
   if(field.action==='filter'||field.hints?.pageSize) playback.resetPage();
   setValues(prev=>({...prev,[field.id]:value}));
 },play,page:playback.page}:undefined}
@@ -1023,8 +1023,8 @@ function Studio({
             {Math.round(scale * 100)}%<button onClick={() => setZoom(Math.min(3, scale + 0.1))}>＋</button>
             <button onClick={() => setZoom(0)}>适配</button>
             {compact&&<a title="独立预览" aria-label="独立预览" href={readOnly?reviewUrl.href:reviewUrl.href.replace(/&figReview=\d+/, '')} target="_blank" rel="noopener">↗</a>}
-            {notice || (preview && playback.taskFormNotice) ||
-              (preview && playback.templateReadonly ? '只读 · 请从列表选择工作空间模板后编辑' : '')}
+            <span role="status">{notice || (preview && playback.taskFormNotice) ||
+              (preview && playback.templateReadonly ? '只读 · 请从列表选择工作空间模板后编辑' : '')}</span>
             {doc.conflicts.length > 0 && (
               <span title={doc.conflicts.join(', ')}>{doc.conflicts.length} 个图层待核对</span>
             )}

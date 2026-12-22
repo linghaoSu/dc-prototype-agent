@@ -114,23 +114,42 @@ export function fillRecord(graph: SceneGraph, root: SceneNode, e: FigElement, ch
       const items = cells(row);
       return { row, items, indicator: items.find(dot) };
     });
-    // Retain the source's status variants. Each row is used at most once.
+    // Rows are finite, their nested Symbol masters are reusable. Resolve
+    // the mapping before overriding any labels or consuming any rows.
+    const indicators = slots.flatMap(({ indicator }) => {
+      const icon = indicator && dot(indicator);
+      if (!indicator || !icon) return [];
+      let master = graph.getNode(icon.componentId ?? '');
+      for (let depth = 0; master?.type === 'INSTANCE' && depth < 12; depth++)
+        master = graph.getNode(master.componentId ?? '');
+      if (master?.type !== 'COMPONENT' || !master.name.includes('status-dot'))
+        throw Error('表格状态缺少原始状态 Symbol');
+      return [{ indicator, icon, master, value: label(indicator).text }];
+    });
+    const variants = new Map<string, (typeof indicators)[number]>();
+    for (const row of records) {
+      const value = row[status];
+      if (!value || variants.has(value)) continue;
+      const tone = /^(?:已撤|已取消|已停|关闭|过期|暂停)/.test(value) ? 'grey'
+        : /失败|错误|异常|不可用/.test(value) ? 'red'
+        : /^已|成功|可用|正常/.test(value) ? 'green' : 'yellow';
+      const source = indicators.find((item) => item.value === value) ??
+        indicators.find((item) => item.master.name.endsWith('_' + tone));
+      if (!source) throw Error('表格缺少与「' + value + '」匹配的原始状态变体');
+      variants.set(value, source);
+    }
     for (const [i, values] of records.entries()) {
-      const value = values[status] ?? '';
-      const variant = /^已(?:撤|取消|停)|关闭|过期/.test(value)
-        ? 'grey'
-        : /^已|成功|可用|正常/.test(value)
-          ? 'green'
-          : '';
-      const idx = slots.findIndex(
-        (s) =>
-          s.indicator &&
-          (label(s.indicator).text === value ||
-            (variant
-              ? all(s.indicator).some((n) => n.name === 'status-' + variant)
-              : /进行中/.test(label(s.indicator).text))),
-      );
-      const { row, items, indicator } = slots.splice(Math.max(idx, 0), 1)[0]!;
+      const variant = variants.get(values[status] ?? '');
+      const { row, items, indicator } = slots.shift()!;
+      if (variant) {
+        const target = indicators.find((item) => item.indicator === indicator);
+        if (!target) throw Error('原稿缺少可用的表格状态位');
+        if (target.master.id !== variant.master.id) {
+          graph.swapInstanceComponent(target.icon.id, variant.master.id);
+          if (graph.getNode(target.icon.id)?.componentId !== variant.master.id)
+            throw Error('表格状态变体切换失败');
+        }
+      }
       change(row, { y: start + i * row.height });
       for (const item of children(row)) if (item.name.startsWith('Action Icon /')) omit(item);
       const pool = items.filter((c) => c !== indicator);
@@ -197,9 +216,11 @@ export function fillRecord(graph: SceneGraph, root: SceneNode, e: FigElement, ch
     }
   } else if (role === 'confirm') {
     text(label(root, 'Title'), String(hints.caption));
+    const caption = String(hints.caption).replace(/^确认/, '');
+    const example = hints.recordExample ? '「' + hints.recordExample + '」' : '';
     text(
       label(root, 'text-detail'),
-      '确认' + hints.caption + '？状态将从「' + hints.from + '」变为「' + hints.to + '」。',
+      '确认' + caption + example + '？状态将从「' + hints.from + '」变为「' + hints.to + '」。',
     );
   }
 }
@@ -279,6 +300,7 @@ export function recordProjection(
       },
       caption,
     );
+    projection.mark('trigger', button);
     return fields;
   }
   return undefined;

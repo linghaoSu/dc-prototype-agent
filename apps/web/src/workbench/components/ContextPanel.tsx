@@ -693,7 +693,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                     : undefined);
                 const hasReceipt =
                   msg.role === 'assistant' &&
-                  Boolean(msg.checkpointId || effectiveChangeSummary || msg.prototypeSynced);
+                  Boolean(msg.checkpointId || effectiveChangeSummary || msg.prototypeSynced || msg.feishuReceipt);
 
                 return (
                   <article
@@ -714,6 +714,11 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                       const split = splitThinkingBlocks(parsedForm ? parsedForm.beforeText : cleaned);
                       const thinkingText = msg.thinking || split.thinking;
                       const steps = msg.agentSteps ?? [];
+                      const body = (split.body || (!parsedForm && cleaned)) && (
+                        <div className="wb-chat-msg-text">
+                          <DocumentMarkdownBody content={split.body || cleaned} sectionId={`chat-${msg.id}`} />
+                        </div>
+                      );
                       return (
                         <>
                           {thinkingText && (
@@ -746,14 +751,9 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                               </div>
                             </details>
                           )}
-                          {(split.body || (!parsedForm && cleaned)) && (
-                            <div className="wb-chat-msg-text">
-                              <DocumentMarkdownBody
-                                content={split.body || cleaned}
-                                sectionId={`chat-${msg.id}`}
-                              />
-                            </div>
-                          )}
+                          {body && msg.feishuReceipt && !parsedForm && /飞书|feishu/i.test(cleaned)
+                            ? <details><summary>{locale === 'en' ? 'Discussion before sync' : '同步前的研讨记录'}</summary>{body}</details>
+                            : body}
                           {parsedForm && (
                             <QuestionFormCard
                               questions={parsedForm.questions}
@@ -791,7 +791,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                       <div className="wb-exec-receipt" data-checkpoint-id={msg.checkpointId}>
                         <div className="wb-exec-receipt-info">
                           <span className="wb-exec-receipt-status">
-                            {msg.feishuSynced === false
+                            {msg.feishuReceipt ?? (msg.feishuSynced === false
                               ? locale === 'en'
                                 ? 'Saved to local draft (Feishu not synced)'
                                 : '仅更新本地草稿（未同步飞书）'
@@ -801,7 +801,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({
                                   : '直接写入飞书草稿'
                                 : locale === 'en'
                                   ? 'Written to Feishu draft & prototype synced'
-                                  : '直接写入飞书草稿并同步原型'}
+                                  : '直接写入飞书草稿并同步原型')}
                           </span>
                           {effectiveChangeSummary && (
                             <span className="wb-exec-receipt-diff">

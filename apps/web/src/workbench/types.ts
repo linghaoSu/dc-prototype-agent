@@ -332,6 +332,7 @@ export interface AiChatMessage {
   /** Reopened daemon revision. Exists only after a successful FIG write. */
   figRevision?: number;
   feishuSynced?: boolean;
+  feishuReceipt?: string;
   prototypeSynced?: boolean;
   implicitMemoryNote?: string;
 }

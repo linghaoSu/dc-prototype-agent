@@ -1,5 +1,7 @@
 // Compile explicit data and behavior from the requirement. This stage has
 // no access to the Sketch catalogue. Unknown values stay unresolved.
+import type { FigRecordFlow } from '@open-design/contracts';
+
 type Section = { name: string; body: string };
 export interface RecordInput {
   key: string;
@@ -26,7 +28,7 @@ export interface RecordPlan {
   empty: boolean;
   defaults: Record<string, string>;
   submit?: string;
-  transition?: { action: string; from: string; to: string; success?: string; repeat?: string };
+  transition?: NonNullable<FigRecordFlow['transition']> & { action: string };
   issues: string[];
 }
 export function sections(markdown: string) {
@@ -49,14 +51,19 @@ const cleanHeading = (s: string) =>
     .replace(/\*\*/g, '')
     .replace(/^(?:\d+(?:\.\d+)*[.、 ]+|[一二三四五六七八九十]+、)\s*/, '')
     .trim();
-function recordSections(markdown: string) {
+export function recordSections(markdown: string) {
   const intro = [markdown.split(/^##[ \t]+/m)[0]!];
   const pages: Section[] = [];
   for (const section of sections(markdown)) {
     const name = cleanHeading(section.name);
     if (checksHeading.test(name)) continue;
-    const body = section.body
-      .split(/^#{3,6}[ \t]+(?:\d+[.、 ]+)?验收(?:条件|标准|用例|场景|规则|清单)/m)[0]!
+    // Feishu may serialize a check heading as a bold paragraph. Strip this
+    // subsection from layout discovery only, regardless of its markup.
+    const lines = section.body.split(/\r?\n/);
+    const checks = lines.findIndex((line) =>
+      checksHeading.test(cleanHeading(line.trim().replace(/^#{3,6}\s+/, ''))),
+    );
+    const body = lines.slice(0, checks < 0 ? undefined : checks).join('\n')
       .replace(/\*\*/g, '')
       .replace(/`([^`\n]+)`/g, '$1');
     if (contextHeading.test(name) && !tabular({ name, body })) intro.push(body);
@@ -71,7 +78,12 @@ function tabular(section: Section) {
       .replace(/^\||\|$/g, '')
       .split('|')
       .map((s) => s.trim().replace(/\*\*/g, ''));
-  const divider = lines.findIndex((s) => s.includes('|') && split(s).every((c) => /^:?-+:?$/.test(c)));
+  const divider = lines.findIndex((s, i) => {
+    if (!i || !s.includes('|') || !split(s).every((c) => /^:?-+:?$/.test(c))) return false;
+    const headers = split(lines[i - 1]!);
+    return !(headers.some((c) => /^(?:预期(?:结果|行为)?|期望结果|验收标准)$/.test(c)) &&
+      headers.some((c) => /^(?:用例|场景|操作|操作步骤|前置条件)$/.test(c)));
+  });
   if (divider <= 0) return;
   const columns = split(lines[divider - 1]!);
   const rows: string[][] = [];
@@ -105,6 +117,48 @@ const inputLines = (section: Section) =>
           ]
         : [];
     });
+
+// A rule can address several named columns, then qualify each one in
+// separate clauses. Only infer controls from explicit field evidence.
+function formFields(section: Section, columns: string[]) {
+  const declarations = inputLines(section).filter(({ label }) =>
+    columns.includes(label) || (!columns.some((c) => label.includes(c)) && !/点击|提交|校验|提示|去除/.test(label)),
+  );
+  const rules = section.body.replace(/[「」“”【】"]/g, '').split(/\r?\n/);
+  const result: typeof declarations = [];
+  const names = [...columns].sort((a, b) => b.length - a.length);
+  for (const label of columns) {
+    if (!label) continue;
+    const explicit = declarations.filter((d) => d.label === label);
+    const evidence: string[] = [];
+    let required = false;
+    let choice = false;
+    for (const line of rules) {
+      if (!line.includes(label) || line.includes('|')) continue;
+      let previous = false;
+      for (const part of line.split(/[。；;，,]/)) {
+        const clause = part.trim();
+        const pos = clause.indexOf(label);
+        const direct = pos >= 0 && !names.some((other) =>
+          other !== label && other.includes(label) && clause.includes(other));
+        const group = direct && /(?:和|与|及|、)/.test(clause);
+        const follows: boolean = previous && /^(?:按|去(?:除|掉)后|若|如|为空|均|必|最多|不超过|不能|不可|需|重[复名])/.test(clause);
+        if (direct || follows) {
+          const tail = direct ? clause.slice(pos + label.length) : clause;
+          const fieldRule = group ? clause : tail;
+          if (/必填|必选|不能为空|不得为空|不可为空/.test(fieldRule)) required = true;
+          if (/必选/.test(fieldRule)) choice = true;
+          if (/最多|不超过|上限|唯一|重名|查重|不能重复|不可重复|禁止重复/.test(tail))
+            evidence.push(tail);
+        }
+        previous = direct || (follows && !/必填|必选/.test(clause));
+      }
+    }
+    if (!explicit.length && required) explicit.push({ label, required, choice, text: '' });
+    for (const item of explicit) result.push({ ...item, text: [item.text, ...evidence].join('，') });
+  }
+  return [...result, ...declarations.filter((d) => !columns.includes(d.label))];
+}
 const clicked = (s: string) =>
   Array.from(s.matchAll(/(?:点击|单击|选择|按下)\s*[「“【"]([^」”】"\n]{1,32})[」”】"]/g), (m) => m[1]!);
 function choices(text: string) {
@@ -127,15 +181,17 @@ export function recordPlan(markdown: string): RecordPlan | undefined {
   const lists = pages.filter(
     (p) => tabular(p) && /搜索|筛选|查看详情|进入详情|列表|查询/.test(p.name + p.body),
   );
-  const forms = pages.filter((p) => inputLines(p).length);
-  if (lists.length !== 1 || forms.length > 1 || pages.length > 3) return;
+  if (lists.length !== 1 || pages.length > 3) return;
+  const { columns, rows } = tabular(lists[0]!)!;
+  const forms = pages.filter((p) => p !== lists[0] && !/详情|明细/.test(p.name) &&
+    (inputLines(p).length || (/必填|必选|不能为空/.test(p.body) && /提交|保存/.test(p.body))));
+  if (forms.length > 1) return;
   const list = lists[0]!,
     create = forms[0];
   const detail = pages.find((p) => p !== list && p !== create && /详情|明细|展示所选/.test(p.name + p.body));
   if (create === list || pages.some((p) => p !== list && p !== create && p !== detail)) return;
   // A schema/acceptance table alone does not establish a navigable collection.
   if (!/点击|搜索|筛选/.test(list.body) || (!create && !detail && !/搜索|筛选/.test(list.body))) return;
-  const { columns, rows } = tabular(list)!;
   const issues: string[] = [];
   if (
     columns.length < 2 ||
@@ -154,7 +210,7 @@ export function recordPlan(markdown: string): RecordPlan | undefined {
   const navigation =
     /左侧导航(?:包含|显示|为|入口为|[：:])?\s*[「“【"]([^」”】"\n]+)[」”】"]/.exec(shell)?.[1] ??
     list.name.replace(/列表$/, '');
-  const product = /^#\s+(.+)$/m.exec(intro)?.[1]?.trim() ?? navigation;
+  const product = Array.from(intro.matchAll(/^#[ \t]+(.+)$/gm), (m) => cleanHeading(m[1]!)).at(-1) ?? navigation;
   const labels = [...columns];
   const controls = list.body.replace(/[「」“”【】"]/g, '');
   const search = columns.find(
@@ -191,11 +247,11 @@ export function recordPlan(markdown: string): RecordPlan | undefined {
     issues.push('请先核验带管理员入口的整栏导航');
   if (/批量(?:选|操作|删除)|拖拽|树形表格|可编辑表格|合并单元格/.test(list.body))
     issues.push('标准表格不支持此处的复杂行操作');
-  const fields = (create ? inputLines(create) : []).map(({ label, text, choice, required }) => {
+  const fields = (create ? formFields(create, columns) : []).map(({ label, text, choice, required }) => {
     if (!labels.includes(label)) labels.push(label);
     const key = fieldKey(labels.indexOf(label));
     const limit = Number(/(?:最多|不超过|上限为?)\s*(\d+)/.exec(text)?.[1]);
-    const unique = /重名|唯一|(?:禁止|不能|不可)重复/.test(text);
+    const unique = /重名|唯一|查重|(?:禁止|不能|不可)重复/.test(text);
     const options = choices(text);
     const value = /默认(?:选择|为)?\s*([^，。；\n]+)/
       .exec(text)?.[1]
@@ -241,7 +297,13 @@ export function recordPlan(markdown: string): RecordPlan | undefined {
   }
   let transition: RecordPlan['transition'];
   if (detail && /二次确认|再次确认|弹出确认/.test(detail.body)) {
-    const action = clicked(detail.body).find((l) => !['返回', '取消', '确认', '确定'].includes(l));
+    const [entry, ...rest] = detail.body.split(/二次确认|再次确认|弹出确认/);
+    const trigger = /(?:显示|展示|提供|出现)\s*[「“【"]([^」”】"\n]{1,32})[」”】"]\s*(?:按钮|入口|操作)/.exec(entry!)?.[1];
+    const action = trigger ?? clicked(entry!).find((l) => !['返回', '取消', '确认', '确定'].includes(l));
+    const dialog = rest.join(' ');
+    const confirm = clicked(dialog).find((l) => !['返回', '取消', '关闭', action].includes(l));
+    const prompt = dialog.split(/[。；\n]/).find((s) => /提示|展示|显示|包含/.test(s) && columns.some((c) => s.includes(c)));
+    const context = columns.flatMap((c, i) => prompt?.includes(c) ? [fieldKey(i)] : []);
     const allowed = detail.body
       .split(/[。；\n]/)
       .find((s) => /只允许|仅限|仅允许|仅(?:当|在|有|对)|仅[「“【]/.test(s));
@@ -255,12 +317,15 @@ export function recordPlan(markdown: string): RecordPlan | undefined {
       const success =
         /(?:确认成功|操作成功|成功后?|成功时)\s*[，,]?\s*(?:显示|提示|提示为)\s*[「“【]([^」”】\n]{1,80})[」”】]/.exec(
           detail.body,
-        )?.[1];
+        )?.[1] ?? /(?:变为|更改为|改为|更新为)[^。；\n]{0,40}?(?:显示|提示)\s*[「“【"]([^」”】"\n]{1,80})[」”】"]/.exec(dialog)?.[1];
       const repeat = /重复(?:提交|操作)[^。；\n]{0,12}提示\s*[「“【]([^」”】\n]{1,80})[」”】]/.exec(
         detail.body,
       )?.[1];
       transition = {
         action,
+        ...(confirm ? { confirm } : {}),
+        ...(context.length ? { context } : {}),
+        ...(/隐藏|不再显示|仅(?:当|在)|仅显示/.test(detail.body) ? { hideWhenUnavailable: true } : {}),
         from: from[0]!,
         to,
         ...(success ? { success } : {}),

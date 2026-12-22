@@ -235,7 +235,18 @@ export interface FigRecordFlow {
   search?: string;
   filters?: string[];
   defaults?: Record<string, string>;
-  transition?: { from: string; to: string; success?: string; repeat?: string };
+  transition?: {
+    from: string;
+    to: string;
+    /** Initial labels. Playback takes the edited captions from the actual button slots. */
+    action?: string;
+    confirm?: string;
+    /** Ordered field keys, resolved against the selected row when the dialog opens. */
+    context?: string[];
+    hideWhenUnavailable?: boolean;
+    success?: string;
+    repeat?: string;
+  };
 }
 export interface FigScreen {
   background?: string;

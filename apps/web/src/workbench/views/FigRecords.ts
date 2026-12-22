@@ -8,29 +8,40 @@ export function formRecord(
   records: Row[],
   fields: FigElement[],
   value: (field: FigElement) => string,
-): { record: Row } | { error: string } {
+): { record: Row } | { error: string; errors?: Record<string, string> } {
   const record: Row = { ...flow.defaults };
+  const errors: Record<string, string> = Object.create(null);
   for (const field of fields) {
     const key = field.dataKey;
     if (!field.hints?.recordField || !key) continue;
     const next = value(field).trim();
-    if (!next && field.required) {
-      return { error: (field.kind === 'select' ? '请选择' : '请填写') + field.name };
-    }
-    if (field.options && next && !field.options.includes(next)) {
-      return { error: '请重新选择' + field.name };
-    }
     const limit = field.hints.maxLength;
-    if (typeof limit === 'number' && [...next].length > limit) {
-      return { error: field.name + '最多 ' + limit + ' 个字符' };
-    }
-    if (next && (key === flow.key || field.hints.unique) && records.some((r) => r[key]?.trim() === next)) {
-      return { error: field.name + '已存在，请使用其他名称' };
-    }
+    if (!next && field.required)
+      errors[field.id] = (field.kind === 'select' ? '请选择' : '请填写') + field.name;
+    else if (field.options && next && !field.options.includes(next))
+      errors[field.id] = '请重新选择' + field.name;
+    else if (typeof limit === 'number' && [...next].length > limit)
+      errors[field.id] = field.name + '最多 ' + limit + ' 个字符';
+    else if (next && (key === flow.key || field.hints.unique) && records.some((r) => r[key]?.trim() === next))
+      errors[field.id] = field.name + '已存在';
     record[key] = next;
   }
+  const first = Object.values(errors)[0];
+  if (first) return { error: first, errors };
   if (!record[flow.key]) return { error: '请填写首列对应的必填字段' };
   return { record };
+}
+
+// Substitute the live selection in the saved text slot, keeping any
+// surrounding copy the designer has edited on the confirmation frame.
+export function recordPrompt(flow: FigRecordFlow, field: FigElement, record: Row) {
+  const keys = flow.transition?.context;
+  if (!keys?.length) return field.text;
+  const current = keys.map((key) => record[key] || '—').join(' · ');
+  const example = field.hints?.recordExample;
+  return typeof example === 'string' && example && field.text.includes(example)
+    ? field.text.replace(example, () => current)
+    : field.text + ' ' + current;
 }
 
 export function canTransition(flow: FigRecordFlow, selected: Row | undefined): boolean {

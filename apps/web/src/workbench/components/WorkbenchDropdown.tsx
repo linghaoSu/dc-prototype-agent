@@ -17,7 +17,7 @@ export interface WorkbenchDropdownProps {
   className?: string;
   size?: 'sm' | 'md';
   align?: 'left' | 'right' | 'auto';
-  triggerProps?: Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, 'style' | 'aria-required'> & {
+  triggerProps?: Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, 'style' | 'aria-required' | 'aria-invalid' | 'aria-describedby'> & {
     'data-layer'?: string;
   };
   disabled?: boolean;

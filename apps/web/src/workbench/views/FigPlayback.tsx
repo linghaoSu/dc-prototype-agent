@@ -189,6 +189,8 @@ export function useFigPlayback(
   const [resource, setResource] = useState('Pod');
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
+  const [validateRecord, setValidateRecord] = useState(false);
+  useEffect(() => { setValidateRecord(false); }, [screen?.id, revision]);
   useEffect(() => {
     const cacheKey = session.req + '/' + revision;
     const saved = {...session.memory?.get(cacheKey)};
@@ -571,6 +573,7 @@ export function useFigPlayback(
   const presets = presetCards(templates, workspace, incoming, advanced.部署模板,
     Object.fromEntries(elements.filter(f=>f.action==='filter').map(f=>[f.name,value(f).trim()])));
   function slotVisible(e:FigElement){
+    if (e.command === 'changeStatus' && flow?.transition?.hideWhenUnavailable) return canChange;
     if(selectedService&&services&&service!==initialRows.get(services.id)?.[0] && (e.hints?.optionalCapability||e.name==='增强能力'))return !!service?.增强能力;
     if(typeof e.hints?.topologyIndex==='number' && selectedService && !topology[e.hints.topologyIndex])return false;
     if (typeof e.hints?.monitorIndex === 'number') {
@@ -779,7 +782,8 @@ export function useFigPlayback(
       if (e.action === 'submit' && screen.scene.records.view === 'create') {
         const result = formRecord(flow, recordRows, fields, value);
         if ('error' in result) {
-          message(result.error);
+          setValidateRecord(true);
+          message(result.errors ? '' : result.error);
           return true;
         }
         setTables({ ...tables, [listPage.id]: [result.record, ...recordRows] });
@@ -1393,7 +1397,7 @@ export function useFigPlayback(
     open(undefined);
   }
   const dialog = interactive&&kind ? <FigInteraction key={interactive.id}
-    frame={interactive} record={row} name={key} changed={changed} retryNotice={kind === 'retry' ? serviceNotice : ''}
+    frame={interactive} record={kind === 'changeStatus' ? focused ?? {} : row} name={key} changed={changed} retryNotice={kind === 'retry' ? serviceNotice : ''}
     yamlText={previewYaml ? (elements.some(e=>e.operation==='update')
       ? '# 当前配置\n'+(row.YAML ?? stringify(row))+'\n---\n# 目标配置\n'+stringify(form)
       : stringify(form)) : undefined}
@@ -1751,6 +1755,11 @@ export function useFigPlayback(
     page:{data:visibleRows,total:items.length,pageSize,currentPage:Math.floor(offset/pageSize)+1,pageCount,
       ...(emptyBody ? {empty:emptyBody} : {})},
     markerFill,
+    recordErrors: (() => {
+      if (!validateRecord || !flow || screen?.scene?.records?.view !== 'create') return;
+      const result = formRecord(flow, recordRows, fields, value);
+      return 'error' in result ? result.errors : undefined;
+    })(),
     previewElements,previewHeight,cardStates,top:menu.top,
     menuDisabled:(c?:FigCommand)=> !!c&&(menu.serviceMenu?(!service||blocked(c,service)):menu.index===undefined||!visibleRows[menu.index]||blocked(c,visibleRows[menu.index])),
     resetPage: () => {move(0);menu.close()},

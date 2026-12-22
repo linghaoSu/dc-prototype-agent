@@ -5,6 +5,7 @@ import type { Row } from './FigTasks';
 import { serviceYaml } from './FigServices';
 import { syncView } from './FigSync';
 import { FigYamlComparison } from './FigYamlComparison';
+import { recordPrompt } from './FigRecords';
 
 type Props = {
   frame: FigScreen;
@@ -126,6 +127,8 @@ export function FigInteraction({
     if (f.kind === 'input') return kind === 'delete' ? confirmation : search;
     if (/^resource-\d+-name$/.test(slot(f))) return resourceName(f.text);
     switch (slot(f)) {
+      case 'record-prompt':
+        return frame.scene?.records ? recordPrompt(frame.scene.records, f, record) : f.text;
       case 'resource-continuation':
         return resourceName(f.text);
       case 'dialog-heading':

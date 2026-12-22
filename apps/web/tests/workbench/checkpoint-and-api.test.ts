@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspaceCollabContext } from '@open-design/contracts';
 import { formatWorkbenchChatText } from '../../src/workbench/components/ContextPanel';
+import { matchesFeishuWrite } from '../../src/workbench/requirement-draft';
 
 import {
   FeishuWorkbenchError,
@@ -510,6 +511,26 @@ it('preserves an abort while reading a successful checkpoint response', async ()
   } finally {
     fetchMock.mockRestore();
   }
+});
+
+describe('Feishu draft verification', () => {
+  const doc = { docToken: 'requirement' };
+  const section = { heading: '列表', level: 2, key: 'list', headingBlockId: 'a', fp: 'content' };
+  const write = { revision: 7, feishu: doc, doc, contentSha256: 'draft', sections: [section] };
+  const read = { ...write, revision: 8, markdown: '## 列表' };
+
+  it('accepts the same body or a normalized document with unchanged remote sections', () => {
+    expect(matchesFeishuWrite(write, read)).toBe(true);
+    expect(matchesFeishuWrite(write, { ...read, contentSha256: 'normalized' })).toBe(true);
+  });
+
+  it('rejects a stale or different document even when the body matches', () => {
+    expect(matchesFeishuWrite(write, { ...read, revision: 6 })).toBe(false);
+    expect(matchesFeishuWrite(write, { ...read, doc: { docToken: 'other' } })).toBe(false);
+    expect(matchesFeishuWrite(write, { ...read, markdown: '' })).toBe(false);
+    expect(matchesFeishuWrite(write, { ...read, contentSha256: 'other', sections: [{ ...section, fp: 'new' }] })).toBe(false);
+    expect(matchesFeishuWrite({ ...write, sections: [] }, { ...read, contentSha256: 'other', sections: [] })).toBe(false);
+  });
 });
 
 describe('feishu-workbench provider: HTTP helpers & error handling', () => {

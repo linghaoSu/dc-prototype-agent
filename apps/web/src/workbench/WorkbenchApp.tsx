@@ -78,6 +78,7 @@ import { figProjectScreens, mapLivePin } from './project-prototypes';
 import { useWorkbenchFeishuComments } from './use-feishu-comments';
 import { sectionsFromMarkdown } from './requirement-draft';
 import { splitSectionIntoSubblocks } from './components/subblocks';
+import { useFeishuDraftSync } from './useFeishuDraftSync';
 import { useWorkbenchFig } from './views/useWorkbenchFig';
 import { runFigConversation, figTarget, figReference } from './views/fig-conversation';
 import { LiveWorkbenchDesignSystems } from './components/LiveWorkbenchSettings';
@@ -139,7 +140,6 @@ import {
   postRequirementComment,
   resolveRequirementComment,
   updateProjectFeishuTarget,
-  writeRequirementFeishuDoc,
 } from '../providers/feishu-workbench';
 import { fetchFeishuLinkStatus } from '../providers/feishu';
 import { useProjectFileEvents } from '../providers/project-events';
@@ -490,8 +490,6 @@ function WorkbenchSurface({
   const intakePending = useRef(false);
   const [intakeSaving, setIntakeSaving] = useState(false);
   const intakeGeneration = useRef<{ projectId: string; reqId: string; prompt: string; attachmentPaths: string[] } | null>(null);
-  const feishuDraftWritePending = useRef(false);
-  const [feishuDraftWriting, setFeishuDraftWriting] = useState(false);
   const [projectPlanRefresh, setProjectPlanRefresh] = useState(0);
   const [checkpointRefresh, setCheckpointRefresh] = useState(0);
   const [pinRefresh, setPinRefresh] = useState(0);
@@ -585,7 +583,6 @@ function WorkbenchSurface({
 
   const [reviewNote, setReviewNote] = useState('');
   const [directLock, setDirectLock] = useState<string>();
-  const [syncedDoc, setSyncedDoc] = useState<{ projectId: string; reqId: string; seq: number }>();
   const [mrReviewEnabled, setMrReviewEnabled] = useState(false);
   const [feishuWarning, setFeishuWarning] = useState<(FeishuWarningInfo & { projectId: string; reqId: string }) | null>(null);
   const [notices, setNotices] = useState<WorkbenchNotice[]>([]);
@@ -614,7 +611,8 @@ function WorkbenchSurface({
     unavailable: boolean;
   } | null>(null);
   const [linkedProjectAttempt, setLinkedProjectAttempt] = useState(0);
-  const [isSending, setIsSending] = useState(false);
+  const [sendingMode, setSendingMode] = useState<'author' | 'design'>();
+  const isSending = !!sendingMode;
   const [requirementDetail, setRequirementDetail] = useState<{
     item: RequirementItem;
     status: RequirementsStatusResponse;
@@ -699,9 +697,9 @@ function WorkbenchSurface({
     savePersistedWorkbenchState(currentSnapshot);
   }, [disablePersistence, currentSnapshot, skipRemoteHydration]);
 
-  const pushNotice = useCallback((tone: WorkbenchNotice['tone'], text: string) => {
-    const id = `notice_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-    setNotices((prev) => [{ id, tone, text }, ...prev].slice(0, 3));
+  const pushNotice = useCallback((tone: WorkbenchNotice['tone'], text: string, noticeId?: string) => {
+    const id = noticeId ?? `notice_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    setNotices((prev) => [{ id, tone, text }, ...prev.filter((row) => row.id !== id)].slice(0, 3));
   }, []);
 
   const dismissNotice = useCallback((id: string) => {
@@ -861,6 +859,8 @@ function WorkbenchSurface({
   ) : null;
   const loadingProject = backendMode === 'connecting' || Boolean(projectToDiscover && !linkedProject);
   const projectWorkspaceContext = linkedProject?.context ?? workspaceContext;
+  const { busy: feishuDraftWriting, pending: feishuDraftWritePending, sync: syncLiveDraftToFeishu, forDraft } =
+    useFeishuDraftSync(projectWorkspaceContext ?? null, isZh, setRequirementRefresh, pushNotice);
   const activeProjectId = routeProjectId ?? prefs.lastProjectId ?? projects[0]?.id ?? 'sample-serving-console';
 
   const activeProject = useMemo(
@@ -1303,11 +1303,13 @@ function WorkbenchSurface({
     ?? projectRequirements[0]
     ?? INITIAL_REQUIREMENTS[0]!;
   const selectedBaseline = currentDetail?.status.versions.find(v => v.version === liveVersion);
+  const draftReceipt = liveVersion === 'draft' ? forDraft(sourceReq) : undefined;
+  const pendingCheck = draftReceipt?.source ? undefined : draftReceipt?.write;
   const fig = useWorkbenchFig({
     project:liveProjectId,requirement:liveReqId,context:projectWorkspaceContext,
     item:sourceReq,ready:!!currentDetail&&!skipRemoteHydration,
     hash:selectedBaseline?.contentSha256,
-    syncRevision:syncedDoc && syncedDoc.projectId===liveProjectId && syncedDoc.reqId===liveReqId ? syncedDoc.seq : 0,
+    verifiedSource: draftReceipt?.source,
     currentBaseline:liveVersion === currentDetail?.status.current && selectedBaseline?.state === 'current' && !!selectedBaseline.confirmed,
     draft:liveVersion==='draft',screen:requirementRoute?.screenId,diff:diffViewEnabled,
   });
@@ -1348,11 +1350,16 @@ function WorkbenchSurface({
       if (controller.signal.aborted) return;
       setChatByReq((previous) => {
         if (previous[routeKey]?.length) return previous;
+        const receipts = new Map(saved.filter((msg) => msg.role === 'assistant' && msg.id.endsWith('_live_feishu'))
+          .map((msg) => [msg.id.slice(0, -'_feishu'.length), msg.content]));
         return {
           ...previous,
           [routeKey]: saved.flatMap((message): AiChatMessage[] => {
             if (message.role !== 'user' && message.role !== 'assistant') return [];
+            if (message.id.endsWith('_live_feishu') && saved.some((msg) => msg.id + '_feishu' === message.id)) return [];
+            const feishuReceipt = receipts.get(message.id);
             return [{
+              ...(feishuReceipt ? { feishuReceipt } : {}),
               id: message.id, role: message.role,
               author: message.role === 'user' ? (isZh ? '我' : 'You') : `${DESIGN_LOOM_PRODUCT.name} AI`,
               text: message.content,
@@ -1431,37 +1438,6 @@ function WorkbenchSurface({
     })();
     return () => controller.abort();
   }, [liveWorkbenchProjectId, projectWorkspaceContext, updateProjectSummary]);
-
-  const syncLiveDraftToFeishu = useCallback(async (
-    projectId: string,
-    reqId: string,
-  ): Promise<'synced' | 'conflict' | 'partial' | 'failed' | 'busy'> => {
-    if (feishuDraftWritePending.current) return 'busy';
-    feishuDraftWritePending.current = true;
-    setFeishuDraftWriting(true);
-    try {
-      const result = await writeRequirementFeishuDoc(projectId, reqId, { fromDraft: true }, projectWorkspaceContext);
-      if (result.conflicts.length > 0) {
-        pushNotice('warning', isZh ? '飞书文档有冲突，冲突内容已保留' : 'Conflicting Feishu content was preserved');
-        return 'conflict';
-      } else if (result.partial || result.error || result.warnings.length > 0) {
-        pushNotice('warning', isZh ? '飞书同步未全部完成，可以从需求文档重试' : 'Feishu sync was incomplete. Retry from the requirement document.');
-        return 'partial';
-      } else {
-        setSyncedDoc(previous => ({ projectId, reqId, seq: (previous?.seq ?? 0) + 1 }));
-        pushNotice('success', isZh ? '草稿已同步到飞书' : 'Draft synced to Feishu');
-        return 'synced';
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      pushNotice('warning', isZh ? '飞书同步失败：' + message : 'Feishu sync failed: ' + message);
-      return 'failed';
-    } finally {
-      feishuDraftWritePending.current = false;
-      setFeishuDraftWriting(false);
-      setRequirementRefresh((value) => value + 1);
-    }
-  }, [isZh, projectWorkspaceContext, pushNotice]);
 
   async function mutateLiveComment(operation: () => Promise<unknown>): Promise<boolean> {
     if (remoteFeishuCommentsStatus === 'unbound' || commentMutationPending.current) return false;
@@ -1778,9 +1754,7 @@ function WorkbenchSurface({
         pushNotice('info', isZh ? '打开当前草稿后再运行 AI 修改。' : 'Open the current draft before running AI changes.');
         return;
       }
-      if (activeRunAbortRef.current) {
-        activeRunAbortRef.current.abort();
-      }
+      if (activeRunAbortRef.current || feishuDraftWritePending.current) return;
       const controller = new AbortController();
       activeRunAbortRef.current = controller;
 
@@ -1798,7 +1772,7 @@ function WorkbenchSurface({
       const priorMessages = chatByReq[activeChatKey] ?? [];
       const assistantMsgId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}_live`;
 
-      setIsSending(true);
+      setSendingMode(mode);
       setChatByReq((prev) => ({
         ...prev,
         [activeChatKey]: [
@@ -1928,10 +1902,14 @@ function WorkbenchSurface({
               // Best-effort turn diff; rollback checkpoint remains intact.
             }
           }
-          let feishuSynced = false;
-          if (draftChanged && completed.feishu?.docToken) {
-            const syncOutcome = await syncLiveDraftToFeishu(targetProjectId, targetReq.id);
-            feishuSynced = syncOutcome === 'synced';
+          const syncOutcome = draftChanged && completed.feishu?.docToken
+            ? await syncLiveDraftToFeishu(targetProjectId, targetReq.id) : undefined;
+          // Keep the agent's original response intact. The workbench writes after
+          // the run, so its final receipt must survive re-opening the conversation.
+          if (syncOutcome) {
+            void saveMessage(targetProjectId, conversationId, {
+              id: assistantMsgId + '_feishu', role: 'assistant', content: syncOutcome.notice, createdAt: Date.now(),
+            }, { workspaceContext: projectWorkspaceContext, createOnly: true }).catch(() => null);
           }
           if (controller.signal.aborted) return;
           setRequirementRefresh((value) => value + 1);
@@ -1940,7 +1918,8 @@ function WorkbenchSurface({
             [activeChatKey]: (prev[activeChatKey] ?? []).map((msg) => msg.id === assistantMsgId ? {
               ...msg,
               text: finalText || (isZh ? '后台代理已完成执行。' : 'Daemon agent completed.'),
-              ...(draftChanged ? { checkpointId: checkpoint.id, feishuSynced, prototypeSynced: false } : {}),
+              ...(draftChanged ? { checkpointId: checkpoint.id, feishuSynced: Boolean(syncOutcome?.verified), prototypeSynced: false } : {}),
+              ...(syncOutcome ? { feishuReceipt: syncOutcome.notice } : {}),
               ...(computedTurnDiff
                 ? {
                     changeSummary: {
@@ -1969,7 +1948,7 @@ function WorkbenchSurface({
               pushNotice('warning', isZh ? '部分批注状态同步失败' : 'Some annotation statuses could not be synced');
             }
           }
-          if (!feishuSynced) {
+          if (!syncOutcome) {
             pushNotice('success', draftChanged
               ? (isZh ? '草稿已更新，修改前的检查点已保存' : 'Draft updated and previous checkpoint saved')
               : (isZh ? '代理已完成，草稿内容未变更' : 'Agent completed with no draft changes'));
@@ -1991,7 +1970,7 @@ function WorkbenchSurface({
           pushNotice('warning', isZh ? `AI 代理执行失败：${message}` : `AI agent run failed: ${message}`);
         } finally {
           if (activeRunAbortRef.current === controller) {
-            setIsSending(false);
+            setSendingMode(undefined);
             activeRunAbortRef.current = null;
           }
         }
@@ -2394,7 +2373,7 @@ function WorkbenchSurface({
     try {
       const { reqId, sync, generationPrompt, attachmentPaths = [] } = await saveDraft(projectId);
       pushNotice('success', isZh ? '需求草稿已保存' : 'Requirement draft saved');
-      const ready = !sync || await syncLiveDraftToFeishu(projectId, reqId) === 'synced';
+      const ready = !sync || (await syncLiveDraftToFeishu(projectId, reqId))?.verified;
       if (window.location.href !== intakeUrl) return;
       if (ready && generationPrompt) intakeGeneration.current = { projectId, reqId, prompt: generationPrompt, attachmentPaths };
       navigate({
@@ -3344,11 +3323,13 @@ function WorkbenchSurface({
         />
       ) : null}
 
-      {route.page === 'requirement' && !skipRemoteHydration && (detailError || (!currentDetail && !requirementDetail)) ? (
+      {route.page === 'requirement' && !skipRemoteHydration && (detailError || !currentDetail) ? (
         <section className="wb-stage-col" aria-live="polite">
           <p>{detailError ?? (!loadingProject && !liveProjectId
             ? (isZh ? '无法访问此项目的需求' : 'This project is unavailable')
-            : (isZh ? '正在读取需求…' : 'Loading requirement…'))}</p>
+            : liveVersion === 'draft'
+              ? (isZh ? '正在读取需求…' : 'Loading requirement…')
+              : (isZh ? `正在读取 v${liveVersion} 锁定快照…` : `Loading locked version v${liveVersion}…`))}</p>
           {detailError ? (
             <button className="wb-btn" type="button" onClick={() => setRequirementRefresh((value) => value + 1)}>
               {isZh ? '重试' : 'Retry'}
@@ -3574,11 +3555,6 @@ function WorkbenchSurface({
                 </button>}
               </div>
             )}
-            {!skipRemoteHydration && !currentDetail ? (
-              <div className="wb-stage-loading-bar" role="status" aria-live="polite">
-                {isZh ? '正在切换需求内容…' : 'Switching requirement…'}
-              </div>
-            ) : null}
 
             <div className="wb-scroll" style={{ flex: 1, minHeight: 0, padding: '2px 4px 12px' }}>
               {activeMode === 'document' ? (
@@ -3624,13 +3600,17 @@ function WorkbenchSurface({
                   feishuGate={feishuGate}
                   {...(!skipRemoteHydration && currentDetail && activeVersion === 'draft'
                     && feishuGate.allowedWrite && (feishuDocToken || activeProject.feishuTarget) ? {
-                      onSyncFeishu: () => void syncLiveDraftToFeishu(currentDetail.item.projectId, currentDetail.item.id),
+                      onSyncFeishu: () => void syncLiveDraftToFeishu(currentDetail.item.projectId, currentDetail.item.id, pendingCheck),
+                      verifyOnly: Boolean(pendingCheck),
+                      syncFeedback: draftReceipt?.write || feishuDraftWriting ? draftReceipt?.notice : undefined,
                       feishuSyncBusy: feishuDraftWriting,
                     } : {})}
                   highlightedSectionId={highlightedDocSectionId}
                   activeCommentId={activeCommentId}
                   onAiCompletePrd={handleAiCompleteMissingPrd}
-                  generatePrototypeBusy={isSending}
+                  documentBusy={sendingMode === 'author'}
+                  sourcePending={fig.loading || fig.loadingSource}
+                  generatePrototypeBusy={sendingMode === 'design'}
                   figHref={skipRemoteHydration ? undefined : buildWorkbenchPath({ ...route, mode: 'prototype' })}
                   onGeneratePrototype={(!skipRemoteHydration && !fig.editable) ? undefined : () => {
                     if (isSending) return;

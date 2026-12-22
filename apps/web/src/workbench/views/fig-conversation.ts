@@ -1,4 +1,4 @@
-import { figPlanPrompt, parseFigPlan, type FigEditScope } from '@open-design/contracts';
+import { figPlanPrompt, parseFigPlan, type FigEditScope, type FigPrototype } from '@open-design/contracts';
 import { runWorkbenchAiViaDaemon, type RunWorkbenchAiOptions } from '../daemon-bridge';
 import type { AiChatMessage } from '../types';
 import type { useWorkbenchFig } from './useWorkbenchFig';
@@ -16,6 +16,17 @@ type Turn = Pick<
   | 'signal'
 >;
 export type FigReply = Pick<AiChatMessage, 'text' | 'figRevision'>;
+
+function generated(next: FigPrototype, zh: boolean): FigReply {
+  const count = next.screens.length;
+  const states = next.states?.length ?? 0;
+  const version = 'FIG v' + next.revision;
+  return {
+    text: zh ? version + ' 已生成，共 ' + count + ' 个页面，' + states + ' 个交互状态。'
+      : version + ' generated with ' + count + ' pages and ' + states + ' states.',
+    figRevision: next.revision,
+  };
+}
 
 export function figChatScope(fig: FigModel, all = false): FigEditScope {
   const source = fig.confirmedDigest ? 'confirmed' : fig.live || (!fig.hasDraft && fig.data?.linked) ? 'feishu' : 'draft';
@@ -72,6 +83,16 @@ export async function runFigConversation(
       fig.sourceError ||
         (zh ? '请先绑定飞书需求或保存需求正文。' : 'Link Feishu or save the requirement first.'),
     );
+  // The explicit full-generation action is already an unambiguous plan.
+  // Pin both the locked document and the FIG head, just like the studio.
+  if (all && scope.source === 'confirmed' && scope.expectedDigest) {
+    signal.throwIfAborted();
+    writing();
+    const next = await fig.save({
+      action: 'generate', source: 'confirmed', expected, expectedDigest: scope.expectedDigest,
+    }, signal);
+    return generated(next, zh);
+  }
   const prompt = figPlanPrompt({
     scope,
     doc,
@@ -123,22 +144,7 @@ export async function runFigConversation(
             : ' refreshed the current board. Other designs are unchanged.'),
         figRevision: next.revision,
       };
-    return {
-      text: zh
-        ? version +
-          ' 已生成，共 ' +
-          next.screens.length +
-          ' 个页面，' +
-          (next.states?.length ?? 0) +
-          ' 个交互状态。'
-        : version +
-          ' generated with ' +
-          next.screens.length +
-          ' pages and ' +
-          (next.states?.length ?? 0) +
-          ' states.',
-      figRevision: next.revision,
-    };
+    return generated(next, zh);
   }
   const edits = plan.changes.map((c) => {
     const before = doc?.screens

@@ -265,6 +265,14 @@ export function instantiateSymbol(graph: SceneGraph, master: SceneNode, parent: 
   function text(n: SceneNode, value: string) {
     if (value !== n.text) change(n, { text: value });
   }
+  function fit(n: SceneNode, value: string) {
+    const glyphs = shape({ ...n, text: value, width: 4096, textAlignHorizontal: 'LEFT' });
+    const width = Math.ceil(
+      glyphs?.reduce((w, g) => w + (g.advance ?? 0), 0) ?? [...value].length * n.fontSize,
+    );
+    change(n, { text: value, width: Math.max(1, width) });
+    return width;
+  }
   // Apply Sketch's pinning rules to the existing layers. Width changes
   // reposition the group or the trailing controls, never scale their text.
   if (dx !== 0 && root.layoutMode !== 'NONE')
@@ -314,6 +322,21 @@ export function instantiateSymbol(graph: SceneGraph, master: SceneNode, parent: 
     text(caption, e.text);
   } else if (e.hints?.recordRole && !header && !sidebar) {
     fillRecord(graph,root,e,change);
+    if (kind === 'ConfirmDialog' && typeof e.hints.confirm === 'string') {
+      const footer = child(graph, child(graph, root, 0, 'INSTANCE'), 1, 'INSTANCE');
+      const stack = child(graph, footer, 2, 'INSTANCE');
+      const button = child(graph, stack, 1, 'INSTANCE');
+      const caption = child(graph, button, 0, 'TEXT');
+      const before = caption.width;
+      const delta = fit(caption, e.hints.confirm) - before;
+      if (delta > stack.x) throw Error('确认文案超出原始按钮组可用宽度');
+      const width = button.width + delta;
+      const bg = child(graph, button, 1, 'INSTANCE');
+      change(stack, { x: stack.x - delta, width: stack.width + delta });
+      change(button, { width });
+      change(bg, { width });
+      change(child(graph, bg, 0, 'RECTANGLE'), { width });
+    }
   } else if (sidebar) {
     const bg = graph.getChildren(root.id).find((c) => c.name === 'nav-bg-p' && c.type === 'RECTANGLE');
     if (!bg) throw Error('整栏导航缺少原始背景');
@@ -344,14 +367,6 @@ export function instantiateSymbol(graph: SceneGraph, master: SceneNode, parent: 
       for (const c of graph.getChildren(source.id).slice(1)) {
         if (c.x > master.width / 2) change(c, { x: c.x + dx });
       }
-    }
-    function fit(n: SceneNode, value: string) {
-      const glyphs = shape({ ...n, text: value, width: 4096, textAlignHorizontal: 'LEFT' });
-      const width = Math.ceil(
-        glyphs?.reduce((w, g) => w + (g.advance ?? 0), 0) ?? [...value].length * n.fontSize,
-      );
-      change(n, { text: value, width: Math.max(1, width) });
-      return width;
     }
     if ((kind === 'StepFooter' || kind === 'NewTestFooter' || kind === 'YamlFooter') && e.text) {
       const buttons = footerActions(graph, sectionFooter(graph, root, e));

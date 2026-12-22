@@ -1,6 +1,6 @@
 import type { FigElement, FigRecordFlow } from '@open-design/contracts';
 import { expect, it } from 'vitest';
-import { canTransition, formRecord, transitionRecord } from '../../src/workbench/views/FigRecords';
+import { canTransition, formRecord, recordPrompt, transitionRecord } from '../../src/workbench/views/FigRecords';
 
 const flow: FigRecordFlow = {
   key: 'number',
@@ -73,6 +73,13 @@ it('ignores non-field layers and keeps the primary key independent of a renamed 
     record: { number: 'D4', owner: '成员一', state: '待处理' },
   });
   expect(formRecord(flow, rows, [choice], () => '文档')).toEqual({ error: '请填写首列对应的必填字段' });
+});
+
+it('replaces only the example, even with punctuation in a newly added record', () => {
+  const prompt = { ...key, text: '确认处理「C1 · 文档」？', hints: { recordExample: 'C1 · 文档' } };
+  const spec = { ...flow, transition: { ...flow.transition!, context: ['number', 'type'] } };
+  expect(recordPrompt(spec, prompt, rows[1]!)).toBe('确认处理「B2 · 表格」？');
+  expect(recordPrompt(spec, prompt, { number: '$&', type: '文档' })).toBe('确认处理「$& · 文档」？');
 });
 
 it('resolves the live row by key, keeps current values and cannot confirm twice', () => {

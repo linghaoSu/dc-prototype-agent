@@ -1,6 +1,6 @@
 import type { FigSample, FigSampleFit, FigSamplePage } from '@open-design/contracts';
 import { fitToolbar } from './toolbar-layout.js';
-import { recordPlan, sections, type RecordPlan } from './record-plan.js';
+import { recordPlan, recordSections, type RecordPlan } from './record-plan.js';
 
 type Need = {
   name: string;
@@ -258,7 +258,7 @@ const clues: [RegExp, string][] = [
 export function suggestSamples(samples: FigSample[], markdown: string, title: string) {
   const plan = recordPlan(markdown);
   if (plan) return recordSamples(samples, plan);
-  const pages = sections(markdown);
+  const { pages } = recordSections(markdown);
   return (pages.length ? pages : [{ name: title, body: markdown }]).slice(0, 32).map(({ name, body }) => {
     const parts = clues.filter(([re]) => re.test(name + '\n' + body)).map(([, label]) => label);
     return matchPage(samples, { name, parts, observed: true });

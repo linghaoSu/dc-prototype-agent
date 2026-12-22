@@ -42,6 +42,10 @@ export interface DocumentStageProps {
   figHref?: string;
   onGeneratePrototype?: () => void;
   generatePrototypeBusy?: boolean;
+  documentBusy?: boolean;
+  sourcePending?: boolean;
+  syncFeedback?: string | undefined;
+  verifyOnly?: boolean;
   onToggleReference?: (refId: string) => void;
   onOpenCompare?: () => void;
   onSelectPrototypeScreen?: (screenId: string) => void;
@@ -96,6 +100,10 @@ export function DocumentStage({
   figHref,
   onGeneratePrototype,
   generatePrototypeBusy = false,
+  documentBusy = false,
+  sourcePending = false,
+  syncFeedback,
+  verifyOnly = false,
   onToggleReference,
   onOpenCompare,
   onSelectPrototypeScreen,
@@ -211,12 +219,17 @@ export function DocumentStage({
             </span>
 
             {onSyncFeishu ? (
-              <button type="button" className="wb-btn wb-btn-sm" disabled={feishuSyncBusy} onClick={onSyncFeishu}>
+              <button type="button" className="wb-btn wb-btn-sm" disabled={feishuSyncBusy || documentBusy || generatePrototypeBusy} onClick={onSyncFeishu}>
                 {feishuSyncBusy
                   ? (locale === 'en' ? 'Syncing…' : '正在同步…')
+                  : verifyOnly ? (locale === 'en' ? 'Verify Feishu again' : '重新核对飞书')
                   : (locale === 'en' ? 'Sync Draft to Feishu' : '同步草稿到飞书')}
               </button>
             ) : null}
+
+            {documentBusy && !feishuSyncBusy
+              ? <span role="status">{locale === 'en' ? 'Updating requirement…' : '正在研讨并更新需求…'}</span>
+              : syncFeedback && <span role="status">{syncFeedback}</span>}
 
             {requirement.feishuUrl ? (
               <a
@@ -292,6 +305,7 @@ export function DocumentStage({
               <button
                 type="button"
                 className="wb-btn wb-btn-sm"
+                disabled={feishuSyncBusy || documentBusy || generatePrototypeBusy}
                 onClick={onLockRequirement ?? onOpenReview}
               >
                 <Lock size={13} aria-hidden="true" />
@@ -305,13 +319,13 @@ export function DocumentStage({
               <button
                 type="button"
                 className="wb-btn wb-btn-sm"
-                disabled={generatePrototypeBusy}
+                disabled={generatePrototypeBusy || feishuSyncBusy || documentBusy || sourcePending}
                 onClick={() => onGeneratePrototype()}
               >
                 {generatePrototypeBusy
                   ? locale === 'en'
                     ? 'Generating Prototype…'
-                    : '正在生成原型…'
+                    : '正在生成 FIG…'
                   : locale === 'en'
                     ? 'Generate Prototype'
                     : 'AI 生成 FIG'}
