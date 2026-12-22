@@ -5,6 +5,8 @@ export type FigPageSpec = {
   purpose: string;
   role: FigPageRole;
   later: boolean;
+  layout?: 'create' | 'detail';
+  fields?: string[];
 };
 export type FigGroup = {
   id: string;
@@ -44,7 +46,7 @@ export function checkGroups(input: unknown, _body: string): FigGroup[] {
   const ids = new Set<string>(),
     names = new Set<string>(),
     pages = new Set<string>();
-  const output = input.map((item: FigGroup) => {
+  const output: FigGroup[] = input.map((item: FigGroup) => {
     const id = short(item?.id, 40),
       name = short(item.name, 48);
     if (!/^[a-z][a-z0-9-]*$/.test(id) || ids.has(id) || names.has(name))
@@ -59,19 +61,21 @@ export function checkGroups(input: unknown, _body: string): FigGroup[] {
         throw Error('页面重复或类型无效 · ' + title);
 
       pages.add(title);
+      if (p.layout !== undefined && !['create', 'detail'].includes(p.layout))
+        throw Error(title + ' · 请指定表单或摘要布局');
+      const fields = p.fields?.map((v) => short(v, 48));
+      if (fields && (!fields.length || new Set(fields).size !== fields.length))
+        throw Error(title + ' · 页面字段为空或重复');
       return {
+        ...(p.layout ? { layout: p.layout } : {}),
+        ...(fields ? { fields } : {}),
         name: title,
         purpose: short(p.purpose || title, 300),
         role: p.role,
         later: p.later === true,
       };
     });
-    if (
-      !Array.isArray(item.columns) ||
-      !Array.isArray(item.rows) ||
-      item.columns.length > 12 ||
-      item.rows.length > 10
-    )
+    if (!Array.isArray(item.columns) || !Array.isArray(item.rows) || item.rows.length > 10)
       throw Error(name + ' 列或示例记录过多');
     const columns = item.columns.map((c) => short(c, 24));
     const rows = item.rows.map((row) => {
@@ -114,9 +118,40 @@ export function checkGroups(input: unknown, _body: string): FigGroup[] {
       ...(item.workspace ? { workspace: short(item.workspace, 48) } : {}),
     };
   });
-  for (const g of output)
-    for (const r of g.relations) if (!names.has(r.group)) throw Error('找不到关联组 · ' + r.group);
+  for (const g of [...output])
+    for (const r of g.relations ?? []) {
+      if (names.has(r.group)) continue;
+      let id = 'g' + (output.length + 1);
+      while (ids.has(id)) id += 'x';
+      ids.add(id);
+      names.add(r.group);
+      const title = pages.has(r.group) ? r.group + ' · ' + id : r.group;
+      pages.add(title);
+      output.push({
+        id,
+        name: r.group,
+        locked: false,
+        columns: [],
+        rows: [],
+        pages: [{ name: title, purpose: '关联目标待补充', role: 'other', later: false }],
+      });
+    }
   return output;
+}
+export function pageLayout(p: FigPageSpec) {
+  if (p.role === 'list' || p.role === 'create' || p.role === 'detail') return p.role;
+  return p.layout ?? (p.role === 'edit' || p.role === 'steps' ? 'create' : 'detail');
+}
+export function groupPages(group: FigGroup) {
+  const counts = new Map<string, number>();
+  return group.pages
+    .filter((p) => !p.later)
+    .map((page) => {
+      const view = pageLayout(page);
+      const index = (counts.get(view) ?? 0) + 1;
+      counts.set(view, index);
+      return { page, view, id: index === 1 ? view : view + '-' + index };
+    });
 }
 export function parseGroupReply(text: string, body: string) {
   const data = JSON.parse(

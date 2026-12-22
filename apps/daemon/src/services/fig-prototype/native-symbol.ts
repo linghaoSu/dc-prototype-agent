@@ -22,7 +22,7 @@ const tableModule = new URL(
   import.meta.url,
 );
 const recordModule = new URL(import.meta.url.endsWith('.ts') ? './native-record.ts' : './native-record.js',import.meta.url);
-const { fillRecord, recordProjection, sizeToolbarFilters }: typeof import('./native-record.js') = await import(recordModule.href);
+const { recordMaster, fillRecord, recordProjection, sizeToolbarFilters }: typeof import('./native-record.js') = await import(recordModule.href);
 const formModule = new URL(
   import.meta.url.endsWith('.ts') ? './native-form.ts' : './native-form.js',
   import.meta.url,
@@ -255,7 +255,7 @@ export function instantiateSymbol(graph: SceneGraph, master: SceneNode, parent: 
       }] });
     }
   }
-  const root = graph.createInstance(master.id, parent);
+  const root = graph.createInstance(recordMaster(graph,master,e).id, parent);
   if (!root) throw Error('无法创建 Sketch 实例');
   function change(n: SceneNode, patch: Partial<SceneNode>) {
     graph.updateNode(n.id, patch);

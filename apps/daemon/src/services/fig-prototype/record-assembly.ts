@@ -118,8 +118,11 @@ function screenFor(
   }
   if (view === 'confirm') {
     const action = plan.transition!;
-    const example = plan.rows.find((row) => row[plan.columns.indexOf(status!)] === action.from) ?? plan.rows[0]!;
-    const context = action.context?.map((key) => example[Number(key.slice('field'.length))] || '—').join(' · ');
+    const example =
+      plan.rows.find((row) => row[plan.columns.indexOf(status!)] === action.from) ?? plan.rows[0]!;
+    const context = action.context
+      ?.map((key) => example[Number(key.slice('field'.length))] || '—')
+      .join(' · ');
     const mask = put('对话框遮罩', 'mask', { interactionState: 'confirm', section: 'TaskBackdrop' });
     if (mask.x || mask.y || mask.height !== screen.height || mask.width !== screen.width)
       throw Error('遮罩与确认框画板不匹配');
@@ -185,7 +188,7 @@ function screenFor(
           ?.split('。')[0] ?? plan.navigation,
     });
     const barLayout = sample.toolbar!;
-    const layout = fitToolbar(barLayout, plan.filters, !!plan.search, plan.create?.name);
+    const layout = fitToolbar(barLayout, plan.filters, !!plan.search, plan.create?.name ?? plan.primaryLabel);
     if (layout.missing) throw Error('工具栏宽度不足');
     const filters: NonNullable<FigElement['hints']> = {};
     for (const [i, name] of plan.filters.entries()) {
@@ -201,7 +204,9 @@ function screenFor(
       labelGap: barLayout.labelGap,
       filterGap: barLayout.gap,
       ...(status ? { statusIndex: plan.columns.indexOf(status) } : {}),
-      ...(plan.create ? { create: plan.create.name, primaryWidth: layout.primaryWidth } : {}),
+      ...(plan.create || plan.primaryLabel
+        ? { create: plan.create?.name ?? plan.primaryLabel!, primaryWidth: layout.primaryWidth }
+        : {}),
     });
     // Applied once as native instance overrides. The live projection reads
     // every visible label, value, width and event target from the FIG.
@@ -230,7 +235,11 @@ function screenFor(
       control.y = top;
       top += control.height;
     }
-    if (top > screen.height - footer.slot.height) throw Error('字段超出可用表单空间');
+    if (plan.extensible && Number.isFinite(top)) {
+      screen.height = Math.max(screen.height, top + footer.slot.height);
+      surface.height = screen.height - footer.slot.height - surface.y;
+      rail.height = screen.height - rail.y;
+    } else if (top > screen.height - footer.slot.height) throw Error('字段超出可用表单空间');
     const submit = put('取消与提交', 'submit', { section: 'Footer' }, plan.submit!);
     submit.y = screen.height - submit.height;
     submit.action = 'submit';
@@ -245,8 +254,12 @@ function screenFor(
   }
   return screen;
 }
-export async function buildRecordScreens(source: SketchSource, plan: RecordPlan, inventory?:Awaited<ReturnType<typeof sampleInventory>>) {
-  const { samples, sources } = inventory??await sampleInventory(source);
+export async function buildRecordScreens(
+  source: SketchSource,
+  plan: RecordPlan,
+  inventory?: Awaited<ReturnType<typeof sampleInventory>>,
+) {
+  const { samples, sources } = inventory ?? (await sampleInventory(source));
   const pages = recordSamples(samples, plan);
   const blocked = pages.find((p) => p.blockers.length);
   if (blocked) throw Error(blocked.name + ' · ' + blocked.blockers.join('、'));

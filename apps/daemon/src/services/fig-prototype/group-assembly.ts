@@ -1,3 +1,4 @@
+import { groupPages } from '@open-design/contracts';
 import type { FigGroup, FigScreen, FigGroups } from '@open-design/contracts';
 import type { FigProgram } from '@open-design/contracts';
 import { executeProgram } from './agent-assembly.js';
@@ -8,7 +9,7 @@ import type { SketchSource } from './sketch-source.js';
 
 export function collectionPlan(group: FigGroup, title: string): RecordPlan {
   const pages = group.pages.filter((p) => !p.later);
-  const list = pages.find((p) => p.role === 'list');
+  const list = pages.find((p) => p.role === 'list') ?? pages[0];
   if (!list) throw Error(group.name + ' · 本组没有本期列表，请将相关页面移到所属列表组，或调整页面类型');
   const create = pages.find((p) => p.role === 'create');
   const detail = pages.find((p) => p.role === 'detail');
@@ -22,6 +23,7 @@ export function collectionPlan(group: FigGroup, title: string): RecordPlan {
     unique: label === columns[0],
   }));
   return {
+    extensible: true,
     product: title,
     navigation: group.name,
     list: { name: list.name, body: list.purpose },
@@ -79,51 +81,112 @@ export async function assembleGroups(
         .filter((p) => !p.later && !direct.some((s) => s.name === p.name))
         .map((p) => p.name);
       scopeScreens(direct, group, plan.revision, missing);
-      for (const s of direct) s.scene!.records!.generationMode = mode;
+      for (const s of direct) {
+        s.scene!.records!.generationMode = mode;
+        const ops = program?.pages.find((p) => p.name === s.name);
+        if (ops) s.scene!.records!.directPage = ops;
+      }
       screens.push(...direct);
       continue;
     }
     const form = collectionPlan(group, title);
-    const selected = [form.list.name, form.create?.name, form.detail?.name];
-    const pending = group.pages
-      .filter((p) => !p.later && !selected.includes(p.name))
-      .map(
-        (p) =>
-          p.name +
-          ' · 需要独立的' +
-          (({ dialog: '弹窗', steps: '分步表单', yaml: 'YAML', edit: '编辑表单' } as Record<string, string>)[
-            p.role
-          ] ?? '页面') +
-          '样板',
-      );
-    let boards: FigScreen[];
-    try {
-      boards = await buildRecordScreens(source, form, inventory);
-    } catch (error) {
-      if (!form.detail && !form.create) throw error;
-      const { create, detail, ...listOnly } = form;
-      boards = await buildRecordScreens(source, listOnly, inventory);
-      for (const page of [create, detail])
-        if (page)
-          pending.push(page.name + ' · ' + (error instanceof Error ? error.message : '原稿位置无法核验'));
+    const specs = groupPages(group);
+    const boards: FigScreen[] = [];
+    const pending: string[] = [];
+    for (const { page, view, id } of specs) {
+      const { create, detail, ...base } = form;
+      const fields = (page.fields ?? group.inputs ?? form.columns).map((label, i) => {
+        const key = fieldKey(
+          form.columns.includes(label) ? form.columns.indexOf(label) : form.columns.length + i,
+        );
+        return { label, key, required: label === form.columns[0], unique: label === form.columns[0] };
+      });
+      const primaryLabel = specs.find((o) => o.id === 'create')?.page.name;
+      const request: RecordPlan =
+        view === 'list'
+          ? {
+              ...base,
+              ...(primaryLabel ? { primaryLabel } : {}),
+              list: { name: page.name, body: page.purpose },
+            }
+          : view === 'create'
+            ? { ...base, fields, create: { name: page.name, body: page.purpose }, submit: page.name }
+            : { ...base, detail: { name: page.name, body: page.purpose } };
+      try {
+        const rendered = await buildRecordScreens(source, request, inventory);
+        const screen = rendered.find((s) => s.id === view)!;
+        screen.id = id;
+        for (const el of screen.elements) el.id = id + el.id.slice(view.length);
+        boards.push(screen);
+      } catch (e) {
+        if (view === 'list') throw e;
+        pending.push(page.name + ' · ' + String(e));
+      }
     }
+    if (!boards.length) throw Error(pending.join('、') || '没有本期页面');
+    const entry = boards.find((s) => s.id === 'list') ?? boards[0]!;
+    const table = entry.elements.find((e) => e.hints?.recordRole === 'table');
+    if (table) {
+      const create = boards.find((s) => s.id === 'create');
+      if (!create && table.hints) delete table.hints.create;
+      table.links = boards
+        .filter((s) => s !== entry)
+        .map((s) => ({ label: s.id === 'detail' ? '详情' : s.name, target: s.id }));
+    } else
+      for (const board of boards)
+        for (const el of board.elements)
+          for (const link of el.links ?? []) if (link.target === 'list') link.target = entry.id;
     scopeScreens(boards, group, plan.revision, pending);
     for (const b of boards) b.scene!.records!.generationMode = mode;
     screens.push(...boards);
   }
-  const lists = screens.filter((s) => s.scene?.records?.view === 'list');
+  // Reserve real, navigable FIG destinations for groups that have not been built yet.
+  const shell = screens.find((s) => s.scene?.records?.view === 'list');
+  if (shell)
+    for (const g of plan.groups) {
+      if (ids.includes(g.id) || !g.pages.some((p) => !p.later)) continue;
+      const stub = structuredClone(shell);
+      stub.id = g.id + '-list';
+      stub.name = g.name + ' · 待生成';
+      const scene = stub.scene!;
+      scene.records = {
+        group: g.id,
+        groupName: g.name,
+        view: 'list',
+        key: 'field0',
+        placeholder: true,
+        generationMode: mode,
+      };
+      delete scene.composition;
+      const allowed = new Set(['bar', 'sidebar', 'heading']);
+      scene.origin!.placements = scene.origin!.placements.filter((p) => allowed.has(p.role));
+      stub.elements = stub.elements.filter((e) => allowed.has(String(e.hints?.recordRole)));
+      for (const e of stub.elements) {
+        e.id = stub.id + '/' + String(e.hints?.recordRole);
+        if (e.hints?.recordRole === 'heading') e.text = e.name = stub.name;
+      }
+      screens.push(stub);
+    }
+  const lists = plan.groups.flatMap((g) => {
+    const entries = screens.filter((s) => s.scene?.records?.group === g.id);
+    return entries.find((s) => s.scene?.records?.view === 'list') ?? entries[0] ?? [];
+  });
   for (const screen of screens) {
     const rail = screen.elements.find((n) => n.hints?.recordRole === 'sidebar');
     if (rail) {
       rail.links = lists.map((s) => ({ label: s.scene!.records!.groupName!, target: s.id }));
-      rail.hints = { ...rail.hints, activeList: screen.scene!.records!.group + '-list' };
+      rail.hints = {
+        ...rail.hints,
+        activeList:
+          lists.find((s) => s.scene?.records?.group === screen.scene?.records?.group)?.id ?? screen.id,
+      };
     }
     const table = screen.elements.find((n) => n.hints?.recordRole === 'table');
     if (!table) continue;
     const cols = JSON.parse(table.dataset!.headers!) as string[];
     for (const [i, col] of cols.entries()) {
       if (!i) continue;
-      const relation = groups
+      const relation = plan.groups
         .find((g) => g.id === screen.scene?.records?.group)
         ?.relations?.find((r) => r.column === col);
       const matches = lists.filter((s) => s !== screen && s.scene?.records?.groupName === relation?.group);

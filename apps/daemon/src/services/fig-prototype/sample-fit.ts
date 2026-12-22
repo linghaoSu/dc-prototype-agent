@@ -7,6 +7,7 @@ type Need = {
   parts: string[];
   shell?: 'selector' | 'none';
   grid?: {
+    extensible?: boolean;
     columns: number;
     rows: number;
     filters: number;
@@ -43,7 +44,10 @@ function fit(sample: FigSample, need: Need): FigSampleFit {
         ['filters', '个筛选位'],
       ] as const) {
         const caption = expected[key] + unit;
-        if (actual[key] < expected[key]) fit.missing.push('需要 ' + caption + '，原稿仅有 ' + actual[key]);
+        if (key !== 'rows' && expected.extensible && actual[key] < expected[key])
+          fit.adjustments.push('复用原稿实例扩展至' + caption);
+        else if (actual[key] < expected[key])
+          fit.missing.push('需要 ' + caption + '，原稿仅有 ' + actual[key]);
         else if (actual[key] !== expected[key])
           fit.adjustments.push('从 ' + actual[key] + unit + ' 取用 ' + caption);
         else fit.matched.push(caption);
@@ -176,12 +180,15 @@ export function recordSamples(samples: FigSample[], plan: RecordPlan) {
         ...(plan.create ? ['主操作'] : []),
       ],
       grid: {
+        extensible: !!plan.extensible,
         columns: plan.columns.length,
         rows: plan.rows.length,
         filters: plan.filters.length,
         labels: plan.filters,
         search: !!plan.search,
-        ...(plan.create ? { primaryLabel: plan.create.name } : {}),
+        ...(plan.create || plan.primaryLabel
+          ? { primaryLabel: plan.create?.name ?? plan.primaryLabel! }
+          : {}),
       },
     },
   ];

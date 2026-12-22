@@ -34,8 +34,117 @@ function tree(graph: SceneGraph) {
   return { children, all, must, part, label };
 }
 
-// No nodes are fabricated here. Only override the selected instance's own
-// text, optional slots and pinning. All sizes start at measured FIG nodes.
+// A FIG instance can override master slots but cannot add children to them.
+// Derive a local component first so every repeated cell has its own address.
+export function recordMaster(graph: SceneGraph, master: SceneNode, e: FigElement) {
+  const role = e.hints?.recordRole;
+  if (role !== 'table' && role !== 'summary') return master;
+  const count = (JSON.parse(e.dataset!.headers!) as string[]).length;
+  const { children, all, part, must } = tree(graph);
+  const cells = (n: SceneNode) =>
+    children(n).filter((c) => c.type === 'INSTANCE' && all(c).some((x) => x.type === 'TEXT'));
+  const attrs = (n: SceneNode) => children(n).filter((c) => c.name.startsWith('Card / Data'));
+  const capacity =
+    role === 'table' ? cells(part(master, 'header')).length : attrs(part(master, 'Card / basic info')).length;
+  const filters = Object.keys(e.hints ?? {}).filter((k) => /^filterLabel[0-9]+$/.test(k)).length;
+  if (count < capacity && filters <= 2) return master;
+  const copy = must(
+    graph.cloneTree(master.id, master.parentId!, {
+      name: master.name + ' · ' + count + ' × ' + e.id,
+      y: master.y + master.height + 80,
+    }) ?? undefined,
+    '派生组件',
+  );
+  if (role === 'table') {
+    if (filters > 2) {
+      const slot = part(copy, 'Toolbar /');
+      const definition =
+        slot.type === 'INSTANCE' ? must(graph.getNode(slot.componentId!) ?? undefined, '工具栏母版') : slot;
+      const toolbar =
+        definition === slot
+          ? slot
+          : must(
+              graph.cloneTree(definition.id, definition.parentId!, {
+                name: definition.name + ' · ' + filters,
+                y: definition.y + definition.height + 80,
+              }) ?? undefined,
+              '派生工具栏',
+            );
+      const stack = must(
+        children(toolbar).find((n) => children(n).some((c) => c.name.startsWith('label-select'))),
+        '筛选组',
+      );
+      const items = children(stack).filter((c) => /^label-select(-[0-9]+)?$/.test(c.name));
+      const ref = items.at(-1)!;
+      for (let i = items.length; i < filters; i++)
+        must(
+          graph.cloneTree(ref.id, stack.id, { name: 'label-select-' + (i + 1), x: stack.width + i }) ??
+            undefined,
+          '筛选控件',
+        );
+      if (slot !== toolbar) {
+        const name = slot.name;
+        graph.swapInstanceComponent(slot.id, toolbar.id);
+        graph.updateNode(slot.id, { name });
+      }
+    }
+    for (const parent of [part(copy, 'header'), ...children(copy).filter((c) => /^row/i.test(c.name))]) {
+      const pool = cells(parent).filter((c) => !children(c).some((n) => n.name.includes('status-dot')));
+      const prototype = must(pool[1] ?? pool[0], '文字单元格');
+      for (let i = pool.length; i < count; i++)
+        must(graph.cloneTree(prototype.id, parent.id, { x: parent.width + i }) ?? undefined, '表格列');
+    }
+  } else {
+    const slot = part(copy, 'Card / basic info');
+    const definition =
+      slot.type === 'INSTANCE' ? must(graph.getNode(slot.componentId!) ?? undefined, '摘要卡片母版') : slot;
+    const card =
+      definition === slot
+        ? slot
+        : must(
+            graph.cloneTree(definition.id, definition.parentId!, {
+              name: definition.name + ' · ' + count,
+              y: definition.y + definition.height + 80,
+            }) ?? undefined,
+            '派生摘要卡片',
+          );
+    const items = attrs(card).sort((a, b) => a.x - b.x);
+    if (!items.length) throw Error('原稿缺少属性实例');
+    const step = Math.max(...items.map((a) => a.height)) + 8;
+    for (let i = items.length; i < count; i++) {
+      const ref = items[i % items.length]!;
+      must(
+        graph.cloneTree(ref.id, card.id, { y: ref.y + step * Math.floor(i / items.length) }) ?? undefined,
+        '键值实例',
+      );
+    }
+    graph.updateNode(card.id, { height: card.height + step * (Math.ceil(count / items.length) - 1) });
+    if (slot !== card) {
+      graph.swapInstanceComponent(slot.id, card.id);
+      graph.updateNode(slot.id, { height: card.height, name: 'Card / basic info' });
+    }
+  }
+  return copy;
+}
+
+// Use source instance widths where possible. Wide tables reuse the original cell masters.
+export function allocateColumns(headers: string[], records: string[][], available: number) {
+  const measure = (value: string) =>
+    Array.from(value).reduce((n, c) => n + (c.codePointAt(0)! > 255 ? 13 : 7), 0);
+  const min = headers.map((h) => Math.max(72, measure(h) + 28));
+  const weights = min.map(
+    (w, i) => Math.max(w, ...records.map((r) => Math.min(280, measure(r[i] ?? '') + 24))) - w + 1,
+  );
+  const extra = Math.max(0, available - min.reduce((a, b) => a + b, 0));
+  const total = weights.reduce((a, b) => a + b, 0);
+  let used = 0;
+  return min.map((m, i) => {
+    const share = i === min.length - 1 ? extra - used : Math.floor((extra * weights[i]!) / total);
+    used += share;
+    return m + share;
+  });
+}
+
 export function fillRecord(graph: SceneGraph, root: SceneNode, e: FigElement, change: Change) {
   const { children, all, must, part, label } = tree(graph);
   const hints = e.hints!,
@@ -53,19 +162,19 @@ export function fillRecord(graph: SceneGraph, root: SceneNode, e: FigElement, ch
       }),
       '选中导航项',
     );
-    const available=entries.filter(n=>n!==selected);
-    let y=Math.min(...entries.map(n=>n.y));
-    const links=e.links!;
-    const active=links.find(l=>l.target===hints.activeList)??links[0]!;
-    const visible=links.slice(0,entries.length);
-    if(!visible.includes(active))visible[visible.length-1]=active;
-    for(const item of visible){
-      const entry=item===active?selected:available.shift()!;
-      change(entry,{y});
-      text(label(entry,'Title'),item.label);
-      y+=entry.height;
+    const available = entries.filter((n) => n !== selected);
+    let y = Math.min(...entries.map((n) => n.y));
+    const links = e.links!;
+    const active = links.find((l) => l.target === hints.activeList) ?? links[0]!;
+    const visible = links.slice(0, entries.length);
+    if (!visible.includes(active)) visible[visible.length - 1] = active;
+    for (const item of visible) {
+      const entry = item === active ? selected : available.shift()!;
+      change(entry, { y });
+      text(label(entry, 'Title'), item.label);
+      y += entry.height;
     }
-    for(const n of available)omit(n);
+    for (const n of available) omit(n);
     const header = part(root, 'Nav / Header');
     const product = must(
       all(header).find((n) => n.type === 'TEXT' && n.name !== 'Workspace-01'),
@@ -95,21 +204,27 @@ export function fillRecord(graph: SceneGraph, root: SceneNode, e: FigElement, ch
         .sort((a, b) => a.x - b.x);
     const headings = cells(header);
     const dot = (cell: SceneNode) => children(cell).find((n) => n.name.includes('status-dot'));
-    if (headers.length > headings.length || records.length > rows.length) throw Error('原始表格插槽不足');
+    if (records.length > rows.length) throw Error('示例行超出原稿首屏，请减少示例数据');
     const left = headings[0]!.x;
     const end = header.width;
+    const wide = headers.length >= headings.length;
     const spare = end - left - headings.slice(0, headers.length).reduce((w, c) => w + c.width, 0);
+    const widths = wide ? allocateColumns(headers, records, end - left) : [];
     let x = left;
     const boxes = headings.slice(0, headers.length).map((c, i) => {
-      const width = i === headers.length - 1 ? end - x : c.width + Math.floor(spare / headers.length);
+      const width =
+        widths[i] ?? (i === headers.length - 1 ? end - x : c.width + Math.floor(spare / headers.length));
       const box = { x, width };
       x += width;
       return box;
     });
+    if (x > end) {
+      for (const n of [header, ...rows, surface, root]) change(n, { width: n.width + x - end });
+    }
     function put(cell: SceneNode, i: number, value: string) {
       const box = boxes[i]!;
       const content = label(cell);
-      change(content, { text: value, width: content.width + box.width - cell.width });
+      change(content, { text: value, width: Math.max(1, content.width + box.width - cell.width) });
       for (const divider of children(cell).filter(
         (n) => n.type === 'VECTOR' && n.x + n.width === cell.width,
       )) {
@@ -140,10 +255,15 @@ export function fillRecord(graph: SceneGraph, root: SceneNode, e: FigElement, ch
     for (const row of records) {
       const value = row[status];
       if (!value || variants.has(value)) continue;
-      const tone = /^(?:已撤|已取消|已停|关闭|过期|暂停)/.test(value) ? 'grey'
-        : /失败|错误|异常|不可用/.test(value) ? 'red'
-        : /^已|成功|可用|正常/.test(value) ? 'green' : 'yellow';
-      const source = indicators.find((item) => item.value === value) ??
+      const tone = /^(?:已撤|已取消|已停|关闭|过期|暂停)/.test(value)
+        ? 'grey'
+        : /失败|错误|异常|不可用/.test(value)
+          ? 'red'
+          : /^已|成功|可用|正常/.test(value)
+            ? 'green'
+            : 'yellow';
+      const source =
+        indicators.find((item) => item.value === value) ??
         indicators.find((item) => item.master.name.endsWith('_' + tone));
       if (!source) throw Error('表格缺少与「' + value + '」匹配的原始状态变体');
       variants.set(value, source);
@@ -163,6 +283,7 @@ export function fillRecord(graph: SceneGraph, root: SceneNode, e: FigElement, ch
       change(row, { y: start + i * row.height });
       for (const item of children(row)) if (item.name.startsWith('Action Icon /')) omit(item);
       const pool = items.filter((c) => c !== indicator);
+
       for (const [j, word] of values.entries()) {
         const k = pool.findIndex((c) => !dot(c));
         const cell = j === status ? indicator : pool.splice(Math.max(0, k), 1)[0];
@@ -214,8 +335,8 @@ export function fillRecord(graph: SceneGraph, root: SceneNode, e: FigElement, ch
     change(root, { height: card.height });
     const attrs = children(card)
       .filter((n) => n.name.startsWith('Card / Data'))
-      .sort((a, b) => a.x - b.x);
-    if (headers.length > attrs.length) throw Error('原稿属性位不足');
+      .sort((a, b) => a.y - b.y || a.x - b.x);
+    if (!attrs.length) throw Error('原稿缺少属性实例');
     for (const [i, attr] of attrs.entries()) {
       if (!headers[i]) {
         omit(attr);
@@ -279,7 +400,7 @@ export function recordProjection(
   if (role === 'summary') {
     const entries = slots
       .filter((n) => n.node.name.startsWith('Card / Data / 01_key'))
-      .sort((a, b) => a.x - b.x);
+      .sort((a, b) => a.y - b.y || a.x - b.x);
     for (const [i, entry] of entries.entries()) {
       const label = all(entry).find((s) => s.node.type === 'TEXT' && s.node.name === 'Label');
       const value = all(entry).find((s) => s.node.type === 'TEXT' && s.node.name === 'Value');

@@ -545,10 +545,18 @@ export function figStore(db: Database.Database, project: string, requirement: st
           const prior=prev?await projectScreens(prev.document,!!native):[];
           const samePlan=source?.digest===requirement.digest && prior.every(s=>s.scene?.records?.generationMode===mode);
           if(!samePlan){edits.length=0;touched.length=0;}
-          const keep=samePlan?prior.flatMap(s=>s.scene?.records?.group??[]):[];
-          const all=[...new Set([...keep,...ids])];
+          const keep=samePlan?prior.flatMap(s=>s.scene?.records?.placeholder?[]:s.scene?.records?.group??[]):[];
+          const all=[...new Set([...keep.filter(id=>spec.groups.some(g=>g.id===id&&g.locked)),...ids])];
           if(all.some(id=>!spec.groups.some(g=>g.id===id&&g.locked)))refuse('请先锁定本组和已生成的需求组。',409);
-          screens=await assembleGroups(original,title,spec,all,mode,input.groups.program);
+          const program=input.groups.program;
+          if(mode==='agent'&&program&&Array.isArray(program.pages)&&samePlan){
+            const retained=prior.flatMap(s=>{
+              const r=s.scene?.records;
+              return r?.directPage&&r.group&&!ids.includes(r.group)&&s.scene?.origin?.sourceDigest===original.sha256?[r.directPage]:[];
+            });
+            program.pages=[...retained,...program.pages.filter(p=>!retained.some(r=>r.name===p.name))];
+          }
+          screens=await assembleGroups(original,title,spec,all,mode,program);
         }else{
         const plan = recordPlan(markdown);
         if (plan) screens = await buildRecordScreens(original,plan);

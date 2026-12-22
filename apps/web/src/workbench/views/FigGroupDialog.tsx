@@ -1,7 +1,12 @@
+import { WorkbenchDropdown } from '../components/WorkbenchDropdown';
 import { useEffect, useRef, useState } from 'react';
 import {
   figRoles,
   groupPrompt,
+  readFigBrief,
+  repairFigReply,
+  diffRequirementSections,
+  parseRequirementSections,
   directPrompt,
   parseProgram,
   parseGroupReply,
@@ -45,6 +50,26 @@ export function FigGroupDialog({
   const [answer, setAnswer] = useState('');
   const [history, setHistory] = useState<string[]>(instruction ? [instruction] : []);
   const [question, setQuestion] = useState('');
+  const changeContext = useRef('');
+  const priorSource = useRef<string>(fig.doc?.requirement?.markdown ?? '');
+  const [changes, setChanges] = useState('');
+  function readChanges(doc: FigSource) {
+    const previous = priorSource.current;
+    priorSource.current = doc.markdown;
+    if (!previous || previous === doc.markdown) return '';
+    const diff = diffRequirementSections(
+      parseRequirementSections(previous),
+      parseRequirementSections(doc.markdown),
+    );
+    const label =
+      '正文差异 · ' +
+      (diff
+        .map((c) => ({ changed: '修改', added: '新增', removed: '移除' })[c.change] + c.title)
+        .join('、') || '正文内容变动');
+    setChanges(label);
+    changeContext.current = label;
+    return label;
+  }
   const base = fig.url.split('?')[0];
   async function request<T>(path: string, signal: AbortSignal, body?: FigGroupRequest): Promise<T> {
     const response = await fetch(base + '/' + path + '?source=' + source, {
@@ -66,7 +91,11 @@ export function FigGroupDialog({
     try {
       await fn(controller.signal);
     } catch (error) {
-      if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : String(error));
+      if (!controller.signal.aborted) {
+        const feedback = error instanceof Error ? error.message : String(error);
+        setMessage('需要补充或重试 · ' + feedback);
+        setHistory((old) => [...old, feedback]);
+      }
     } finally {
       if (!controller.signal.aborted) setBusy('');
     }
@@ -107,15 +136,33 @@ export function FigGroupDialog({
       request<FigSource>('source', signal),
       request<FigSampleReport>('samples', signal),
     ]);
-    if (report.digest !== p.digest) throw Error('正文已变化，请重新打开分组');
-    if (doc.digest !== p.digest) throw Error('正文已更新，请重新打开分组');
-    const raw = await ask(groupPrompt(doc.markdown, turns.join('\n'), report, p.groups), signal);
-    const reply = parseGroupReply(raw, doc.markdown);
+    const diff = readChanges(doc) || changeContext.current;
+    if (report.digest !== doc.digest || p.digest !== doc.digest) {
+      const latest = await request<FigGroups>('groups', signal);
+      setPlan(latest);
+      setDirty(false);
+      setMessage('已读取新版本，请核对差异后重新拆分。');
+      return;
+    }
+    const requestText = (prompt: string) => ask(prompt, signal);
+    const brief = await readFigBrief(doc.markdown, requestText);
+    const reply = await repairFigReply(
+      requestText,
+      groupPrompt(brief, [...turns, diff].join('\n'), report, p.groups),
+      (raw) => parseGroupReply(raw, doc.markdown),
+    );
     setQuestion(reply.question);
     setAnswer('');
     setHistory([...turns, reply.question || '分组建议已更新，请核对页面和示例数据。']);
     if (reply.groups.length) {
-      setPlan({ ...p, groups: reply.groups });
+      const locked = p.groups.filter((g) => g.locked);
+      const revised = reply.groups.filter((g) => !locked.some((old) => old.name === g.name));
+      const reserved = new Set(locked.map((g) => g.id));
+      for (const g of revised) {
+        while (reserved.has(g.id)) g.id += 'x';
+        reserved.add(g.id);
+      }
+      setPlan({ ...p, groups: [...locked, ...revised] });
       setDirty(true);
     }
   }
@@ -126,6 +173,7 @@ export function FigGroupDialog({
       setPlan(p);
       setDirty(!p.revision);
       if (!p.revision) await suggest(p, signal);
+      else readChanges(await request<FigSource>('source', signal));
     });
     return () => task.current?.abort();
   }, []);
@@ -190,61 +238,108 @@ export function FigGroupDialog({
     void run('正在核对 Sketch 样板并生成 FIG…', async (signal) => {
       let expected = fig.doc?.revision ?? fig.data?.headRevision ?? 0;
       const results: string[] = [];
-      let program;
+      let targets: FigGroup[] = [];
+      let compile: ((feedback: string) => Promise<ReturnType<typeof parseProgram>>) | undefined;
+      let program: ReturnType<typeof parseProgram> | undefined;
+      const current = await request<FigSource>('source', signal);
+      if (current.digest !== plan.digest) {
+        readChanges(current);
+        const latest = await request<FigGroups>('groups', signal);
+        setPlan(latest);
+        setDirty(false);
+        setMessage('已读取最新差异，原锁定版保留，请核对后重新拆分。');
+        return;
+      }
       if (mode === 'agent') {
         setBusy('AI 正在编排原始组件、字段与交互…');
-        const [doc, report] = await Promise.all([
-          request<FigSource>('source', signal),
-          request<FigSampleReport>('samples', signal),
-        ]);
-        if (doc.digest !== plan.digest || report.digest !== plan.digest)
-          throw Error('需求已更新，请重新打开分组');
-        const keep =
-          fig.doc?.requirement?.digest === plan.digest
-            ? fig.doc.screens
-                .filter((s) => s.scene?.records?.generationMode === mode)
-                .map((s) => s.scene?.records?.group)
-            : [];
-        const targets = plan.groups.filter((g) => g.locked && (ids.includes(g.id) || keep.includes(g.id)));
-        const raw = await ask(
-          directPrompt(doc.markdown, targets, report, [...history, answer].join('\n')),
-          signal,
-        );
-        program = parseProgram(raw, report);
+        const report = await request<FigSampleReport>('samples', signal);
+        if (report.digest !== plan.digest) throw Error('需求已更新，请重新核对差异');
+        const requestText = (prompt: string) => ask(prompt, signal);
+        const brief = await readFigBrief(current.markdown, requestText);
+
+        compile = (feedback) =>
+          repairFigReply(
+            requestText,
+            directPrompt(
+              brief,
+              targets,
+              report,
+              [...history, changeContext.current, answer, feedback].join('\n'),
+            ),
+            (raw) => parseProgram(raw, report),
+          );
       }
       for (const id of ids) {
         const name = groups.find((g) => g.id === id)!.name;
         setBusy('正在生成 · ' + name);
-        try {
-          const doc = await fig.save(
-            {
-              action: 'generate',
-              source,
-              expected,
-              expectedDigest: plan.digest,
-              groups: { revision: plan.revision, ids: [id], mode, ...(program ? { program } : {}) },
-            },
-            signal,
-          );
-          signal.throwIfAborted();
-          expected = doc.revision;
-          results.push(
-            name +
-              ' · FIG v' +
-              expected +
-              ' 已生成 ' +
-              doc.screens.filter((s) => s.scene?.records?.group === id).length +
-              ' 页',
-          );
-        } catch (e) {
-          signal.throwIfAborted();
-          results.push(name + ' · ' + String(e));
-        }
+        targets = groups.filter((g) => g.id === id);
+        if (compile)
+          try {
+            program = await compile('');
+          } catch (error) {
+            signal.throwIfAborted();
+            setHistory((old) => [...old, name + ' · ' + String(error)]);
+            results.push(name + ' 待补充');
+            continue;
+          }
+        for (let retry = 0; retry <= 2; retry++)
+          try {
+            const doc = await fig.save(
+              {
+                action: 'generate',
+                source,
+                expected,
+                expectedDigest: plan.digest,
+                groups: { revision: plan.revision, ids: [id], mode, ...(program ? { program } : {}) },
+              },
+              signal,
+            );
+            signal.throwIfAborted();
+            expected = doc.revision;
+            results.push(
+              name +
+                ' · FIG v' +
+                expected +
+                ' 已生成 ' +
+                doc.screens.filter((s) => s.scene?.records?.group === id).length +
+                ' 页',
+            );
+            break;
+          } catch (e) {
+            signal.throwIfAborted();
+            const latest = await request<FigSource>('source', signal);
+            if (latest.digest !== plan.digest) {
+              readChanges(latest);
+              setPlan(await request<FigGroups>('groups', signal));
+              setDirty(false);
+              setMessage('正文已更新，请核对差异后重新拆分');
+              return;
+            }
+            if (compile && retry < 2) {
+              setBusy('AI 正在按校验反馈调整 · ' + name + ' · ' + (retry + 1));
+              program = await compile(
+                '请修正操作并重新输出：' +
+                  JSON.stringify({
+                    error: String(e),
+                    previous: program?.pages.filter((p) =>
+                      groups.find((g) => g.id === id)?.pages.some((x) => x.name === p.name),
+                    ),
+                  }),
+              );
+              continue;
+            }
+            setHistory((old) => [
+              ...old,
+              name + ' · ' + String(e) + '。请补充希望调整的布局或字段，再继续生成。',
+            ]);
+            results.push(name + ' 待补充');
+            break;
+          }
       }
       setMessage((mode === 'standard' ? 'A · ' : 'B · ') + results.join('；'));
     });
   }
-  const ready = (g: FigGroup) => g.locked && g.pages.some((p) => !p.later && p.role === 'list');
+  const ready = (g: FigGroup) => g.locked && !!g.columns.length && g.pages.some((p) => !p.later);
   const ids = groups.filter(ready).map((g) => g.id);
   return (
     <dialog ref={ref} onCancel={close} className="wb-modal wb-modal--share wb-fig-groups">
@@ -293,6 +388,7 @@ export function FigGroupDialog({
               (fig.doc.screens[0].scene.records.generationMode === 'agent' ? 'B' : 'A')}
         </p>
       </div>
+      {changes && <p>{changes}</p>}
       <div role="status">
         {busy || message}
         {busy.startsWith('AI') && (
@@ -328,7 +424,9 @@ export function FigGroupDialog({
           />
           <button
             className="wb-btn"
-            disabled={!answer.trim() || !plan || !!busy || groups.some((g) => g.locked)}
+            disabled={
+              !answer.trim() || !plan || !!busy || (groups.length > 0 && groups.every((g) => g.locked))
+            }
           >
             发送给 {agent}
           </button>
@@ -377,31 +475,25 @@ export function FigGroupDialog({
                 return (
                   <fieldset key={i} disabled={!!busy || g.locked}>
                     <span title={p.purpose}>{p.name}</span>
-                    <select
-                      aria-label={p.name + ' 类型'}
+                    <WorkbenchDropdown
+                      ariaLabel={p.name + ' 类型'}
                       value={p.role}
-                      onChange={(e) => update({ role: e.target.value as FigPageRole })}
-                    >
-                      {Object.entries(figRoles).map(([key, v]) => (
-                        <option key={key} value={key}>
-                          {v}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      aria-label={p.name + ' 所属组'}
+                      onChange={(role) => update({ role: role as FigPageRole })}
+                      options={Object.entries(figRoles).map(([value, label]) => ({ value, label }))}
+                      disabled={!!busy || g.locked}
+                    />
+                    <WorkbenchDropdown
+                      ariaLabel={p.name + ' 所属组'}
                       value={g.id}
-                      onChange={(e) => move(g, i, e.target.value)}
-                    >
-                      {groups
-                        .filter((o) => !o.locked || o === g)
-                        .map((o) => (
-                          <option key={o.id} value={o.id}>
-                            {o.name}
-                          </option>
-                        ))}
-                      <option value="">拆到新组</option>
-                    </select>
+                      onChange={(target) => move(g, i, target)}
+                      disabled={!!busy || g.locked}
+                      options={[
+                        ...groups
+                          .filter((o) => !o.locked || o === g)
+                          .map((o) => ({ value: o.id, label: o.name })),
+                        { value: '', label: '拆到新组' },
+                      ]}
+                    />
                     <label>
                       <input
                         type="checkbox"
@@ -448,7 +540,7 @@ export function FigGroupDialog({
       <div className="wb-modal-footer">
         <button
           className="wb-btn"
-          disabled={!plan || !!busy || groups.some((g) => g.locked)}
+          disabled={!plan || !!busy || (groups.length > 0 && groups.every((g) => g.locked))}
           onClick={() => plan && run('AI 拆分', (s) => suggest(plan, s))}
         >
           AI 重新拆分

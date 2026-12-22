@@ -232,6 +232,8 @@ export interface FigRecordFlow {
   groupName?: string;
   pageName?: string;
   groupRevision?: number;
+  placeholder?:boolean;
+  directPage?:import('../prompts/fig-groups.js').FigProgram['pages'][number];
   generationMode?: 'standard'|'agent';
   pendingPages?:string[];
   related?:string;

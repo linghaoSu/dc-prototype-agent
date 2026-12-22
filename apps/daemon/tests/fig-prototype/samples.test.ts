@@ -13,7 +13,9 @@ it('checks both the source Symbol and the specific FIG occurrence when reopening
   const { width, height, name } = item;
   const frame = { x: 0, y: 0, width, height };
   const slot = {
-    ...frame, name, path: [item.sourceId],
+    ...frame,
+    name,
+    path: [item.sourceId],
     layer: { _class: 'symbolInstance', name, do_objectID: item.sourceId, frame, symbolID: symbolId },
     master: { _class: 'symbolMaster', name, do_objectID: master, frame, symbolID: symbolId },
   };
@@ -150,9 +152,13 @@ const registration = `# 器材借用登记与查询
 展示所选记录的借用编号、设备、借用人和状态。可以返回列表。`;
 const noWrapper = (s: string) => s.replace('## 需求描述\n', '');
 const noTable = (s: string) => s.replace(/\| 场景 [\s\S]*?## 借用详情/, '重复时列表不变。\n## 借用详情');
-const splitFields = (s: string) => s.replace(/- 点击「提交登记」[^\n]+/, `- 借用编号必填，最多 12 个字符，不能重复。
+const splitFields = (s: string) =>
+  s.replace(
+    /- 点击「提交登记」[^\n]+/,
+    `- 借用编号必填，最多 12 个字符，不能重复。
 - 借用人必填，最多 8 个字符。
-- 点击「提交登记」时去除首尾空格。`);
+- 点击「提交登记」时去除首尾空格。`,
+  );
 
 it.each([
   ['locked PRD', registration],
@@ -163,9 +169,14 @@ it.each([
 ] as const)('matches the same verified slots for %s', (_, source) => {
   const plan = recordPlan(source);
   expect(plan).toMatchObject({
-    product: '器材借用管理', navigation: '借用记录', workspace: '创意工作室',
-    search: '借用编号', filters: ['状态'], defaults: { field3: '借用中' },
-    submit: '提交登记', issues: [],
+    product: '器材借用管理',
+    navigation: '借用记录',
+    workspace: '创意工作室',
+    search: '借用编号',
+    filters: ['状态'],
+    defaults: { field3: '借用中' },
+    submit: '提交登记',
+    issues: [],
     fields: [
       { key: 'field0', label: '借用编号', required: true, unique: true, limit: 12 },
       { key: 'field1', label: '设备', required: true, unique: false, options: ['相机', '补光灯', '三脚架'] },
@@ -176,12 +187,17 @@ it.each([
   const pages = suggestSamples(catalogue, source, '登记');
   expect(pages.flatMap((p) => p.blockers)).toEqual([]);
   expect(pages.map((p) => [p.name, p.selections[0]?.board])).toEqual([
-    ['借用记录列表', 'table'], ['登记借用', 'form'], ['借用详情', 'details'], ['表格空态', 'empty'],
+    ['借用记录列表', 'table'],
+    ['登记借用', 'form'],
+    ['借用详情', 'details'],
+    ['表格空态', 'empty'],
   ]);
 });
 
 it('separates the visible action from its submit command and binds the requested record attributes', () => {
-  const v2 = splitFields(noTable(registration)) + `
+  const v2 =
+    splitFields(noTable(registration)) +
+    `
 - 仅当记录状态为「借用中」时，详情页显示「归还设备」按钮。点击后弹出二次确认框，提示当前记录的借用编号和设备名称。
 - 点击「取消」后关闭确认框，仍停留在原借用详情页，记录状态不变。
 - 点击「确认归还」后，当前记录的状态变为「已归还」，显示「归还成功」，详情页隐藏「归还设备」按钮。已归还的设备不得在同一条借用记录中再次归还。
@@ -189,12 +205,21 @@ it('separates the visible action from its submit command and binds the requested
   expect(recordPlan(v2)).toMatchObject({
     issues: [],
     transition: {
-      action: '归还设备', confirm: '确认归还', from: '借用中', to: '已归还',
-      context: ['field0', 'field1'], success: '归还成功', hideWhenUnavailable: true,
+      action: '归还设备',
+      confirm: '确认归还',
+      from: '借用中',
+      to: '已归还',
+      context: ['field0', 'field1'],
+      success: '归还成功',
+      hideWhenUnavailable: true,
     },
   });
   expect(suggestSamples(catalogue, v2, '').map((p) => p.name)).toEqual([
-    '借用记录列表', '登记借用', '借用详情', '归还设备', '表格空态',
+    '借用记录列表',
+    '登记借用',
+    '借用详情',
+    '归还设备',
+    '表格空态',
   ]);
 });
 
@@ -299,41 +324,124 @@ it('hands off the filter slot with the class that actually scopes the Vue width'
 });
 
 import Database from 'better-sqlite3';
-import {parseGroupReply,parseProgram,type FigGroup} from '@open-design/contracts';
-import {groupStore} from '../../src/services/fig-prototype/groups.js';
-import {collectionPlan} from '../../src/services/fig-prototype/group-assembly.js';
-import {executeProgram,resolveSlot} from '../../src/services/fig-prototype/agent-assembly.js';
+import { parseGroupReply, parseProgram, type FigGroup } from '@open-design/contracts';
+import { groupStore } from '../../src/services/fig-prototype/groups.js';
+import { collectionPlan } from '../../src/services/fig-prototype/group-assembly.js';
+import { executeProgram, resolveSlot } from '../../src/services/fig-prototype/agent-assembly.js';
 
 const exampleGroup: FigGroup = {
-  id:'g1',name:'设备',locked:false,columns:['编号','类型','说明'],visible:['编号','类型'],
-  rows:[['A','普通','备注']],pages:[{name:'目录',role:'list',purpose:'查看设备',later:false}],
+  id: 'g1',
+  name: '设备',
+  locked: false,
+  columns: ['编号', '类型', '说明'],
+  visible: ['编号', '类型'],
+  rows: [['A', '普通', '备注']],
+  pages: [{ name: '目录', role: 'list', purpose: '查看设备', later: false }],
 };
-it('accepts an agent clarification and a structured list without a markdown table or search keyword',()=>{
-  expect(parseGroupReply('{"question":"展示哪些列？"}','设备').groups).toEqual([]);
-  const reply=parseGroupReply(JSON.stringify({groups:[exampleGroup]}),'权限按所属部门控制');
-  const plan=collectionPlan(reply.groups[0]!,'库存');
-  expect(plan.rows).toEqual([['A','普通']]);
+it('accepts an agent clarification and a structured list without a markdown table or search keyword', () => {
+  expect(parseGroupReply('{"question":"展示哪些列？"}', '设备').groups).toEqual([]);
+  const reply = parseGroupReply(JSON.stringify({ groups: [exampleGroup] }), '权限按所属部门控制');
+  const plan = collectionPlan(reply.groups[0]!, '库存');
+  expect(plan.rows).toEqual([['A', '普通']]);
   expect(reply.groups[0]!.columns).toHaveLength(3);
-  expect(suggestSamples(catalogue,note,'物品借用').length).toBeGreaterThan(0);
+  expect(suggestSamples(catalogue, note, '物品借用').length).toBeGreaterThan(0);
 });
-it('rejects stale revisions and changes to locked groups independently of the original document',()=>{
- const db=new Database(':memory:');
- try{
- db.exec('CREATE TABLE workbench_fig_groups(project_id TEXT,req_id TEXT,digest TEXT,revision INTEGER,plan TEXT, PRIMARY KEY(project_id,req_id,digest))');
- const store=groupStore(db,'a','a','one');
- const saved=store.save('正文',{operation:'save',digest:'one',revision:0,groups:[exampleGroup]});
- const locked=store.save('正文',{operation:'lock',digest:'one',revision:saved.revision,id:'g1'});
- expect(()=>store.save('正文',{operation:'unlock',digest:'one',revision:1,id:'g1'})).toThrow('更新');
- expect(()=>store.save('正文',{operation:'save',digest:'one',revision:locked.revision,groups:[exampleGroup]})).toThrow('解锁');
- expect(groupStore(db,'a','a','two').read('新版').groups).toEqual([]);
- }finally{db.close()}
+it('rejects stale revisions and changes to locked groups independently of the original document', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(
+      'CREATE TABLE workbench_fig_groups(project_id TEXT,req_id TEXT,digest TEXT,revision INTEGER,plan TEXT, PRIMARY KEY(project_id,req_id,digest))',
+    );
+    const store = groupStore(db, 'a', 'a', 'one');
+    const saved = store.save('正文', {
+      operation: 'save',
+      digest: 'one',
+      revision: 0,
+      groups: [exampleGroup],
+    });
+    const locked = store.save('正文', {
+      operation: 'lock',
+      digest: 'one',
+      revision: saved.revision,
+      id: 'g1',
+    });
+    expect(() => store.save('正文', { operation: 'unlock', digest: 'one', revision: 1, id: 'g1' })).toThrow(
+      '更新',
+    );
+    expect(() =>
+      store.save('正文', {
+        operation: 'save',
+        digest: 'one',
+        revision: locked.revision,
+        groups: [exampleGroup],
+      }),
+    ).toThrow('解锁');
+    expect(groupStore(db, 'a', 'a', 'two').read('新版').groups).toEqual([]);
+  } finally {
+    db.close();
+  }
 });
-it('direct execution validates origin and never substitutes a ranked board',()=>{
- const inventory={samples:catalogue,sources:new Map()};
- const report={samples:catalogue,pages:[],sourceDigest:'v1',digest:'doc'};
- const program=parseProgram('{"pages":[{"name":"目录","nodes":[{"slot":"99.1"}]}]}',report);
- expect(()=>resolveSlot(inventory,'99.1')).toThrow('99.1');
- const source={sha256:'v2'} as Parameters<typeof executeProgram>[0];
- expect(()=>executeProgram(source,inventory,exampleGroup,'库存',program)).toThrow('Sketch');
- expect(()=>executeProgram(source,inventory,exampleGroup,'库存',{...program,sourceDigest:'v2'})).toThrow('99.1');
+it('direct execution validates origin and never substitutes a ranked board', () => {
+  const inventory = { samples: catalogue, sources: new Map() };
+  const report = { samples: catalogue, pages: [], sourceDigest: 'v1', digest: 'doc' };
+  const program = parseProgram('{"pages":[{"name":"目录","nodes":[{"slot":"99.1"}]}]}', report);
+  expect(() => resolveSlot(inventory, '99.1')).toThrow('99.1');
+  const source = { sha256: 'v2' } as Parameters<typeof executeProgram>[0];
+  expect(() => executeProgram(source, inventory, exampleGroup, '库存', program)).toThrow('Sketch');
+  expect(() =>
+    executeProgram(source, inventory, exampleGroup, '库存', { ...program, sourceDigest: 'v2' }),
+  ).toThrow('99.1');
+});
+
+import { groupPages, readFigBrief, repairFigReply } from '@open-design/contracts';
+import { allocateColumns } from '../../src/services/fig-prototype/native-record.js';
+it('keeps all nine columns, gives dense values room and overflows instead of clipping', () => {
+  const headers = Array.from({ length: 9 }, (_, i) => '列' + i);
+  const widths = allocateColumns(headers, [['long identifier sample']], 1100);
+  expect(widths).toHaveLength(9);
+  expect(widths.reduce((a, b) => a + b, 0)).toBe(1100);
+  expect(widths[0]).toBeGreaterThan(widths[1]!);
+  expect(allocateColumns(headers, [], 350).every((w) => w >= 72)).toBe(true);
+});
+it('reserves missing destinations and preserves multiple forms with separate ids', () => {
+  const g = {
+    ...exampleGroup,
+    relations: [{ column: '类型', group: '分类' }],
+    pages: [
+      ...exampleGroup.pages,
+      ...['edit', 'steps', 'dialog', 'yaml'].map((role) => ({
+        name: role,
+        role,
+        later: false,
+        layout: 'create',
+        fields: ['内容'],
+      })),
+    ],
+  };
+  const { groups } = parseGroupReply(JSON.stringify({ groups: [g] }), '');
+  expect(groups[1]).toMatchObject({ name: '分类', locked: false });
+  expect(groupPages(groups[0]!).map((p) => p.id)).toEqual([
+    'list',
+    'create',
+    'create-2',
+    'create-3',
+    'create-4',
+  ]);
+});
+it('includes the last chunk and passes rejected instructions back for correction', async () => {
+  const brief = await readFigBrief('文'.repeat(54000) + '末项', async (text) =>
+    text.includes('末项') ? '尾' : '前',
+  );
+  expect(brief.endsWith('尾')).toBe(true);
+  const calls: string[] = [];
+  const reply = await repairFigReply(
+    async (prompt) => {
+      calls.push(prompt);
+      return calls.length === 1 ? '{}' : '{"question":"选择哪一页？"}';
+    },
+    '拆分',
+    (v) => parseGroupReply(v, ''),
+  );
+  expect(calls[1]).toContain('没有收到分组清单');
+  expect(reply.question).toContain('哪一页');
 });

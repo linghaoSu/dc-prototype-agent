@@ -805,6 +805,9 @@ export function useFigPlayback(
       }
       const target = e.target && screens.find(s => s.id === e.target);
       if (target && target.scene?.records) {
+        if(target.scene.records.placeholder){
+          go(target.id);message('此组尚待生成，已保留跳转位置');return true;
+        }
         if(typeof e.hints?.relatedField==='string'){
           const index=e.hints.visibleIndex;
           const row=typeof index==='number'?visibleRows[index]:e.parent?byParent.get(e.parent):undefined;

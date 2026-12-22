@@ -1,3 +1,4 @@
+import { groupPages } from '@open-design/contracts';
 import type { FigElement, FigGroup, FigProgram, FigSceneOrigin, FigScreen } from '@open-design/contracts';
 import { placedObject } from './sketch-placements.js';
 import { boardBackground, type SketchSource } from './sketch-source.js';
@@ -41,7 +42,7 @@ export function executeProgram(
     !program ||
     program.sourceDigest !== source.sha256 ||
     !Array.isArray(program.pages) ||
-    program.pages.length > 384
+    !program.pages.length
   )
     throw Error('请基于当前 Sketch 目录重新生成实例操作');
   const active = g.pages.filter((p) => !p.later);
@@ -49,20 +50,14 @@ export function executeProgram(
   const rows = g.rows.map((row) => columns.map((c) => row[g.columns.indexOf(c)]!));
   const key = (name: string) => 'field' + columns.indexOf(name);
   if (columns.length < 2 || !rows.length) throw Error(g.name + ' · 请确认展示列和示例数据');
-  const destinations = new Map(active.map((p) => [p.name, p.role]));
+  const destinations = new Map(groupPages(g).map((p) => [p.page.name, p]));
   const result: FigScreen[] = [];
-  for (const page of active) {
-    const view = page.role;
-    if (view !== 'list' && view !== 'detail' && view !== 'create') continue;
+  for (const { page, view, id } of groupPages(g)) {
+    const entry = active.find((p) => p.role === 'list')?.name;
+
     const ops = program.pages.filter((p) => p.name === page.name);
     const nodes = ops[0]?.nodes;
-    if (
-      ops.length !== 1 ||
-      !Array.isArray(nodes) ||
-      !nodes.length ||
-      nodes.length > 64 ||
-      result.some((s) => s.id === view)
-    )
+    if (ops.length !== 1 || !Array.isArray(nodes) || !nodes.length || result.some((s) => s.id === id))
       throw Error(page.name + ' · 请核对页面实例清单');
     const items = nodes.map((op) => ({ ...resolveSlot(inventory, op.slot), op }));
     const body = items.find(
@@ -71,7 +66,8 @@ export function executeProgram(
     const nav = items.find((i) => i.label === '整栏导航')?.source.sample.navigation;
     if (!body || nav?.depth !== 'product' || nav.workspace !== (g.workspace ? 'selector' : 'none'))
       throw Error(page.name + ' · 请核对主体组件和导航范围');
-    const { width, height, patterns, board } = body.sample;
+    const { width, patterns, board } = body.sample;
+    let height = body.sample.height;
     const origin: FigSceneOrigin = {
       sourceDigest: source.sha256,
       page: body.page,
@@ -109,7 +105,7 @@ export function executeProgram(
       roles.add(role);
       const hints: NonNullable<FigElement['hints']> = { recordRole: role };
       const seed: FigElement = {
-        id: view + '/' + role,
+        id: id + '/' + role,
         name: label,
         kind: 'panel',
         text: '',
@@ -144,8 +140,8 @@ export function executeProgram(
           type: view === 'list' ? '2nd' : '3rd',
           ...(view === 'detail' ? { prefix: g.name } : {}),
         });
-        if (view !== 'list') {
-          if (!op.target || destinations.get(op.target) !== 'list')
+        if (view !== 'list' && entry) {
+          if (!op.target || destinations.get(op.target)?.view !== 'list')
             throw Error(page.name + ' · 缺少返回目标');
           node.links = [{ label: '返回', target: 'list' }];
         }
@@ -154,15 +150,9 @@ export function executeProgram(
       if (role === 'table') {
         const { toolbar, grid } = from.sample;
         const filters = g.filters ?? [];
-        if (
-          !toolbar ||
-          !grid ||
-          grid.columns < columns.length ||
-          grid.rows < rows.length ||
-          grid.filters < filters.length
-        )
-          throw Error(page.name + ' · 超出选定表格容量，请调整列、示例行或筛选项');
-        const create = active.find((p) => p.role === 'create');
+        if (!toolbar || !grid || grid.rows < rows.length)
+          throw Error(page.name + ' · 选定样板的示例行不足，请调整示例行数');
+        const create = groupPages(g).find((p) => p.id === 'create')?.page;
         const caption = create && (op.caption || create.name);
         const layout = fitToolbar(toolbar, filters, !!g.search, caption);
         if (layout.missing) throw Error(page.name + ' · 工具栏宽度不足');
@@ -184,13 +174,14 @@ export function executeProgram(
         node.dataset = { headers: JSON.stringify(columns), rows: JSON.stringify(rows) };
         node.links = [];
         if (op.target) {
-          if (destinations.get(op.target) !== 'detail') throw Error('请核对表格详情目标');
-          node.links.push({ label: '详情', target: 'detail' });
+          if (destinations.get(op.target)?.view !== 'detail') throw Error('请核对表格详情目标');
+          node.links.push({ label: '详情', target: destinations.get(op.target)!.id });
         }
         if (caption) node.links.push({ label: caption, target: 'create' });
       }
       if (binding === 'input') {
-        if (!op.field || !g.columns.includes(op.field)) throw Error('表单字段不在锁定范围内');
+        if (!op.field || !(page.fields ?? g.columns).includes(op.field))
+          throw Error('表单字段不在锁定范围内');
         node.name = op.field;
         node.required = op.field === columns[0];
         node.initialValue = '';
@@ -217,11 +208,14 @@ export function executeProgram(
     const surface = elements.find((e) => e.hints?.recordRole === 'surface');
     const submit = elements.find((e) => e.action === 'submit');
     if (surface && submit) {
+      submit.y = Math.max(submit.y, top ?? 0);
+      height = submit.y + submit.height;
       surface.height = submit.y - surface.y;
-      if ((top ?? 0) > submit.y) throw Error('字段超出表单空间');
+      const rail = elements.find((e) => e.hints?.recordRole === 'sidebar');
+      if (rail) rail.height = height - rail.y;
     }
     result.push({
-      id: view,
+      id,
       name: page.name,
       width,
       height,

@@ -1,6 +1,8 @@
 import {
   figPlanPrompt,
   groupPrompt,
+  readFigBrief,
+  repairFigReply,
   directPrompt,
   parseProgram,
   type FigGroups,
@@ -73,6 +75,12 @@ export async function planAndSaveFig(opts: Input): Promise<Response> {
     if (!samples.ok) return samples;
     const report = (await samples.json()) as FigSampleReport;
     if (report.digest !== digest) return invalid('Requirement changed. Read again.');
+    const ask = async (prompt: string) => {
+      const raw = await runPlanner(prompt);
+      if (typeof raw !== 'string') throw Error('Agent unavailable');
+      return raw;
+    };
+    const brief = await readFigBrief(markdown, ask);
     if (opts.direct) {
       const response = await request(endpoint + '/groups?source=' + source);
       if (!response.ok) return response;
@@ -80,21 +88,28 @@ export async function planAndSaveFig(opts: Input): Promise<Response> {
       if (plan.digest !== digest) return invalid('Requirement changed.');
       const locked = plan.groups.filter((g) => g.locked);
       if (!locked.length) return invalid('Lock groups before planning FIG nodes.');
-      const raw = await runPlanner(directPrompt(markdown, locked, report, opts.prompt));
-      if (typeof raw !== 'string') return raw;
+      const targets = locked.filter((g) => g.columns.length && g.pages.some((p) => !p.later));
+      const pages = [];
+      for (const target of targets) {
+        const part = await repairFigReply(ask, directPrompt(brief, [target], report, opts.prompt), (raw) =>
+          parseProgram(raw, report),
+        );
+        pages.push(...part.pages);
+      }
       return Response.json({
         expectedDigest: digest,
         groups: {
           revision: plan.revision,
-          ids: locked.filter((g) => g.pages.some((p) => !p.later && p.role === 'list')).map((g) => g.id),
+          ids: targets.map((g) => g.id),
           mode: 'agent',
-          program: parseProgram(raw, report),
+          program: { sourceDigest: report.sourceDigest, pages },
         },
       });
     }
-    const answer = await runPlanner(groupPrompt(markdown, opts.prompt, report));
-    if (typeof answer !== 'string') return answer;
-    return Response.json({ digest, ...parseGroupReply(answer, markdown) });
+    const reply = await repairFigReply(ask, groupPrompt(brief, opts.prompt, report), (raw) =>
+      parseGroupReply(raw, markdown),
+    );
+    return Response.json({ digest, ...reply });
   }
   const first = await request(endpoint);
   if (!first.ok) return first;

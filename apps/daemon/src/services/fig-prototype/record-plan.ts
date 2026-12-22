@@ -13,6 +13,8 @@ export interface RecordInput {
   value?: string;
 }
 export interface RecordPlan {
+  extensible?: boolean;
+  primaryLabel?: string;
   product: string;
   workspace?: string;
   navigation: string;
@@ -63,7 +65,9 @@ export function recordSections(markdown: string) {
     const checks = lines.findIndex((line) =>
       checksHeading.test(cleanHeading(line.trim().replace(/^#{3,6}\s+/, ''))),
     );
-    const body = lines.slice(0, checks < 0 ? undefined : checks).join('\n')
+    const body = lines
+      .slice(0, checks < 0 ? undefined : checks)
+      .join('\n')
       .replace(/\*\*/g, '')
       .replace(/`([^`\n]+)`/g, '$1');
     if (contextHeading.test(name) && !tabular({ name, body })) intro.push(body);
@@ -81,8 +85,10 @@ function tabular(section: Section) {
   const divider = lines.findIndex((s, i) => {
     if (!i || !s.includes('|') || !split(s).every((c) => /^:?-+:?$/.test(c))) return false;
     const headers = split(lines[i - 1]!);
-    return !(headers.some((c) => /^(?:预期(?:结果|行为)?|期望结果|验收标准)$/.test(c)) &&
-      headers.some((c) => /^(?:用例|场景|操作|操作步骤|前置条件)$/.test(c)));
+    return !(
+      headers.some((c) => /^(?:预期(?:结果|行为)?|期望结果|验收标准)$/.test(c)) &&
+      headers.some((c) => /^(?:用例|场景|操作|操作步骤|前置条件)$/.test(c))
+    );
   });
   if (divider <= 0) return;
   const columns = split(lines[divider - 1]!);
@@ -121,8 +127,10 @@ const inputLines = (section: Section) =>
 // A rule can address several named columns, then qualify each one in
 // separate clauses. Only infer controls from explicit field evidence.
 function formFields(section: Section, columns: string[]) {
-  const declarations = inputLines(section).filter(({ label }) =>
-    columns.includes(label) || (!columns.some((c) => label.includes(c)) && !/点击|提交|校验|提示|去除/.test(label)),
+  const declarations = inputLines(section).filter(
+    ({ label }) =>
+      columns.includes(label) ||
+      (!columns.some((c) => label.includes(c)) && !/点击|提交|校验|提示|去除/.test(label)),
   );
   const rules = section.body.replace(/[「」“”【】"]/g, '').split(/\r?\n/);
   const result: typeof declarations = [];
@@ -139,17 +147,18 @@ function formFields(section: Section, columns: string[]) {
       for (const part of line.split(/[。；;，,]/)) {
         const clause = part.trim();
         const pos = clause.indexOf(label);
-        const direct = pos >= 0 && !names.some((other) =>
-          other !== label && other.includes(label) && clause.includes(other));
+        const direct =
+          pos >= 0 &&
+          !names.some((other) => other !== label && other.includes(label) && clause.includes(other));
         const group = direct && /(?:和|与|及|、)/.test(clause);
-        const follows: boolean = previous && /^(?:按|去(?:除|掉)后|若|如|为空|均|必|最多|不超过|不能|不可|需|重[复名])/.test(clause);
+        const follows: boolean =
+          previous && /^(?:按|去(?:除|掉)后|若|如|为空|均|必|最多|不超过|不能|不可|需|重[复名])/.test(clause);
         if (direct || follows) {
           const tail = direct ? clause.slice(pos + label.length) : clause;
           const fieldRule = group ? clause : tail;
           if (/必填|必选|不能为空|不得为空|不可为空/.test(fieldRule)) required = true;
           if (/必选/.test(fieldRule)) choice = true;
-          if (/最多|不超过|上限|唯一|重名|查重|不能重复|不可重复|禁止重复/.test(tail))
-            evidence.push(tail);
+          if (/最多|不超过|上限|唯一|重名|查重|不能重复|不可重复|禁止重复/.test(tail)) evidence.push(tail);
         }
         previous = direct || (follows && !/必填|必选/.test(clause));
       }
@@ -183,8 +192,12 @@ export function recordPlan(markdown: string): RecordPlan | undefined {
   );
   if (lists.length !== 1 || pages.length > 3) return;
   const { columns, rows } = tabular(lists[0]!)!;
-  const forms = pages.filter((p) => p !== lists[0] && !/详情|明细/.test(p.name) &&
-    (inputLines(p).length || (/必填|必选|不能为空/.test(p.body) && /提交|保存/.test(p.body))));
+  const forms = pages.filter(
+    (p) =>
+      p !== lists[0] &&
+      !/详情|明细/.test(p.name) &&
+      (inputLines(p).length || (/必填|必选|不能为空/.test(p.body) && /提交|保存/.test(p.body))),
+  );
   if (forms.length > 1) return;
   const list = lists[0]!,
     create = forms[0];
@@ -210,7 +223,8 @@ export function recordPlan(markdown: string): RecordPlan | undefined {
   const navigation =
     /左侧导航(?:包含|显示|为|入口为|[：:])?\s*[「“【"]([^」”】"\n]+)[」”】"]/.exec(shell)?.[1] ??
     list.name.replace(/列表$/, '');
-  const product = Array.from(intro.matchAll(/^#[ \t]+(.+)$/gm), (m) => cleanHeading(m[1]!)).at(-1) ?? navigation;
+  const product =
+    Array.from(intro.matchAll(/^#[ \t]+(.+)$/gm), (m) => cleanHeading(m[1]!)).at(-1) ?? navigation;
   const labels = [...columns];
   const controls = list.body.replace(/[「」“”【】"]/g, '');
   const search = columns.find(
@@ -298,12 +312,16 @@ export function recordPlan(markdown: string): RecordPlan | undefined {
   let transition: RecordPlan['transition'];
   if (detail && /二次确认|再次确认|弹出确认/.test(detail.body)) {
     const [entry, ...rest] = detail.body.split(/二次确认|再次确认|弹出确认/);
-    const trigger = /(?:显示|展示|提供|出现)\s*[「“【"]([^」”】"\n]{1,32})[」”】"]\s*(?:按钮|入口|操作)/.exec(entry!)?.[1];
+    const trigger = /(?:显示|展示|提供|出现)\s*[「“【"]([^」”】"\n]{1,32})[」”】"]\s*(?:按钮|入口|操作)/.exec(
+      entry!,
+    )?.[1];
     const action = trigger ?? clicked(entry!).find((l) => !['返回', '取消', '确认', '确定'].includes(l));
     const dialog = rest.join(' ');
     const confirm = clicked(dialog).find((l) => !['返回', '取消', '关闭', action].includes(l));
-    const prompt = dialog.split(/[。；\n]/).find((s) => /提示|展示|显示|包含/.test(s) && columns.some((c) => s.includes(c)));
-    const context = columns.flatMap((c, i) => prompt?.includes(c) ? [fieldKey(i)] : []);
+    const prompt = dialog
+      .split(/[。；\n]/)
+      .find((s) => /提示|展示|显示|包含/.test(s) && columns.some((c) => s.includes(c)));
+    const context = columns.flatMap((c, i) => (prompt?.includes(c) ? [fieldKey(i)] : []));
     const allowed = detail.body
       .split(/[。；\n]/)
       .find((s) => /只允许|仅限|仅允许|仅(?:当|在|有|对)|仅[「“【]/.test(s));
@@ -317,7 +335,10 @@ export function recordPlan(markdown: string): RecordPlan | undefined {
       const success =
         /(?:确认成功|操作成功|成功后?|成功时)\s*[，,]?\s*(?:显示|提示|提示为)\s*[「“【]([^」”】\n]{1,80})[」”】]/.exec(
           detail.body,
-        )?.[1] ?? /(?:变为|更改为|改为|更新为)[^。；\n]{0,40}?(?:显示|提示)\s*[「“【"]([^」”】"\n]{1,80})[」”】"]/.exec(dialog)?.[1];
+        )?.[1] ??
+        /(?:变为|更改为|改为|更新为)[^。；\n]{0,40}?(?:显示|提示)\s*[「“【"]([^」”】"\n]{1,80})[」”】"]/.exec(
+          dialog,
+        )?.[1];
       const repeat = /重复(?:提交|操作)[^。；\n]{0,12}提示\s*[「“【]([^」”】\n]{1,80})[」”】]/.exec(
         detail.body,
       )?.[1];

@@ -147,7 +147,7 @@ export function NativeTablePreview({element,fields,playback,children,emptyBody}:
   });
   // The enclosing FIG frame centers ordinary controls. Keep the header
   // anchored when the body's height changes after a search or insertion.
-  return <div ref={host} style={{position:'relative',alignSelf:'flex-start',width:element.width,height:body?bodyTop+body.height:element.height+extra}}>
+  return <div ref={host} style={{position:'relative',alignSelf:'flex-start',maxWidth:'100%',overflowX:'auto',width:element.width,height:body?bodyTop+body.height:element.height+extra}}>
     {/* Keep the search field and the original header mounted while switching
         between the two FIG bodies. A paginator isn't present in the empty sample. */}
     <div style={body?{height:bodyTop,overflow:'hidden'}:undefined}>{children}</div>
