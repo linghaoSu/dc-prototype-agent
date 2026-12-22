@@ -4,6 +4,25 @@ import { recordPlan } from '../../src/services/fig-prototype/record-plan.js';
 import { suggestSamples } from '../../src/services/fig-prototype/sample-fit.js';
 import { fitToolbar, toolbarMetrics } from '../../src/services/fig-prototype/toolbar-layout.js';
 import { toolbarSpec } from '../../src/services/fig-prototype/dce6.js';
+import frames from '../../src/services/fig-prototype/dce6-frames.json' with { type: 'json' };
+import { matchesPlacement, placement } from '../../src/services/fig-prototype/sketch-placements.js';
+
+it('checks both the source Symbol and the specific FIG occurrence when reopening a placed component', () => {
+  const item = frames.entries.find((entry) => entry.occurrence && entry.groupId && !entry.content)!;
+  const { master, symbolId } = item.occurrence!;
+  const { width, height, name } = item;
+  const frame = { x: 0, y: 0, width, height };
+  const slot = {
+    ...frame, name, path: [item.sourceId],
+    layer: { _class: 'symbolInstance', name, do_objectID: item.sourceId, frame, symbolID: symbolId },
+    master: { _class: 'symbolMaster', name, do_objectID: master, frame, symbolID: symbolId },
+  };
+  const ref = placement('heading', slot, item);
+  const hints = { sketchGroupID: item.groupId! };
+  expect(matchesPlacement({ slot, item }, ref, hints)).toBe(true);
+  expect(matchesPlacement({ slot, item }, { ...ref, symbolId: 'other' }, hints)).toBe(false);
+  expect(matchesPlacement({ slot, item }, ref, { sketchGroupID: 'other' })).toBe(false);
+});
 
 function sample(board: string, labels: string[], props: Partial<FigSample> = {}): FigSample {
   return {

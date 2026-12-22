@@ -618,7 +618,7 @@ function WorkbenchSurface({
     status: RequirementsStatusResponse;
     version: VersionSelector;
   } | null>(null);
-  const [requirementLoadError, setRequirementLoadError] = useState<{ projectId: string; reqId: string; message: string } | null>(null);
+  const [requirementLoadError, setRequirementLoadError] = useState<{ projectId: string; reqId: string; version: string | number; message: string } | null>(null);
   const [requirementRefresh, setRequirementRefresh] = useState(0);
   const [remoteCheckpoints, setRemoteCheckpoints] = useState<{ projectId: string; reqId: string; items: DraftCheckpoint[] } | null>(null);
   const rollbackPending = useRef(false);
@@ -1225,7 +1225,7 @@ function WorkbenchSurface({
       } catch (error) {
         if (!signal.aborted) {
           const message = error instanceof Error ? error.message : String(error);
-          setRequirementLoadError({ projectId: liveProjectId, reqId: liveReqId, message });
+          setRequirementLoadError({ projectId: liveProjectId, reqId: liveReqId, version: liveVersion, message });
         }
       }
     })();
@@ -1373,7 +1373,7 @@ function WorkbenchSurface({
     }).catch(() => {});
     return () => controller.abort();
   }, [isZh, liveProjectId, liveReqId, locale, projectWorkspaceContext, route.page]);
-  const detailError = requirementLoadError?.projectId === liveProjectId && requirementLoadError.reqId === liveReqId
+  const detailError = requirementLoadError?.projectId === liveProjectId && requirementLoadError.reqId === liveReqId && requirementLoadError.version === liveVersion
     ? requirementLoadError.message : null;
 
   const updateProjectSummary = useCallback((projectId: string, update: (project: ProjectSummary) => ProjectSummary) => {
@@ -3339,7 +3339,7 @@ function WorkbenchSurface({
         </section>
       ) : null}
 
-      {route.page === 'requirement' && (skipRemoteHydration || (!detailError && (currentDetail || requirementDetail))) ? (
+      {route.page === 'requirement' && (skipRemoteHydration || (!detailError && currentDetail)) ? (
         <div
           className={[
             'wb-3col',

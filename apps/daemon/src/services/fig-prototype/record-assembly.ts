@@ -6,7 +6,7 @@ import type {
   FigScreen,
 } from '@open-design/contracts';
 import { boardBackground, type SketchSource } from './sketch-source.js';
-import { placedObject } from './sketch-placements.js';
+import { matchesPlacement, placedObject } from './sketch-placements.js';
 import { sampleInventory, type SampleSource } from './sample-inventory.js';
 import { fitToolbar } from './toolbar-layout.js';
 import { recordSamples } from './sample-fit.js';
@@ -277,15 +277,8 @@ export async function verifyRecordScreens(source: SketchSource, screens: FigScre
     for (const ref of origin.placements) {
       const board = sources.get(ref.sourceBoard ?? scene.board);
       const node = screen.elements.find((el) => el.id === screen.id + '/' + ref.role);
-      const part = board?.parts.find((p) => p.entry.slot.path.join('/') === ref.path.join('/'));
-      if (
-        !part ||
-        !node ||
-        part.entry.item.symbolId !== ref.symbolId ||
-        part.entry.item.groupId !== ref.groupId ||
-        node.hints?.sketchSymbolID !== ref.symbolId ||
-        node.hints?.sketchGroupID !== ref.groupId
-      )
+      const part = board?.parts.find((p) => p.entry.slot.path.join('/') === ref.path.join('/'))?.entry;
+      if (!part || !node || !matchesPlacement(part, ref, node.hints))
         throw Error('无法重新核验原稿位置 · ' + ref.role);
     }
     origin.sourceDigest = source.sha256;

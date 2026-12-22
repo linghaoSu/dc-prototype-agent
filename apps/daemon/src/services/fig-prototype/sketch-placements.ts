@@ -125,6 +125,15 @@ export function placedObject(
 }
 
 export type KitItem = { slot: SketchSlot; item: Frame };
+
+// A Sketch Symbol with artboard overrides retains its master in the source
+// record, but the FIG component is the specific, verified occurrence.
+export function matchesPlacement(entry: KitItem, ref: Placed, hints: FigElement['hints']) {
+  const original = placement(ref.role, entry.slot, entry.item);
+  return original.symbolId === ref.symbolId && original.groupId === ref.groupId &&
+    hints?.sketchSymbolID === entry.item.symbolId && hints?.sketchGroupID === entry.item.groupId;
+}
+
 export function placedKit(layer: SketchLayer, masters: Map<string, SketchLayer>): KitItem[] {
   return visiblePlacements(layer).flatMap((position) => {
     const node = position.layer;

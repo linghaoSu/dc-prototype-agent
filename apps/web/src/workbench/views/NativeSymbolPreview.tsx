@@ -417,7 +417,7 @@ export function NativeSymbolPreview({
         const error = playback.errors?.[field.id];
         return error && <span key={field.id} id={field.id + '-error'} role="alert"
           style={{ position: 'absolute', left: field.x, top: field.y + field.height, width: field.width,
-            lineHeight: '18px', fontSize: 12, color: 'var(--fig-danger, #d93026)', pointerEvents: 'none' }}>{error}</span>;
+            lineHeight: '18px', fontSize: 12, color: 'var(--fig-alert)', pointerEvents: 'none' }}>{error}</span>;
       })}
       {controls.map(({ action, x, y, width, height, link, disabled, selected },i) => (
         <button
