@@ -126,18 +126,16 @@ export function FigGroupDialog({
       },
     });
     signal.throwIfAborted();
-    if (failure) throw failure;
+    if (failure) throw Error('AI 代理执行失败 · '+(failure instanceof Error ? failure.message : String(failure)));
     return raw;
   }
   async function suggest(p: FigGroups, signal: AbortSignal) {
     setBusy('AI 正在按业务对象拆分页面…');
     const turns = answer.trim() ? [...history, answer.trim()] : history;
-    const [doc, report] = await Promise.all([
-      request<FigSource>('source', signal),
-      request<FigSampleReport>('samples', signal),
-    ]);
+    // Intake can plan from its saved draft before the design library is available.
+    const doc = await request<FigSource>('source', signal);
     const diff = readChanges(doc) || changeContext.current;
-    if (report.digest !== doc.digest || p.digest !== doc.digest) {
+    if (p.digest !== doc.digest) {
       const latest = await request<FigGroups>('groups', signal);
       setPlan(latest);
       setDirty(false);
@@ -148,7 +146,7 @@ export function FigGroupDialog({
     const brief = await readFigBrief(doc.markdown, requestText);
     const reply = await repairFigReply(
       requestText,
-      groupPrompt(brief, [...turns, diff].join('\n'), report, p.groups),
+      groupPrompt(brief, [...turns, diff].join('\n'), p.groups),
       (raw) => parseGroupReply(raw, doc.markdown),
     );
     setQuestion(reply.question);

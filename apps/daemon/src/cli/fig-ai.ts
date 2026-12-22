@@ -71,10 +71,6 @@ export async function planAndSaveFig(opts: Input): Promise<Response> {
     const current = await request(endpoint + '/source?source=' + source);
     if (!current.ok) return current;
     const { markdown, digest } = (await current.json()) as FigSource;
-    const samples = await request(endpoint + '/samples?source=' + source);
-    if (!samples.ok) return samples;
-    const report = (await samples.json()) as FigSampleReport;
-    if (report.digest !== digest) return invalid('Requirement changed. Read again.');
     const ask = async (prompt: string) => {
       const raw = await runPlanner(prompt);
       if (typeof raw !== 'string') throw Error('Agent unavailable');
@@ -82,6 +78,11 @@ export async function planAndSaveFig(opts: Input): Promise<Response> {
     };
     const brief = await readFigBrief(markdown, ask);
     if (opts.direct) {
+      const samples = await request(endpoint + '/samples?source=' + source);
+      if (!samples.ok) return samples;
+      const report = (await samples.json()) as FigSampleReport;
+      if (report.digest !== digest) return invalid('Requirement changed. Read again.');
+
       const response = await request(endpoint + '/groups?source=' + source);
       if (!response.ok) return response;
       const plan = (await response.json()) as FigGroups;
@@ -106,7 +107,7 @@ export async function planAndSaveFig(opts: Input): Promise<Response> {
         },
       });
     }
-    const reply = await repairFigReply(ask, groupPrompt(brief, opts.prompt, report), (raw) =>
+    const reply = await repairFigReply(ask, groupPrompt(brief, opts.prompt), (raw) =>
       parseGroupReply(raw, markdown),
     );
     return Response.json({ digest, ...reply });

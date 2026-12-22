@@ -1369,12 +1369,15 @@ test('saves Intake drafts, retries a Feishu write, and sends a design run for co
   const generatedReqId = writes.at(-1)?.split('/').at(-1);
   expect(generated).toMatchObject({ projectId, figPlanner: true, sessionMode: 'chat' });
   expect(generated).not.toHaveProperty('requirementsDoc');
-  expect(generated.currentPrompt).toContain('"action":"generate"');
+  // The first planner call groups the saved draft before the user locks it.
+  expect(generated.currentPrompt).toContain('"groups":');
+  expect(generated.currentPrompt).toContain('"pages":');
+  await expect(page.getByRole('dialog').getByText(/当前草稿|需求草稿/).first()).toBeVisible();
   expect(generated.currentPrompt).not.toContain('data-od-section');
   expect(generated.currentPrompt).toContain(idea);
   expect(writes).toHaveLength(3);
   expect(writes[2]).not.toBe(writes[0]);
-  await expect(page.getByText(/AI 代理执行失败/u)).toBeVisible({ timeout: T.long });
+  await expect(page.getByRole('dialog').getByRole('status').filter({ hasText: /AI 代理执行失败/u })).toBeVisible({ timeout: T.long });
 
   const supplement = '查询超时后允许用户手动重试。';
   await page.goto(`${intakePath}?prompt=${encodeURIComponent(supplement)}`);
@@ -1389,7 +1392,7 @@ test('saves Intake drafts, retries a Feishu write, and sends a design run for co
   ]);
   expect(merged.ok(), await merged.text()).toBeTruthy();
   await expect(page).toHaveURL(/\?mode=prototype/u);
-  await expect(page.getByText(/AI 代理执行失败/u)).toBeVisible({ timeout: T.long });
+  await expect(page.getByRole('dialog').getByRole('status').filter({ hasText: /AI 代理执行失败/u })).toBeVisible({ timeout: T.long });
   expect(writes).toHaveLength(4);
   const saved = await page.request.get(draftPath);
   expect(saved.ok(), await saved.text()).toBeTruthy();

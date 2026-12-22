@@ -1769,7 +1769,7 @@ function WorkbenchSurface({
       const mode = modeOverride ?? (route.page === 'requirement' && route.mode === 'prototype' ? 'design' : 'author');
       if(mode==='design' && (generateAll||!fig.doc)){
         activeRunAbortRef.current=null;
-        setGroupDialog({key:fig.key,source:groupSource,instruction:promptText});
+        setGroupDialog({key:fig.key,source:generateAll?'draft':groupSource,instruction:promptText});
         return;
       }
       const disabledIds = disabledMemoryIdsByProject[targetProjectId] ?? loadDisabledMemoryIds(targetProjectId);
